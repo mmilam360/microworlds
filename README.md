@@ -61,7 +61,7 @@ On their own, characters wander, chat, and sometimes walk out of the frame. They
 - [`src/props.js`](src/props.js): Builds scene props such as trees, lamps, the fire, and the snowman.
 - [`src/weather.js`](src/weather.js): Renders rain, snow, splashes, and clouds.
 - [`src/sensors.js`](src/sensors.js): Captures camera and microphone input, runs face detection, and emits sensor events.
-- [`src/analysis.js`](src/analysis.js): Detects motion, gestures, light changes, and blows from sensor samples and estimates audience mode from face position.
+- [`src/analysis.js`](src/analysis.js): Measures motion, light changes, and blows from sensor samples and estimates audience mode from face position.
 - [`src/live.js`](src/live.js): Gets location, fetches Open-Meteo data, and maps weather and daylight into world settings.
 - [`src/shapes.js`](src/shapes.js): Provides shared geometry, materials, and math helpers.
 

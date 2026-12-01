@@ -48,7 +48,7 @@ CURRENT STATE: unit tests 14/14 PASS; smoke.mjs PASS; gates.mjs PASS; behaviors.
   coconut task), pines, snowman (staged build), sandcastle, lamp, log seats, presents, ball/book makers.
 - `weather.js` — instanced rain/snow, splash rings (theme.splashZones selects water vs land), puffs, screen-space
   clouds that fade at frame edges.
-- `sensors.js` + `analysis.js` — webcam motion/lights/presence/gestures (pure logic unit-tested), MediaPipe local
+- `sensors.js` + `analysis.js` — webcam motion/lights/presence (pure logic unit-tested; no gesture recognition - see ambient.js), MediaPipe local
   face detector (model copy in models/), mic blow detector. All local, nothing uploaded.
 - `live.js` — Open-Meteo weather + sunrise/sunset + geolocation (pure mapWeather/daylightFactor are unit-tested).
 

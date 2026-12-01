@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MotionAnalyzer, GestureDetector, LightSensor, BlowDetector, estimateAudience, lumaFromRGBA } from '../src/analysis.js';
-import { mapWeather, daylightFactor, fallbackSun } from '../src/live.js';
+import { mapWeather, daylightFactor, fallbackSun, mapWWO, sunTimes } from '../src/live.js';
 
 const W = 64, H = 48;
 function frame(bg, blob) {
@@ -152,4 +152,46 @@ test('daylight factor: night, noon, and dusk blend', () => {
   assert.ok(daylightFactor(day, sunrise, sunset) > 0.99);
   const dusk = daylightFactor(sunset, sunrise, sunset);
   assert.ok(dusk > 0.3 && dusk < 0.7, String(dusk));
+});
+
+test('on-device sun times match a known reference (Cleveland, 1 Dec 2026: sunrise ~07:33, sunset ~16:58 EST)', () => {
+  const s = sunTimes(41.4993, -81.6944, new Date('2026-12-01T12:00:00Z'));
+  const est = (ms) => { const d = new Date(ms - 5 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  assert.ok(Math.abs(est(s.sunrise) - (7 * 60 + 33)) <= 4, `sunrise ${est(s.sunrise)}`);
+  assert.ok(Math.abs(est(s.sunset) - (16 * 60 + 58)) <= 4, `sunset ${est(s.sunset)}`);
+});
+
+test('sun times: longer days in summer, polar night returns null', () => {
+  const win = sunTimes(41.5, -81.7, new Date('2026-12-21T12:00:00Z')), sum = sunTimes(41.5, -81.7, new Date('2026-06-21T12:00:00Z'));
+  assert.ok(sum.sunset - sum.sunrise > win.sunset - win.sunrise + 4 * 3600000);
+  assert.equal(sunTimes(80, 0, new Date('2026-12-21T12:00:00Z')), null);
+});
+
+test('wttr.in / World Weather Online codes map to the same world states', () => {
+  assert.equal(mapWWO(113).precip, 'none');
+  assert.equal(mapWWO(119).clouds >= 0.9, true);
+  assert.equal(mapWWO(302).precip, 'rain');
+  assert.equal(mapWWO(338).precip, 'snow');
+  assert.ok(mapWWO(338).intensity > 0.8);
+  assert.equal(mapWWO(389).thunder, true);
+  assert.ok(mapWWO(248).fog > 0.5);
+  assert.equal(mapWWO(999).precip, 'none');
+});
+
+test('fetchLiveWeather falls back to wttr.in when Open-Meteo is down', async () => {
+  const { fetchLiveWeather } = await import('../src/live.js');
+  const calls = [];
+  const fake = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('open-meteo')) return { ok: false, status: 503 };
+    return { ok: true, status: 200, json: async () => ({ current_condition: [{ weatherCode: '326', cloudcover: '90', windspeedKmph: '12', temp_C: '-1' }] }) };
+  };
+  const r = await fetchLiveWeather({ lat: 41.5, lon: -81.7 }, fake);
+  assert.equal(r.source, 'wttr.in'); assert.equal(r.weather.precip, 'snow'); assert.equal(calls.length, 2);
+  assert.ok(r.sunrise < r.sunset);
+});
+
+test('fetchLiveWeather fails loudly when every provider is down and nothing is cached', async () => {
+  const { fetchLiveWeather } = await import('../src/live.js');
+  await assert.rejects(() => fetchLiveWeather({ lat: 10, lon: 10 }, async () => ({ ok: false, status: 503 })), /open-meteo 503/);
 });

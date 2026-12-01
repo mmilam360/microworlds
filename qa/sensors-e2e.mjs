@@ -24,7 +24,7 @@ const sample = () => page.evaluate(() => {
   return { camera: s.camera, mic: s.mic, vision: s.vision, visionError: s.visionError, people: s.people, presence: s.presence, audience: s.audience, head: s.head.valid, brightness: Math.round(s.brightness), lightsOn: s.lightsOn,
     roomDark: w.time.roomDark, daylight: +w.daylight.toFixed(2), live: window.__mw.live.data ? { label: window.__mw.live.data.weather.label, temp: window.__mw.live.data.tempC } : null, liveMode: window.__mw.live.mode, audioState: window.__mw.sensors.audioCtx?.state };
 });
-const want = mode === 'lit' ? (s) => s.camera && s.mic && s.vision === 'on' && s.people >= 1 && s.live : (s) => s.camera && s.roomDark;
+const want = mode === 'lit' ? (s) => s.camera && s.mic && s.vision === 'on' && s.people >= 1 && s.live : (s) => s.camera && s.roomDark && s.daylight < 0.22;
 let s, last = '';
 for (let i = 0; i < 90; i++) {
   await page.waitForTimeout(1500); s = await sample();

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { World } from './world.js';
 import { SensorHub } from './sensors.js';
-import { getLocation, fetchLiveWeather, DEFAULT_LOCATION } from './live.js';
+import { getLocation, fetchLiveWeather, sunTimes, DEFAULT_LOCATION } from './live.js';
 import { clamp } from './shapes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -49,8 +49,14 @@ async function refreshLive() {
   try {
     live.data = await fetchLiveWeather(live.loc);
     if (live.mode === 'live') applyLive();
-    log('Live weather', `${live.data.weather.label}, ${Math.round(live.data.tempC)} C`);
-  } catch (e) { $('#liveInfo').textContent = `Live weather unavailable (${e.message}). Using presets.`; log('Live weather failed', e.message); toast('Could not reach the weather service, so the frame is using its own weather.'); }
+    log('Live weather', `${live.data.weather.label}, ${Math.round(live.data.tempC)} C via ${live.data.source}`);
+  } catch (e) {
+    // transient outages: try again shortly
+    clearTimeout(live.retry); live.retry = setTimeout(() => { if (live.mode === 'live') refreshLive(); }, 45000);
+    if (!live.data) $('#liveInfo').textContent = `Live weather unavailable (${e.message}). Retrying.`;
+    log('Live weather failed', e.message);
+    if (!live.data) toast('Could not reach a weather service, so the frame is using its own weather and will keep trying.');
+  }
 }
 function applyLive() {
   const d = live.data; if (!d) return;
@@ -62,9 +68,10 @@ async function setWeatherMode(v) {
   if (v === 'live') {
     live.mode = 'live';
     if (!live.loc) { $('#liveInfo').textContent = 'Finding your location...'; live.loc = await getLocation(); }
+    { const st = sunTimes(live.loc.lat, live.loc.lon); if (st) world.setLiveSun(st); } // daylight follows the real sun even if the weather lookup fails
     if (!live.data) await refreshLive();
     applyLive(); clearInterval(live.timer); live.timer = setInterval(refreshLive, 10 * 60 * 1000);
-  } else { live.mode = 'preset'; world.setWeather(PRESETS[v]); $('#liveInfo').textContent = live.data ? 'Live weather paused. Click Live to resume.' : 'Live weather off.'; world.setLiveSun(null); }
+  } else { live.mode = 'preset'; world.setWeather(PRESETS[v]); $('#liveInfo').textContent = live.data ? 'Live weather paused. Click Live to resume.' : 'Live weather off.'; world.setLiveSun(live.loc ? sunTimes(live.loc.lat, live.loc.lon) : null); }
 }
 
 // ------------------------------------------------------------------ panel wiring

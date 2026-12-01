@@ -3,6 +3,7 @@ import { World } from './world.js';
 import { SensorHub } from './sensors.js';
 import { getLocation, fetchLiveWeather, sunTimes, DEFAULT_LOCATION } from './live.js';
 import { clamp } from './shapes.js';
+import { AmbientMapper } from './ambient.js';
 
 const $ = (s) => document.querySelector(s);
 const glass = $('#glass');
@@ -11,7 +12,7 @@ const glass = $('#glass');
 const world = new World(glass);
 world.setTheme('winterbox');
 document.body.classList.toggle('box3d', !!world.theme.view); // the first theme event fires before onEvent is attached, so set page mode explicitly
-world.attachPointer(world.renderer.domElement);
+// no pointer controls: the little people cannot be clicked, dragged or sent anywhere. They only respond to the environment.
 const sensors = new SensorHub();
 
 // ------------------------------------------------------------------ event log + badge
@@ -32,8 +33,6 @@ world.onEvent = (e) => {
   if (e.type === 'quake') { log('Earthquake'); badge('Earthquake'); }
   else if (e.type === 'gust') { log('Gust', `level ${e.level.toFixed(2)}`); badge('Gust of wind'); }
   else if (e.type === 'lightning') log('Lightning');
-  else if (e.type === 'drop') log('Dropped', e.name);
-  else if (e.type === 'command') log('Sent', e.name);
 };
 
 // ------------------------------------------------------------------ weather: live vs presets
@@ -81,11 +80,13 @@ document.querySelectorAll('#timeSeg button').forEach((b) => b.addEventListener('
 document.querySelectorAll('#wxSeg button').forEach((b) => b.addEventListener('click', () => { setWeatherMode(b.dataset.v); log('Weather', b.textContent); }));
 document.querySelectorAll('#audSeg button').forEach((b) => b.addEventListener('click', () => { sensors.setAudienceMode(b.dataset.v); setSeg('#audSeg', b.dataset.v); world.setViewer({ audience: sensors.state.audience }); log('Audience', b.dataset.v); }));
 const actions = {
-  quake: () => world.quake(1), gust: () => world.gust(1), wave: () => { world.setViewer({ present: true }); world.waveAtViewer(); },
-  startle: () => world.startle(), cheer: () => world.cheer(), lights: () => { world.setRoomDark(!world.time.roomDark); log('Lights', world.time.roomDark ? 'off' : 'on'); },
+  quake: () => world.quake(1), gustL: () => world.gust(1, -1), gustR: () => world.gust(1, 1), gust: () => world.gust(1),
+  visitor: () => { world.setViewer({ present: true }); world.waveAtViewer(); }, wave: () => actions.visitor(),
+  startle: () => world.noise(0.8), cheer: () => world.cheer(), event: () => { const e = world.director.pickEvent({ night: world.env.night, daylight: 1 - world.env.night, precip: world.env.precipKind, overcast: world.env.overcast, lively: 0 }); if (e) world.director.trigger(e.id); },
+  lights: () => { world.setRoomDark(!world.time.roomDark); log('Lights', world.time.roomDark ? 'off' : 'on'); },
 };
 document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => actions[b.dataset.act]()));
-const KEYS = { e: 'quake', g: 'gust', w: 'wave', x: 'startle', c: 'cheer', l: 'lights' };
+const KEYS = { e: 'quake', g: 'gust', a: 'gustL', d: 'gustR', w: 'visitor', x: 'startle', v: 'event', l: 'lights' };
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -107,12 +108,21 @@ $('#rngDark').addEventListener('input', (e) => { const v = Number(e.target.value
 $('#chkParallax').addEventListener('change', (e) => { sensors.settings.parallax = e.target.checked; });
 
 // ------------------------------------------------------------------ sensors -> world
-sensors.on('gesture', (g) => {
-  if (g.type === 'jump') { log('Jump detected', `amp ${g.amp.toFixed(2)}`); world.quake(1); }
-  else if (g.type === 'wave') { log('Wave detected'); world.setViewer({ present: true }); world.waveAtViewer(); }
-  else if (g.type === 'burst') { log('Sudden motion'); world.startle(); }
+// Nothing here recognises a gesture. The AmbientMapper turns raw motion and sound into physical forces (wind, noise, a rare
+// tremor) and the little people decide for themselves how to react.
+const ambient = new AmbientMapper();
+sensors.on('motion', (m) => {
+  for (const ev of ambient.pushMotion(m.t, { energy: m.energy, cx: m.energy > 0.003 ? m.cx : null })) if (ev.type === 'gust') { log('Rushed past', `${ev.dir > 0 ? 'to the right' : 'to the left'}, force ${ev.level.toFixed(2)}`); world.gust(ev.level, ev.dir); }
+  world.setBreeze(ambient.breeze);
 });
-sensors.on('blow', (b) => { log('Blow detected', `level ${b.level.toFixed(2)}`); world.gust(clamp(0.55 + b.level * 0.9, 0.55, 1.4)); });
+sensors.on('audio', (a) => {
+  for (const ev of ambient.pushAudio(a.t, a)) {
+    if (ev.type === 'noise') { log('Loud noise', `level ${ev.level.toFixed(2)}`); world.noise(ev.level); }
+    else if (ev.type === 'thump') { log('Heavy thump', `level ${ev.level.toFixed(2)}`); world.quake(clamp(0.45 + ev.level * 0.5, 0.45, 0.95)); }
+  }
+  world.setLively(ambient.lively); world.setAudioLevel(ambient.level);
+});
+sensors.on('blow', (b) => { log('Air on the microphone', `level ${b.level.toFixed(2)}`); world.gust(clamp(0.55 + b.level * 0.9, 0.55, 1.4)); }); // blowing on the frame is a real physical push
 sensors.on('lights', (e) => { log('Room lights', e.on ? 'on' : 'off'); world.setRoomDark(!e.on); badge(e.on ? 'Good morning' : 'Lights out'); });
 sensors.on('presence', (p) => { log('Presence', p.present ? `someone is here (${p.people})` : 'nobody'); world.setViewer({ present: p.present, people: p.people }); });
 sensors.on('audience', (a) => { log('Audience', a.value); world.setViewer({ audience: a.value }); setSeg('#audSeg', sensors.settings.audienceMode); });
@@ -132,7 +142,7 @@ $('#btnMic').addEventListener('click', enableMic);
 async function start({ cam, mic, liveWx }) {
   sensors.primeAudio(); // iOS only lets an AudioContext start inside the tap that began everything, so create it before any await
   $('#start').classList.add('gone');
-  document.body.classList.add('nopanel'); $('#panelShow').hidden = false; wakeGear(); // observe mode: just the frame (H or the Controls button brings the panel back)
+  document.body.classList.add('nopanel'); $('#panelShow').hidden = false; gear.classList.add('idle'); // observe mode: nothing on screen but the world; moving the mouse / tapping reveals the settings button
   if (cam) await enableCamera();
   if (mic) await enableMic();
   if (liveWx) await setWeatherMode('live'); else setWeatherMode('clear');

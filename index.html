@@ -34,16 +34,17 @@
   </section>
 
   <section>
-    <h2>Trigger by hand</h2>
+    <h2>Test the environment <span class="muted">(what the room would do)</span></h2>
     <div class="grid2">
-      <button data-act="quake">Earthquake <kbd>E</kbd></button>
-      <button data-act="gust">Gust / blow <kbd>G</kbd></button>
-      <button data-act="wave">Wave hello <kbd>W</kbd></button>
-      <button data-act="startle">Startle <kbd>X</kbd></button>
-      <button data-act="cheer">Cheer <kbd>C</kbd></button>
+      <button data-act="gustL">Gust from the left <kbd>A</kbd></button>
+      <button data-act="gustR">Gust from the right <kbd>D</kbd></button>
+      <button data-act="startle">Loud noise <kbd>X</kbd></button>
+      <button data-act="quake">Heavy thump <kbd>E</kbd></button>
       <button data-act="lights">Lights off/on <kbd>L</kbd></button>
+      <button data-act="visitor">Someone walks up <kbd>W</kbd></button>
+      <button data-act="event">Something happens <kbd>V</kbd></button>
     </div>
-    <p class="muted">Click a character to select it; drag to pick it up; click the ground to send the selected one there.</p>
+    <p class="muted">The people cannot be controlled. They only respond to the room, the weather and the time of day, and they decide for themselves.</p>
   </section>
 
   <section>
@@ -81,15 +82,15 @@
     <h1>Microworlds</h1>
     <p class="lead">A tiny winter world on your wall. The little people go about their day, and the frame notices what is happening in your room.</p>
     <ul class="what">
-      <li><b>Camera</b> sees when someone is there, a wave, a jump, and when the lights go out.</li>
+      <li><b>Camera</b> notices when someone is there, when someone rushes past (a gust of wind), and when the lights go out.</li>
       <li><b>Location</b> brings the real weather and daylight into the frame.</li>
-      <li><b>Microphone</b> hears you blow on the frame.</li>
+      <li><b>Microphone</b> hears the room: a slammed door startles them, music and company liven the place up.</li>
     </ul>
     <label class="check"><input id="optCam" type="checkbox" checked> Use the camera</label>
     <label class="check"><input id="optMic" type="checkbox" checked> Use the microphone</label>
     <label class="check"><input id="optLive" type="checkbox" checked> Use my location for real weather and daylight</label>
     <div class="actions"><button id="go" class="primary">Start</button><button id="goNoSensors">No sensors</button></div>
-    <p class="hint" id="rotateHint">On a phone, hold it sideways for the biggest view.</p>
+    <p class="hint" id="rotateHint">On a phone, hold it sideways for the biggest view. Move the mouse or tap the screen to show the settings button.</p>
     <p class="muted foot">Your browser will ask permission first. Everything runs on this device. Camera frames are shrunk to a tiny grid, read, and thrown away. Nothing is recorded or sent anywhere.</p>
   </div>
 </div>

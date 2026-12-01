@@ -1,6 +1,6 @@
-// WINTER SHADOW-BOX.  The frame itself is part of the illusion: a physical bezel hangs on a wall and the
-// viewer looks straight (slightly down) INTO a deep box - back wall, floor, side walls, ceiling - built from
-// layered scenery at real depths (paper-theatre style) so head-tracked parallax works.
+// WINTER SHADOW-BOX.  The screen IS the opening of a deep box (back wall, floor, side walls, ceiling) built from
+// layered scenery at real depths (paper-theatre style), so head-tracked parallax works. No bezel or wall is drawn:
+// the physical frame around the real display provides that. The view is full-bleed ("cover").
 //
 // Coordinates: x = left/right, y = up, z = toward the viewer.  Floor is y=0.  The opening (the window you look
 // through) is OPEN_W x OPEN_H at z = FRONT_Z; the back wall is at z = BACK_Z.
@@ -11,8 +11,9 @@ import { rbox, ball, cyl, cone, pivot, mat, glowMat, glowSprite, rnd, pick, clam
 import { makePine, makeFire, makeLogSeat, makePresent, makeSnowman, makeLamp, makeBall } from './props.js';
 import { faceYaw } from './brain.js';
 import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from './npc.js';
+import { makeWinterEvents } from './winterevents.js';
 
-const OPEN_W = 14, OPEN_H = 8.6, FRONT_Z = 6, BACK_Z = -3.2, BW = 1.5, FD = 1.2;
+const OPEN_W = 14, OPEN_H = 8.6, FRONT_Z = 6, BACK_Z = -3.2;
 const DEG = Math.PI / 180;
 const ring = (cx, cz, r, aDeg) => ({ x: cx + Math.cos(aDeg * DEG) * r, z: cz + Math.sin(aDeg * DEG) * r });
 const freeRingPoint = (w, cx, cz, r0, r1) => { for (let i = 0; i < 16; i++) { const p = ring(cx, cz, rnd(r0, r1), rnd(0, 360)); if (w.free(p)) return p; } return null; };
@@ -42,14 +43,6 @@ function paintSky(s, top, bot) {
   gr.addColorStop(0, '#' + top.getHexString()); gr.addColorStop(1, '#' + bot.getHexString());
   g.fillStyle = gr; g.fillRect(0, 0, 4, 128); s.tex.needsUpdate = true;
 }
-let _shadowTex = null;
-function frameShadowTexture() {
-  if (_shadowTex) return _shadowTex;
-  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
-  g.filter = 'blur(16px)'; g.fillStyle = 'rgba(30,20,12,0.85)'; g.fillRect(40, 40, 176, 176);
-  _shadowTex = new THREE.CanvasTexture(c); _shadowTex.colorSpace = THREE.SRGBColorSpace; return _shadowTex;
-}
-
 /** Height of a half-ellipsoid hill at (x, z), or 0 outside it. */
 const hillY = (h, x, z) => { const u = (x - h.x) / h.rx, v = (z - h.z) / h.rz, t = 1 - u * u - v * v; return t > 0 ? h.ry * Math.sqrt(t) : 0; };
 
@@ -59,17 +52,16 @@ export function buildWinterBox(world) {
   // ================================================================ the box interior
   const sky = skyCanvas();
   const skyMat = new THREE.MeshBasicMaterial({ map: sky.tex, toneMapped: false, fog: false });
-  const sideMat = new THREE.MeshBasicMaterial({ map: sky.tex, toneMapped: false, fog: false, color: '#d9d9e0' });
-  const ceilMat = new THREE.MeshBasicMaterial({ map: sky.tex, toneMapped: false, fog: false, color: '#9a9aa8' });
   const depth = FRONT_Z - BACK_Z, midZ = (FRONT_Z + BACK_Z) / 2;
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, OPEN_H + 0.2), skyMat); back.position.set(0, OPEN_H / 2, BACK_Z); group.add(back);
-  for (const s of [-1, 1]) {
-    const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, OPEN_H + 0.2), sideMat); side.position.set(s * (OPEN_W / 2 + 0.05), OPEN_H / 2, midZ); side.rotation.y = -s * Math.PI / 2; group.add(side);
-  }
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, depth), ceilMat); ceil.position.set(0, OPEN_H + 0.05, midZ); ceil.rotation.x = Math.PI / 2; group.add(ceil);
+  // The screen is a window onto the scene, so the backdrop is much wider and taller than the window: with a deep
+  // box the view cone widens toward the back, and anything short of scenery there would show up as a flat strip.
+  const WIDE = 28, TOP = 12;
+  const backH = TOP + 0.1;
+  sky.tex.repeat.set(1, backH / (OPEN_H + 0.2)); // the gradient spans the window; above it the top colour simply continues
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(WIDE, backH), skyMat); back.position.set(0, backH / 2 - 0.1, BACK_Z); group.add(back);
 
   // floor: deep snow slab, bluer in the shade
-  const floor = rbox(OPEN_W + 0.3, 1.0, depth + 0.2, SNOW, { r: 0.3, shadow: false }); floor.position.set(0, -0.5, midZ); group.add(floor);
+  const floor = rbox(WIDE - 2, 1.0, depth + 0.2, SNOW, { r: 0.3, shadow: false }); floor.position.set(0, -0.5, midZ); group.add(floor);
 
   // celestial bodies on the back wall
   const moonMat = new THREE.MeshBasicMaterial({ color: '#fff6df', transparent: true, opacity: 0, fog: false, toneMapped: false });
@@ -77,7 +69,7 @@ export function buildWinterBox(world) {
   const moonHalo = glowSprite('#cfd8ff', 4.2); moonHalo.position.set(0.9, 6.1, BACK_Z + 0.04); group.add(moonHalo);
   const sunGlow = glowSprite('#ffb27a', 9); sunGlow.position.set(-3.0, 2.6, BACK_Z + 0.05); group.add(sunGlow);
   const starPos = new Float32Array(90 * 3);
-  for (let i = 0; i < 90; i++) { starPos[i * 3] = rnd(-6.7, 6.7); starPos[i * 3 + 1] = rnd(3.4, 8.2); starPos[i * 3 + 2] = BACK_Z + 0.02; }
+  for (let i = 0; i < 90; i++) { starPos[i * 3] = rnd(-10.2, 10.2); starPos[i * 3 + 1] = rnd(3.4, 9.6); starPos[i * 3 + 2] = BACK_Z + 0.02; }
   const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   const starMat = new THREE.PointsMaterial({ color: '#fff7e6', size: 0.085, transparent: true, opacity: 0, depthWrite: false, fog: false, toneMapped: false });
   group.add(new THREE.Points(starGeo, starMat));
@@ -87,25 +79,26 @@ export function buildWinterBox(world) {
   const hillMat = (color, haze) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }); hazeMats.push({ m, haze }); return m; };
   const mkHill = (h, material) => { const b = ball(1, '#fff', { ws: 28, hs: 14, material }); b.scale.set(h.rx, h.ry, h.rz); b.position.set(h.x, 0, h.z); group.add(b); return b; };
   const hillsA = [
-    { x: -7.5, z: -3.0, rx: 5.5, ry: 3.4, rz: 1.0 }, { x: -2.6, z: -3.0, rx: 4.8, ry: 2.2, rz: 1.0 }, { x: 2.8, z: -3.0, rx: 5.2, ry: 3.3, rz: 1.0 }, { x: 8.0, z: -3.0, rx: 5.0, ry: 2.7, rz: 1.0 },
+    { x: -7.5, z: -3.0, rx: 5.5, ry: 3.4, rz: 1.0 }, { x: -13.2, z: -3.0, rx: 5.5, ry: 2.8, rz: 1.0 }, { x: 13.4, z: -3.0, rx: 5.5, ry: 3.0, rz: 1.0 }, { x: -2.6, z: -3.0, rx: 4.8, ry: 2.2, rz: 1.0 }, { x: 2.8, z: -3.0, rx: 5.2, ry: 3.3, rz: 1.0 }, { x: 8.0, z: -3.0, rx: 5.0, ry: 2.7, rz: 1.0 },
   ];
   const matA = hillMat('#b9c6e0', 0.3); hillsA.forEach((h) => mkHill(h, matA));
   const hillsB = [
     { x: -5.6, z: -2.5, rx: 3.6, ry: 1.9, rz: 0.9 }, { x: -1.4, z: -2.5, rx: 1.9, ry: 2.5, rz: 0.9 }, { x: 1.2, z: -2.5, rx: 2.6, ry: 1.4, rz: 0.9 },
     { x: 2.55, z: -2.5, rx: 1.8, ry: 2.6, rz: 0.9 }, { x: 6.2, z: -2.5, rx: 3.0, ry: 1.9, rz: 0.9 },
+    { x: -9.6, z: -2.5, rx: 3.2, ry: 2.3, rz: 0.9 }, { x: 9.8, z: -2.5, rx: 3.2, ry: 2.0, rz: 0.9 },
   ];
   const matB = hillMat('#dfe6f3', 0.18); hillsB.forEach((h) => mkHill(h, matB));
   // tiny pines + a village on the far hills (the world beyond the frame)
   const tinyPineMat = [new THREE.MeshStandardMaterial({ color: '#3f7f78', roughness: 1 }), new THREE.MeshStandardMaterial({ color: '#35706b', roughness: 1 })];
   tinyPineMat.forEach((m) => hazeMats.push({ m, haze: 0.18 }));
-  for (let i = 0; i < 44; i++) {
+  for (let i = 0; i < 64; i++) {
     const hs = pick([...hillsA, ...hillsB]); const x = hs.x + rnd(-hs.rx * 0.85, hs.rx * 0.85), z = hs.z + rnd(-0.2, 0.55); const y = hillY(hs, x, z) - 0.05;
     if (y < 0.5) continue;
     const t = cone(0.3 + rnd(0, 0.14), 1.0 + rnd(0, 0.6), '#3f7f78', 10, pick(tinyPineMat)); t.position.set(x, y + 0.3, z); t.castShadow = false; group.add(t);
   }
   const houseCols = ['#e8c9a8', '#d9a7a0', '#b9c6d9', '#eadba6', '#c9b8a0'], roofCols = ['#a4563f', '#6b7a99', '#8a4f3a', '#9a5a4a'];
   const villageGlow = [];
-  [[2.1, -2.35, 0.6], [3.5, -2.35, 0.7], [5.0, -2.45, 0.6], [-6.3, -2.4, 0.55], [-4.3, -2.4, 0.5], [0.4, -2.4, 0.5], [6.3, -2.4, 0.5]].forEach(([x, z, s], i) => {
+  [[2.1, -2.35, 0.6], [3.5, -2.35, 0.7], [5.0, -2.45, 0.6], [-6.3, -2.4, 0.55], [-4.3, -2.4, 0.5], [0.4, -2.4, 0.5], [6.3, -2.4, 0.5], [-9.4, -2.4, 0.55], [9.6, -2.45, 0.5], [-8.1, -2.4, 0.45]].forEach(([x, z, s], i) => {
     const hs = [...hillsB, ...hillsA].filter((h) => hillY(h, x, z) > 0.4).sort((a, b) => hillY(b, x, z) - hillY(a, x, z))[0]; if (!hs) return;
     const y = hillY(hs, x, z) - 0.05;
     const hse = new THREE.Group(); hse.position.set(x, y, z); hse.scale.setScalar(s * 1.35); group.add(hse);
@@ -113,34 +106,6 @@ export function buildWinterBox(world) {
     const roof = cone(0.62, 0.45, roofCols[i % roofCols.length], 4); roof.rotation.y = Math.PI / 4; roof.scale.set(1, 1, 0.8); roof.position.y = 0.76; roof.castShadow = false; hse.add(roof);
     const wm = glowMat('#ffd27a', 0.5); const win = rbox(0.18, 0.2, 0.05, '#ffd27a', { material: wm, r: 0.02 }); win.position.set(0.18, 0.3, 0.33); win.castShadow = false; hse.add(win); villageGlow.push(wm);
   });
-
-  // ================================================================ the frame hardware (mitered ring + recessed lip)
-  const OW = OPEN_W + BW * 2, OH = OPEN_H + BW * 2;
-  const frame = new THREE.Group(); group.add(frame);
-  const rrect = (path, cx, cy, w, h, r) => { const x = cx - w / 2, y = cy - h / 2; path.moveTo(x + r, y); path.lineTo(x + w - r, y); path.quadraticCurveTo(x + w, y, x + w, y + r); path.lineTo(x + w, y + h - r); path.quadraticCurveTo(x + w, y + h, x + w - r, y + h); path.lineTo(x + r, y + h); path.quadraticCurveTo(x, y + h, x, y + h - r); path.lineTo(x, y + r); path.quadraticCurveTo(x, y, x + r, y); return path; };
-  const ringGeo = (ow, oh, ror, iw, ih, rir, depth, bev) => {
-    const sh = rrect(new THREE.Shape(), 0, OPEN_H / 2, ow, oh, ror); sh.holes.push(rrect(new THREE.Path(), 0, OPEN_H / 2, iw, ih, rir));
-    return new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 5, curveSegments: 14 });
-  };
-  const grainTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 220; i++) { g.strokeStyle = `rgba(90,55,30,${0.04 + Math.random() * 0.08})`; g.lineWidth = 1 + Math.random() * 2; const y = Math.random() * 256; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= 256; x += 32) g.lineTo(x, y + (Math.random() - 0.5) * 6); g.stroke(); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.35, 0.35); return t; })();
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#a37b58', roughness: 0.92, metalness: 0, map: grainTex });
-  const lipMat = new THREE.MeshStandardMaterial({ color: '#e2d0b4', roughness: 0.95, metalness: 0 });
-  const mainRing = new THREE.Mesh(ringGeo(OW - 0.2, OH - 0.2, 0.55, OPEN_W + 0.7, OPEN_H + 0.7, 0.16, FD - 0.2, 0.1), woodMat); mainRing.position.z = FRONT_Z + 0.1; mainRing.receiveShadow = true; frame.add(mainRing);
-  const lipRing = new THREE.Mesh(ringGeo(OPEN_W + 0.9, OPEN_H + 0.9, 0.2, OPEN_W - 0.02, OPEN_H - 0.02, 0.1, FD * 0.42, 0.05), lipMat); lipRing.position.z = FRONT_Z; frame.add(lipRing);
-  // brass hanging hardware on the top rail
-  for (const sx of [-1, 1]) { const screw = cyl(0.09, 0.09, 0.05, '#c3a45e', 14); screw.rotation.x = Math.PI / 2; screw.position.set(sx * (OPEN_W / 2 + BW * 0.55), OPEN_H + BW * 0.55 + 0.06, FRONT_Z + FD + 0.02); screw.castShadow = false; frame.add(screw); }
-  // the wall: a big plane with a window cut out so the box is visible through it
-  const shape = new THREE.Shape(); shape.moveTo(-40, -22); shape.lineTo(40, -22); shape.lineTo(40, 32); shape.lineTo(-40, 32); shape.closePath();
-  const hole = new THREE.Path(); hole.moveTo(-OPEN_W / 2, 0); hole.lineTo(-OPEN_W / 2, OPEN_H); hole.lineTo(OPEN_W / 2, OPEN_H); hole.lineTo(OPEN_W / 2, 0); hole.closePath(); shape.holes.push(hole);
-  const wallMat = new THREE.MeshStandardMaterial({ color: '#e9e1d3', roughness: 1 });
-  const wall = new THREE.Mesh(new THREE.ShapeGeometry(shape), wallMat); wall.position.z = FRONT_Z; wall.receiveShadow = true; group.add(wall);
-  // soft contact shadow of the frame on the wall (baked; a real shadow map would shade the scene inside the box)
-  const fs = new THREE.Mesh(new THREE.PlaneGeometry(OW + 3.4, OH + 3.4), new THREE.MeshBasicMaterial({ map: frameShadowTexture(), transparent: true, opacity: 0.42, depthWrite: false, fog: false }));
-  fs.position.set(0.7, OPEN_H / 2 - 0.8, FRONT_Z + 0.02); fs.material.opacity = 0.6; group.add(fs);
-  // wall light falloff: bright round the frame, darker toward the corners (same hole-cut shape as the wall)
-  const vig = document.createElement('canvas'); vig.width = vig.height = 128; { const g = vig.getContext('2d'); const gr = g.createRadialGradient(64, 64, 6, 64, 64, 64); gr.addColorStop(0, 'rgba(255,240,215,0.28)'); gr.addColorStop(0.55, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(40,24,16,0.5)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
-  const vigTex = new THREE.CanvasTexture(vig); vigTex.colorSpace = THREE.SRGBColorSpace; vigTex.wrapS = vigTex.wrapT = THREE.ClampToEdgeWrapping; vigTex.repeat.set(1 / 28, 1 / 20); vigTex.offset.set(0.5, 0.5 - (OPEN_H / 2) / 20);
-  const wallLight = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ map: vigTex, transparent: true, depthWrite: false, fog: false })); wallLight.position.z = FRONT_Z + 0.015; group.add(wallLight);
 
   // ================================================================ placement constants
   const CX = -4.4, CZ = -0.8, CS = 1.6;                 // cabin
@@ -259,14 +224,13 @@ export function buildWinterBox(world) {
     const cone1 = ball(0.16, '#8a5a36', { ws: 10, hs: 8 }); cone1.scale.set(0.8, 1.3, 0.8); cone1.position.set(side * -2.0, -1.2, 0.4); g.add(cone1);
     g.position.set(side * (OPEN_W / 2 - 0.1), OPEN_H - 0.05, FRONT_Z - 1.0); return g;
   };
-  group.add(makeBough(-1)); group.add(makeBough(1));
   // soft contact shadows (cheap ambient occlusion) so heavy props sit in the snow instead of hovering
   const aoTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'); const gr = g.createRadialGradient(48, 48, 4, 48, 48, 46); gr.addColorStop(0, 'rgba(40,50,90,0.6)'); gr.addColorStop(1, 'rgba(40,50,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 96, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const ao = (x, z, w, d, o = 0.55) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity: o, depthWrite: false, fog: false })); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.025, z); m.renderOrder = 1; group.add(m); };
   ao(CX, CZ + 0.1, 6.8, 5.6, 0.7); ao(TX, TZ + 0.2, 4.6, 4.0, 0.65); ao(SMX, SMZ, 2.4, 2.0); ao(FX, FZ, 3.6, 3.6, 0.45); ao(PX, PZ, 6.4, 3.4, 0.25);
   for (const p of pines) ao(p.group.position.x, p.group.position.z, 2.6, 2.2, 0.55);
   // layered hills get a soft dark base where they meet the floor
-  ao(0, BACK_Z + 0.9, OPEN_W, 2.6, 0.35);
+  ao(0, BACK_Z + 0.9, WIDE - 2, 2.6, 0.35);
 
   // ================================================================ smoke + sky animation
   let smokeT = 0;
@@ -285,9 +249,8 @@ export function buildWinterBox(world) {
     for (const c of wallClouds) { c.g.position.x += c.v * dt; if (c.g.position.x > 9.2) c.g.position.x = -9.2; c.mat.color.set('#fffdf8').lerp(_dusk, Math.sin(Math.PI * clamp(1 - n, 0, 1)) * 0.5).lerp(_nightCloud, n * 0.85).lerp(_dayGrey, env.overcast * 0.6); }
     // atmospheric perspective: far layers take on the sky-bottom colour (stronger by day, fades at night where lights rule)
     for (const h of hazeMats) { h.m.emissive.copy(skyBot).multiplyScalar(h.haze * 0.35 * (0.3 + 0.7 * d)); }
-    wallMat.color.set('#e9e1d3').lerp(_wallNight, n * 0.78); // the room dims at night too
   });
-  const _dusk = new THREE.Color('#ffd0b8'), _nightCloud = new THREE.Color('#41508a'), _dayGrey = new THREE.Color('#9aa5b3'), _wallNight = new THREE.Color('#2b2a3a');
+  const _dusk = new THREE.Color('#ffd0b8'), _nightCloud = new THREE.Color('#41508a'), _dayGrey = new THREE.Color('#9aa5b3');
 
   // ================================================================ tasks (same behaviours as the iso winter world)
   const spots = {
@@ -306,7 +269,7 @@ export function buildWinterBox(world) {
   let snowmanDoneT = 90; const angelPatches = [];
   const snowball = makePairTask({
     id: 'snowball', dur: [12, 20], gap: 2.6,
-    weight: (c) => (c.daylight > 0.45 && c.pI < 0.8 ? (c.kid ? 3.2 : 1.6) : 0),
+    weight: (c) => (c.daylight > 0.45 && c.pI < 0.8 ? (c.kid ? 2.2 : 1.0) + c.lively * 2.5 : 0),
     partnerPick: (ch, w, br) => (br.forceTarget && !br.forceTarget.hidden && !br.forceTarget.dragged ? br.forceTarget : findPartner(w, ch)),
     enter(ch, w, br) { if (br.st.role !== 'partner') { br.st.phase = 0; br.st.t2 = 0; } },
     perform(dt, ch, other, w, br, leader) {
@@ -341,7 +304,7 @@ export function buildWinterBox(world) {
       weight: (c) => (c.daylight > 0.3 && c.pI < 0.7 ? 1.8 : 0),
       waypoints: (c, w, ch) => { const s = w.claim('tree', ch); return s ? [{ x: home.x, z: home.z + 0.2 }, s] : null; } },
     { id: 'dance', pose: 'dance', dur: [4, 8], outdoor: true,
-      weight: (c) => (c.kid ? 2.2 : 0.5) + (c.audience === 'kid' ? 2 : 0),
+      weight: (c) => (c.kid ? 2.2 : 0.5) + (c.audience === 'kid' ? 2 : 0) + c.lively * 6, // a noisy room (music, a party) gets everyone dancing
       waypoints: (c, w) => { const p = freeRingPoint(w, FX, FZ, 2.4, 3.4); return p ? [p] : null; } },
     snowball.leader,
     { id: 'snowAngel', pose: 'angel', dur: [6, 10], micro: false, outdoor: true,
@@ -350,6 +313,8 @@ export function buildWinterBox(world) {
       enter(ch) { const patch = ball(1, '#f6fafd', { ws: 18, hs: 10 }); patch.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.5 }); patch.scale.set(0.75, 0.06, 1.05); patch.position.set(ch.x, 0.02, ch.z); patch.castShadow = false; group.add(patch); angelPatches.push({ mesh: patch, life: 30 }); },
       exit(ch) { ch.say('heart', 1.4); } },
   ];
+
+  const happenings = makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W, OPEN_H, gates });
 
   return {
     id: 'winterbox', name: 'Snow box', group, obstacles, spots, gates, walkways, arriveTask,
@@ -365,7 +330,7 @@ export function buildWinterBox(world) {
     precipMap: { rain: 'snow', snow: 'snow' },
     sky: { day: ['#8cc4e8', '#ffe2c0'], dusk: ['#c68ca6', '#ffc59a'], night: ['#0b1030', '#26386c'] },
     lightMul: { hemi: 0.72, sun: 1.2, env: 0.45, ground: '#d9b89a' },
-    props: { fire, snowman, pines }, tasks,
+    props: { fire, snowman, pines }, tasks, events: happenings.events, onDirector: happenings.onDirector, happenings,
     groundY() { return 0; },
     cloudColor: '#fffdf8',
     outfits: {
@@ -376,14 +341,15 @@ export function buildWinterBox(world) {
       Juno: { top: '#4fb3a9', coat: '#3f9d93', bottom: '#3a4a6b', shoe: '#c8553d', scarf: '#f2c14e', hat: { type: 'beanie', color: '#9b6be0', cuff: '#fff6e0' } },
     },
     // ---- shadow-box camera + environment hooks read by World ----
-    view: { pos: [0, 8.2, 29.0], target: [0, 3.9, FRONT_Z], frameW: OW + 1.7, frameH: OH + 1.7, parallax: [1.5, 0.8] },
+    view: { pos: [0, 8.2, 29.0], target: [0, 3.9, FRONT_Z], frameW: OPEN_W, frameH: OPEN_H, parallax: [1.5, 0.8], cover: true },
     charScale: 1.38, toneMapping: 'neutral',
-    fxVolume: { x0: -OPEN_W / 2 + 0.2, x1: OPEN_W / 2 - 0.2, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
-    noClouds: true, wallBg: '#e9e1d3',
+    fxVolume: { x0: -9.2, x1: 9.2, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
+    noClouds: true, wallBg: '#12172b',
     sunPos: () => [-7, 17, 14], sunTarget: [0, 1.5, 1], shadowExtent: 14,
     fogRange: { n0: 40, f0: 140, n1: 18, f1: 52 },
     update(dt, env) {
       for (const u of updaters) u(dt, env);
+      happenings.update(dt, env);
       const n = env.night;
       for (const m of glows) m.emissiveIntensity = 0.45 + n * 2.6;
       for (const m of villageGlow) m.emissiveIntensity = 0.5 + n * 2.0;

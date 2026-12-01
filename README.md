@@ -90,3 +90,21 @@ The default (and only exposed) world is the **snow shadow-box**: a wall-mounted 
 Weather comes from Open-Meteo, then wttr.in, then a cached copy; sunrise and sunset are computed on the device, so day and night always follow the real sun for your location even when the weather lookup is down.
 
 Deploy: it is a plain static site (no build step). `scripts/vendor.mjs` copies three.js and the face detector into `vendor/`; push to `master` and GitHub Pages serves it.
+
+## How the frame reacts (the physical-environment model)
+
+The little people are **not a game** and cannot be clicked, dragged or told what to do. The frame never recognises gestures: waving, jumping or pacing in place does nothing. The room acts on the world the way it would on a real object on a wall (`src/ambient.js`, tested in `tests/ambient.test.js`):
+
+| What happens in the room | What the world does |
+|---|---|
+| Someone walks or runs past the sensor quickly | A **gust of wind** blows the way they moved. A few react (hold a hat, brace, turn their back, tumble); hats can blow off and get chased down. A slow stroll is only a faint breeze. |
+| A sudden loud noise (door slam, clap, bark) | Some of them startle or look around. Never everyone, never the same way twice. |
+| A heavy low thump (rare) | A small tremor of the frame. This is the **only** thing that shakes it. |
+| Music, a party, a lively room | The little people get more energetic (dancing, games). |
+| Lights go out / come on | Night falls / the day returns, with real sunrise and sunset for your location. |
+| Someone stands in front of it | Now and then (not on a timer) one of them notices and may wave. Kids get more attention. |
+| Real weather outside | The same weather inside (snow, clouds, fog, wind, storms). |
+
+On top of that the **Director** (`src/director.js`) keeps the world from feeling scripted: a daily mood, drifting personalities, friendships and rivalries that persist, memory so nobody repeats themselves, outfits that change each day, and irregular happenings (a fox wanders through, birds cross the sky, a shooting star, the aurora, snow slides off the roof, a hot-air balloon drifts by, a new present appears under the tree and stays). Everything is saved on the device, so the world is a little different every time you check in.
+
+Tests: `node --test tests/` (unit), `node qa/environment.mjs` (the behaviours above, end to end), `node qa/smoke.mjs`, `node qa/behaviors.mjs`, `node qa/gates.mjs`, `node qa/tv-shot.mjs` (full-bleed check).

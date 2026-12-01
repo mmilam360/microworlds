@@ -68,7 +68,7 @@ export class WeatherFX {
 
   /** env: { dt, wind, precipKind, precipI, clouds, bounds } */
   update(dt, env) {
-    const wind = env.wind, wx = wind * 4.5;
+    const dir = env.windDir ?? 1, wind = env.wind, wx = wind * 4.5 * dir;
     // rain
     const rainOn = env.precipKind === 'rain' ? env.precipI : 0;
     this.rain.visible = rainOn > 0.02; this.rain.count = Math.floor(RAIN_N * Math.min(1, rainOn * 1.05));
@@ -77,7 +77,7 @@ export class WeatherFX {
       for (let i = 0; i < this.rain.count; i++) {
         const p = this.rainP[i]; p.y -= p.v * dt; p.x += wx * dt;
         if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
-        if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5;
+        if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
         _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, -Math.atan2(wx, p.v)); _o.scale.set(1, p.len, 1); _o.updateMatrix(); this.rain.setMatrixAt(i, _o.matrix);
       }
       this.rain.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
@@ -120,7 +120,7 @@ export class WeatherFX {
       if (p.age >= p.life) { p.life = 0; p.m.visible = false; continue; }
       const o = p.o, u = p.age / p.life;
       o.vy -= o.gravity * dt;
-      p.m.position.x += (o.vx + wind * 0.8) * dt; p.m.position.y += o.vy * dt; p.m.position.z += o.vz * dt;
+      p.m.position.x += (o.vx + wind * 0.8 * dir) * dt; p.m.position.y += o.vy * dt; p.m.position.z += o.vz * dt;
       p.m.scale.setScalar(o.size * 2 * (1 + u * o.grow)); p.m.material.opacity = o.opacity * (1 - u) * Math.min(1, u * 6 + 0.2);
       if (p.m.position.y < 0.05 && o.gravity > 0) { p.life = 0; p.m.visible = false; }
     }
@@ -133,7 +133,7 @@ export class WeatherFX {
     this._tmp.set('#3c4872'); this.cloudColor.lerp(this._tmp, env.night * 0.8);
     this.clouds.forEach((c, i) => {
       const u = c.userData;
-      u.sx += (u.v + wind * 0.9) * dt; if (u.sx > 9.2) u.sx = -9.2;
+      u.sx += (u.v + wind * 0.9 * dir) * dt; if (u.sx > 9.2) u.sx = -9.2; if (u.sx < -9.2) u.sx = 9.2;
       // screen-space (sx, sy) -> world position for the 45deg/33deg isometric camera, far behind the diorama
       const z = -11, x = u.sx / 0.7071 + z, y = (u.sy + (x + z) * 0.7071 * 0.5446) / 0.8387;
       c.position.set(x, y, z);

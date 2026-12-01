@@ -7,7 +7,8 @@ import { THEMES } from './themes.js';
 import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
-import { Brain } from './brain.js';
+import { Brain, faceYaw } from './brain.js';
+import { Director } from './director.js';
 import { fallbackSun, daylightFactor } from './live.js';
 import { clamp, lerp, damp, rnd, pick, smoothstep } from './shapes.js';
 
@@ -75,14 +76,14 @@ export class World {
     this.daylight = 1;
     this.weather = { precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.2, wind: 0.15 };
     this.weatherTarget = { ...this.weather };
-    this.gustVal = 0; this.q = null; this.flash = 0; this.nextFlash = rnd(4, 9);
+    this.gustVal = 0; this.gustDir = 1; this.gustDirT = 0; this.baseDir = 1; this.baseDirT = rnd(40, 120); this.breeze = 0; this.q = null; this.flash = 0; this.nextFlash = rnd(4, 9);
     this.t = 0; this._viewerT = 6; this._viewerWas = false; this._kidShown = false;
     this.env = {
       t: 0, night: 0, overcast: 0, wind: 0, quake: 0, precipKind: 'none', precipI: 0, thunder: false, clouds: 0.2, fog: 0, flash: 0, cloudColor: '#fff',
-      viewer: { present: false, people: 0, audience: 'unknown', x: 0.5, y: 0.5 },
+      viewer: { present: false, people: 0, audience: 'unknown', x: 0.5, y: 0.5 }, windDir: 1, lively: 0, audio: 0,
     };
+    this.director = new Director(this, { storage: (() => { try { return window.localStorage; } catch { return null; } })() });
     this.onEvent = null; this._skyCss = '';
-    this.selected = null; this._selT = 0;
 
     this._resize = () => this.resize();
     new ResizeObserver(this._resize).observe(container);
@@ -98,6 +99,7 @@ export class World {
     if (this.theme) { this.diorama.remove(this.theme.group); }
     for (const c of this.characters) this.charGroup.remove(c.root);
     this.characters = []; this.obstacles = [];
+    this._later = []; // pending reactions belong to the old cast
     this.theme = def.build(this);
     this.diorama.add(this.theme.group);
     this.diorama.remove(this.charGroup); this.diorama.add(this.charGroup); // chars draw after theme
@@ -116,17 +118,18 @@ export class World {
     const st = this.theme.sunTarget || [0, 0, 0]; this.sun.target.position.set(st[0], st[1], st[2]);
     this.fx.setVolume(this.theme.fxVolume); this.fx.cloudsOn = !this.theme.noClouds;
     this.skyTop = null; this.skyBot = null; this._skyCss = '';
-    if (this.theme.wallBg) this.container.style.background = this.theme.wallBg;
+    this.container.style.background = this.theme.wallBg || '';
     this.resize();
     const owl = pick(CAST.filter((c) => !c.kid)).name;
     for (const spec of CAST) {
-      const ch = new Character(spec, this.theme.outfits[spec.name]);
+      const ch = new Character(spec, this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]));
       ch.nightOwl = spec.name === owl;
       if (this.theme.charScale) ch.baseScale *= this.theme.charScale;
       const p = this.randomPoint() || { x: 0, z: 0 };
       ch.root.position.set(p.x, 0, p.z); ch.root.rotation.y = rnd(-3, 3);
       new Brain(ch, this); this.characters.push(ch); this.charGroup.add(ch.root);
     }
+    this.theme.onDirector?.(this.director);
     this.emit('theme', { id });
   }
 
@@ -189,30 +192,48 @@ export class World {
   setLiveSun(sun) { this.time.sun = sun; }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
 
+  /** A real shake of the frame itself. Only a heavy thump from the room ever causes this (rare); `strength` 0..1 scales how much. */
   quake(strength = 1) {
-    this.q = { t: 0, dur: 3.4, amp: strength };
-    for (const c of this.characters) c.brain.reactTo('quake');
+    this.q = { t: 0, dur: 1.8 + strength * 1.6, amp: strength };
+    for (const c of this.characters) { if (strength > 0.65 || Math.random() < 0.5) c.brain.reactTo(strength > 0.65 ? 'quake' : (Math.random() < 0.5 ? 'startle' : 'notice')); }
     this.theme.onQuake?.(strength);
-    for (let i = 0; i < 14; i++) {
-      const edge = Math.random() < 0.5; const x = edge ? pick([-5.8, 5.8]) : rnd(-5.5, 5.5), z = edge ? rnd(-5.5, 5.5) : pick([-5.8, 5.8]);
-      this.fx.puff(x, 0.15, z, { color: this.themeId === 'winter' ? '#f4f8fc' : '#e6d2a8', size: 0.28, grow: 2.2, life: 1.8, vy: 0.45, vx: (Math.random() - 0.5) * 0.5, vz: (Math.random() - 0.5) * 0.5, opacity: 0.55 });
+    for (let i = 0; i < 8 + Math.round(strength * 8); i++) {
+      const b = this.theme.bounds, x = rnd(b.minX, b.maxX), z = rnd(b.minZ, b.maxZ);
+      this.fx.puff(x, 0.15, z, { color: '#f4f8fc', size: 0.26, grow: 2.2, life: 1.8, vy: 0.45, vx: (Math.random() - 0.5) * 0.5, vz: (Math.random() - 0.5) * 0.5, opacity: 0.5 });
     }
     this.emit('quake', { strength });
   }
-  gust(i = 1) {
-    this.gustVal = Math.max(this.gustVal, i);
+  /** A push of air. `dir` is +1 (toward screen right) or -1 (left); 0 picks a side at random. Characters react in different, random ways. */
+  gust(i = 1, dir = 0) {
+    const d = dir || (Math.random() < 0.5 ? -1 : 1);
+    this.gustVal = Math.max(this.gustVal, i); this.gustDir = d; this.gustDirT = 3 + i * 1.6;
     this.theme.onBlow?.(i);
-    if (i > 0.45) for (const c of this.characters) if (Math.random() < 0.7) c.brain.reactTo('gust');
-    for (let k = 0; k < 10; k++) this.fx.puff(rnd(-6, -2), rnd(0.3, 2.4), rnd(-5, 5), { color: this.themeId === 'winter' ? '#ffffff' : '#f6ecd0', size: 0.07, grow: 0.4, life: 2.2, vx: 5 + i * 3, vy: rnd(-0.1, 0.3), opacity: 0.8 });
-    this.emit('gust', { level: i });
+    const p = clamp(0.3 + i * 0.5, 0, 0.95);
+    for (const c of this.characters) if (!c.hidden && Math.random() < p) this.later(Math.random() * 0.45, () => c.brain.reactTo('gust', { dir: d, level: i })); // the wave reaches them one after another
+    const b = this.theme.bounds, x0 = d > 0 ? b.minX - 0.5 : b.maxX + 0.5;
+    for (let k = 0; k < 12; k++) this.fx.puff(x0, rnd(0.3, 2.8), rnd(b.minZ, b.maxZ), { color: '#ffffff', size: 0.08, grow: 0.4, life: 2.4, vx: d * (5 + i * 3), vy: rnd(-0.1, 0.3), opacity: 0.8 });
+    this.emit('gust', { level: i, dir: d });
   }
-  waveAtViewer() {
-    const kid = this.env.viewer.audience === 'kid';
-    const near = this.characters.filter((c) => !c.hidden && !c.dragged).sort((a, b) => a.root.position.x + a.root.position.z < b.root.position.x + b.root.position.z ? 1 : -1).slice(0, 3);
-    for (const c of near) c.brain.reactTo('wave', { kidAudience: kid });
-    this.emit('waveback');
+  /** Something loud and sudden in the room: some of them jump, some just look around. Never everyone, never the same way twice. */
+  noise(level = 0.6) {
+    for (const c of this.characters) if (!c.hidden && Math.random() < 0.3 + level * 0.45) c.brain.reactTo(Math.random() < 0.6 ? 'startle' : 'notice', { toward: 'camera' });
+    this.emit('noise', { level });
   }
-  startle() { for (const c of this.characters) if (!c.hidden && Math.random() < 0.7) c.brain.reactTo('startle'); this.emit('startle'); }
+  /** Something happened at (x, z): characters nearby may turn to look, with an emote. */
+  notice(pos, { radius = 9, prob = 0.7, emote = null } = {}) {
+    for (const c of this.characters) {
+      if (c.hidden || c.dragged || ['react', 'hidden'].includes(c.brain.state)) continue;
+      if (Math.hypot(c.x - pos.x, c.z - pos.z) > radius || Math.random() > prob) continue;
+      this.later(0.15 + Math.random() * 0.9, () => c.brain.reactTo('notice', { toward: pos, emote }));
+    }
+  }
+  /** Run `fn` after `sec` seconds of SIMULATED time (unlike setTimeout it follows fast-forward, pauses and throttled tabs). */
+  later(sec, fn) { (this._later ||= []).push({ t: sec, fn }); }
+  setLively(v) { this.livelyTarget = clamp(v, 0, 1); }
+  setAudioLevel(v) { this.env.audio = clamp(v, 0, 1); }
+  setBreeze(v) { this.breeze = clamp(v, 0, 0.5); }
+  waveAtViewer() { this.notice({ x: 0, z: 6 }, { prob: 0.6, radius: 99 }); }
+  startle() { this.noise(0.7); }
   cheer() { for (const c of this.characters) if (!c.hidden && Math.random() < 0.8) c.brain.reactTo('cheer'); }
 
   // ---------------------------------------------------------------- frame
@@ -222,9 +243,10 @@ export class World {
     const aspect = w / h;
     if (this.theme?.view) { // fit the whole bezel + a little wall into the canvas, whatever its aspect
       const v = this.theme.view, D = v.pos[2] - v.target[2];
-      const tight = Math.min(w, h) < 520 ? 0.55 : 0; // phones: shave the wall margin around the bezel
-      const fh = v.frameH - tight, fw = v.frameW - tight;
-      const halfH = Math.max(fh / 2, fw / 2 / aspect);
+      // 'cover': the box opening IS the screen. Fill the viewport edge to edge and crop whichever dimension overflows,
+      // so no wall, bezel or border can ever show, on a 16:9 TV, an ultrawide or a phone.
+      const openA = v.frameW / v.frameH;
+      const halfH = v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
       this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
       return;
     }
@@ -251,16 +273,23 @@ export class World {
     if (w.precip !== tg.precip) { w.intensity = damp(w.intensity, 0, 2.2, dt); if (w.intensity < 0.03) { w.precip = tg.precip; } }
     else w.intensity = damp(w.intensity, tg.intensity, 1.5, dt);
     w.fog = damp(w.fog, tg.fog, 1.4, dt); w.clouds = damp(w.clouds, tg.clouds, 1.6, dt); w.wind = damp(w.wind, tg.wind, 1.2, dt); w.thunder = tg.thunder;
+    if (this._later?.length) { for (let i = this._later.length - 1; i >= 0; i--) { const j = this._later[i]; j.t -= dt; if (j.t <= 0) { this._later.splice(i, 1); j.fn(); } } }
     this.gustVal = Math.max(0, this.gustVal - dt * 0.38);
+    this.director.update(dt, { night: env.night, daylight: 1 - env.night, cold: this.tempC != null ? this.tempC < 3 : true, precip: env.precipKind, lively: env.lively, overcast: env.overcast });
     const pmap = this.theme.precipMap;
     env.precipKind = w.intensity < 0.03 ? 'none' : (pmap[w.precip] || w.precip); env.precipI = w.intensity;
     env.thunder = w.thunder && w.intensity > 0.3; env.clouds = w.clouds; env.fog = w.fog; env.cloudColor = this.cloudDay;
-    env.wind = clamp(w.wind * 0.85 + this.gustVal * 1.1, 0, 1.4);
+    // wind direction: a slow random drift of its own, overridden for a few seconds by a gust
+    this.baseDirT -= dt; if (this.baseDirT <= 0) { this.baseDir = Math.random() < 0.5 ? -1 : 1; this.baseDirT = rnd(50, 160); }
+    this.gustDirT = Math.max(0, this.gustDirT - dt);
+    env.windDir = damp(env.windDir, this.gustDirT > 0 ? this.gustDir : this.baseDir, 3, dt);
+    env.wind = clamp(w.wind * 0.85 + this.gustVal * 1.1 + this.breeze, 0, 1.4);
+    env.lively = damp(env.lively, this.livelyTarget ?? env.lively, 0.5, dt);
 
     // lightning
     if (env.thunder) {
       this.nextFlash -= dt;
-      if (this.nextFlash <= 0) { this.flash = 1; this.nextFlash = rnd(5, 12); setTimeout(() => { for (const c of this.characters) if (!c.hidden && Math.random() < 0.45) c.brain.reactTo('startle'); }, 350); this.emit('lightning'); }
+      if (this.nextFlash <= 0) { this.flash = 1; this.nextFlash = rnd(5, 12); this.later(0.35, () => { for (const c of this.characters) if (!c.hidden && Math.random() < 0.45) c.brain.reactTo('startle'); }); this.emit('lightning'); }
     }
     this.flash = Math.max(0, this.flash - dt * 3.2); env.flash = this.flash;
 
@@ -275,26 +304,20 @@ export class World {
       }
     }
 
-    // viewer presence behaviours
+    // someone is in the room: now and then (never on a timer you could predict) one of them notices and may wave
     const v = env.viewer;
-    if (v.present && !this._viewerWas) { this._viewerT = 0.7; this._kidShown = false; }
-    this._viewerWas = v.present;
-    if (v.present) {
+    if (!v.present) this._viewerT = Math.max(this._viewerT, 6);
+    else {
       this._viewerT -= dt;
       if (this._viewerT <= 0) {
-        const pool = this.characters.filter((c) => !c.hidden && !c.dragged && c.brain.state !== 'react');
-        if (pool.length) {
-          const c = pick(pool);
-          if (v.audience === 'kid') { c.brain.reactTo(this._kidShown ? 'wave' : 'cheer', { kidAudience: true }); this._kidShown = true; }
-          else c.brain.reactTo(Math.random() < 0.7 ? 'wave' : 'bow');
-        }
-        this._viewerT = rnd(8, 14);
+        const pool = this.characters.filter((c) => !c.hidden && !c.dragged && c.brain.state !== 'react' && c.brain.state !== 'hidden');
+        if (pool.length) pick(pool).brain.reactTo('notice', { toward: 'camera', wave: Math.random() < (v.audience === 'kid' ? 0.6 : 0.25), emote: v.audience === 'kid' ? 'star' : (Math.random() < 0.5 ? 'heart' : '?') });
+        this._viewerT = rnd(25, 110) * (v.audience === 'kid' ? 0.6 : 1);
       }
     }
 
     // parallax + selection timeout
     this.view.px = damp(this.view.px, this.view.tx, 5, dt); this.view.py = damp(this.view.py, this.view.ty, 5, dt);
-    if (this.selected) { this._selT -= dt; if (this._selT <= 0) this.select(null); }
 
     this.theme.update(dt, env);
     this._projectiles(dt);
@@ -362,45 +385,6 @@ export class World {
   }
 
   render() { this.renderer.render(this.scene, this.camera); }
-
-  // ---------------------------------------------------------------- pointer: click to select/poke, drag to carry, tap ground to send
-  select(ch) {
-    if (this.selected) this.selected.setSelected(false);
-    this.selected = ch; if (ch) { ch.setSelected(true); this._selT = 9; }
-  }
-
-  attachPointer(el) {
-    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt = new THREE.Vector3();
-    let drag = null;
-    const aim = (e) => { const r = el.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, this.camera); };
-    const hitChar = () => { const h = ray.intersectObjects(this.characters.filter((c) => !c.hidden).map((c) => c.hitMesh), false); return h.length ? h[0].object.userData.character : null; };
-    el.addEventListener('pointerdown', (e) => {
-      aim(e); const c = hitChar();
-      if (c) { drag = { c, x: e.clientX, y: e.clientY, moved: false }; el.setPointerCapture(e.pointerId); return; }
-      if (this.selected && ray.ray.intersectPlane(plane, pt)) {
-        const p = { x: pt.x, z: pt.z };
-        if (this.free(p)) { this.selected.brain.command(p.x, p.z); this.emit('command', { name: this.selected.name }); }
-      }
-    });
-    el.addEventListener('pointermove', (e) => {
-      aim(e);
-      if (!drag) { el.style.cursor = hitChar() ? 'grab' : 'default'; return; }
-      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) {
-        drag.moved = true; drag.c.dragged = true; this.release(drag.c); drag.c.holdItem(null); drag.c.say('!', 1.2); el.style.cursor = 'grabbing';
-      }
-      if (drag.moved && ray.ray.intersectPlane(plane, pt)) {
-        const b = this.theme.bounds; drag.c.root.position.set(clamp(pt.x, b.minX + 0.2, b.maxX - 0.2), 0.8, clamp(pt.z, b.minZ + 0.2, b.maxZ - 0.2));
-      }
-    });
-    const up = () => {
-      if (!drag) return; const { c, moved } = drag; drag = null; el.style.cursor = 'default';
-      if (moved) {
-        c.dragged = false; this.resolve(c.root.position, 0.2); c.squash = 1; c.brain.afterDrop(); c.say('heart', 1.4);
-        this.emit('drop', { name: c.name });
-      } else { this.select(this.selected === c ? null : c); c.brain.reactTo('poke'); this.emit('poke', { name: c.name }); }
-    };
-    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  }
 
   snapshot() {
     return {

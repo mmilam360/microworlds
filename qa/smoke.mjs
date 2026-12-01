@@ -27,7 +27,7 @@ const snap = async (name) => { await page.evaluate(() => { document.body.classLi
 const state = () => page.evaluate(() => window.__mw.snapshot());
 const click = (sel, v) => page.click(`${sel} button[data-v="${v}"]`);
 const sim = (sec) => page.evaluate((s) => window.__mw.advance(s), sec);
-const hiddenCount = async () => (await state()).chars.filter((c) => c.hidden).length;
+const hiddenCount = () => page.evaluate(() => window.__mw.world.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home').length); // asleep indoors (not just off on a walk beyond the hills)
 
 const stats = await page.evaluate(() => {
   window.__mw.world.render();
@@ -54,9 +54,9 @@ await click('#wxSeg', 'snow'); await sim(10); await snap('s04-snow');
 assert.equal((await state()).env.precipKind, 'snow');
 await click('#wxSeg', 'storm'); await sim(10); await snap('s05-storm');
 
-await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(16); await snap('s06-night');
-const hidden = await hiddenCount(); console.log('hidden at night', hidden);
-assert.ok(hidden >= 2, `expected most characters indoors at night, got ${hidden}`);
+await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(34); await snap('s06-night');
+const hidden = await hiddenCount(); console.log('asleep indoors at night', hidden);
+assert.ok(hidden >= 3, `expected most characters asleep indoors at night, got ${hidden}`);
 await click('#timeSeg', 'day'); await sim(10);
 assert.equal(await hiddenCount(), 0, 'everyone should be up again by day');
 

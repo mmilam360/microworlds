@@ -41,7 +41,7 @@ export function makeFire() {
         f.visible = level > 0.02;
       });
       const fl = 0.88 + Math.sin(t * 23) * 0.06 + Math.sin(t * 11) * 0.06;
-      light.intensity = level * (6 + env.night * 20) * fl; halo.material.opacity = level * (0.5 + env.night * 0.5) * fl;
+      light.intensity = level * (6 + env.night * 20) * fl; halo.material.opacity = level * (0.16 + env.night * 0.8) * fl; // a faint warm bloom by day, a real glow at night
     },
   };
   return api;

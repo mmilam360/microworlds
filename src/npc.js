@@ -100,6 +100,11 @@ export function commonTasks() {
     { id: 'inside', spot: 'home', hide: true, dur: [10, 20],
       weight: (c) => (c.heavy && !c.night ? (c.kid ? 2 : 9) : 0) },
     chat.leader,
+    // Chase a hat the wind took, pick it up, put it back on. Only ever started by a gust (weight 0 = never chosen at random).
+    { id: 'fetchHat', internal: true, pose: 'crouch', dur: [1.1, 1.6], weight: () => 0, noAbort: true, travelPose: 'idle',
+      waypoints: (c, w, ch, br) => (br.errand ? [{ ...br.errand.land }] : null),
+      update(dt, ch, w, br) { br.st.t = (br.st.t || 0) + dt; if (br.st.t > 0.6 && br.errand) { br.errand.hat.parent?.remove(br.errand.hat); ch.restoreHat(); br.errand = null; ch.say(pick([null, 'heart', '!']), 1.4); } },
+      exit(ch, w, br) { if (br.errand) { br.errand.hat.parent?.remove(br.errand.hat); ch.restoreHat(); br.errand = null; } } },
     // Walk out of the frame along one of the walkways, spend a while offstage, then walk back in.
     { id: 'leave', offstage: true, dur: [0, 0], away: [14, 38], noAbort: true, micro: false,
       weight: (c) => (c.daylight > 0.3 && !c.heavy && c.t > c.ch.nextLeaveAt ? 1.1 : 0),

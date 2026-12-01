@@ -6,7 +6,8 @@
 //   reacts  - overrides from the world (earthquake, gust, being hit by a snowball, noticing the viewer)
 //
 // No LLM in the loop: moment-to-moment behaviour must be cheap and debuggable on a small device.
-import { rnd, clamp, wrapAngle, damp } from './shapes.js';
+import * as THREE from 'three';
+import { rnd, pick, clamp, wrapAngle, damp } from './shapes.js';
 
 export const faceYaw = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 
@@ -30,7 +31,7 @@ export class Brain {
       daylight: 1 - e.night, precip: e.precipKind, pI: e.precipI, thunder: e.thunder, clouds: e.clouds,
       heavy: (e.precipKind !== 'none' && e.precipI > 0.5) || e.thunder,
       wind: e.wind, viewer: e.viewer.present, audience: e.viewer.audience,
-      theme: w.theme.id, last: this.lastTask, t: w.t,
+      theme: w.theme.id, last: this.lastTask, t: w.t, lively: e.lively || 0, mood: w.director?.mood,
     };
   }
 
@@ -45,6 +46,7 @@ export class Brain {
     for (const t of w.theme.tasks) {
       let wt = t.weight(c, w);
       if (wt <= 0) continue;
+      if (w.director && !t.sleep && !t.hide) wt *= w.director.weightFactor(this.ch, t);
       if (t.id === this.lastTask) wt *= 0.25;
       if (t.spot && !w.hasFree(t.spot)) continue;
       pool.push([t, wt]);
@@ -66,7 +68,7 @@ export class Brain {
     else if (task.spot) { const s = w.claim(task.spot, ch); wps = s ? [s] : null; }
     else if (task.waypoints) wps = task.waypoints(c, w, ch, this);
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
-    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0;
+    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * (ch.kid ? 1.15 : 0.95);
     ch.lookAtYaw(null);
@@ -82,7 +84,7 @@ export class Brain {
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
-    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator;
+    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
     ch.pose = 'idle'; ch.speed = ch.kid ? 1.15 : 0.95; ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;
@@ -108,9 +110,10 @@ export class Brain {
     this.cancelMicro();
     if (this.task) { this.task.exit?.(ch, this.w, this); }
     ch.holdItem(null); ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
-    const spec = {
+    let spec = null;
+    if (type === 'gust') spec = this._gustReaction(opts); else if (type === 'notice') spec = this._noticeReaction(opts);
+    else spec = {
       quake:   { dur: 3.4, pose: 'stumble', say: '!' },
-      gust:    { dur: 2.4, pose: 'shield' },
       wave:    { dur: 2.6, pose: 'wave', say: opts.kidAudience ? 'star' : 'heart', face: true },
       startle: { dur: 0.8, pose: 'hop', say: '!' },
       cheer:   { dur: 2.4, pose: 'cheer', say: 'star', face: true },
@@ -124,14 +127,45 @@ export class Brain {
     this.react = { type, t: 0, ...spec };
     this.state = 'react'; ch.pose = spec.pose;
     if (spec.say) ch.say(spec.say, Math.min(2.2, spec.dur));
+    if (spec.lookYaw != null) { ch.lookAtYaw(spec.lookYaw); this.faceTo = spec.lookYaw; return; }
     if (type === 'waveBack' && opts.toward) { ch.lookAtYaw(faceYaw(ch.root.position, opts.toward.root.position)); this.faceTo = faceYaw(ch.root.position, opts.toward.root.position); }
     else if (spec.face) ch.lookAtYaw(this.w.camYaw);
-    else if (type === 'gust') ch.lookAtYaw(this.w.camYaw + Math.PI * 0.6);
+  }
+
+  /** One of several different, slightly random responses to being hit by wind. */
+  _gustReaction({ dir = 1, level = 1 } = {}) {
+    const ch = this.ch, w = this.w, hat = ch.hat && !ch.hatLost, r = Math.random();
+    const style = level > 1.0 && r < 0.3 ? 'tumble' : (hat && r < 0.55) ? 'holdHat' : r < 0.8 ? 'shield' : 'brace';
+    const yaw = (style === 'brace' ? dir : -dir) * Math.PI / 2;          // face into the wind, or turn your back to it
+    this.push = { vx: dir * (0.8 + level * 1.5) * (style === 'brace' ? 1.3 : 1), t: 0.8, T: 0.8 };
+    if (hat && level > 0.6 && Math.random() < (style === 'holdHat' ? 0.18 : 0.42)) this._blowHat(dir, level);
+    return { dur: 1.8 + Math.random() * 1.0, pose: style === 'holdHat' ? 'hand2head' : style === 'tumble' ? 'stumble' : 'shield', say: Math.random() < 0.4 ? '!' : null, lookYaw: yaw, style };
+  }
+  _blowHat(dir, level) {
+    const ch = this.ch, w = this.w, hat = ch.loseHat(); if (!hat) return;
+    const from = new THREE.Vector3(); hat.getWorldPosition(from);
+    const b = w.theme.bounds, land = { x: clamp(ch.x + dir * (1.6 + level * 1.6) + rnd(-0.4, 0.4), b.minX + 0.6, b.maxX - 0.6), z: clamp(ch.z + rnd(-1, 1), b.minZ + 0.5, b.maxZ - 0.5) };
+    w.resolve(land, 0.4);
+    ch.hatFlying = true;
+    w.launch(hat, from, { x: land.x, y: 0.12, z: land.z }, 0.9 + level * 0.3, { arc: 1.0, onLand: (m) => {
+      ch.hatFlying = false;
+      if (ch.hatRestoreOnLand) { ch.hatRestoreOnLand = false; ch.restoreHat(); return; }  // they went indoors while it was in the air
+      w.charGroup.add(m); m.position.set(land.x, 0.12, land.z); m.rotation.set(0, rnd(0, 6.28), 0);
+    } });
+    this.errand = { hat, land };
+  }
+  /** Turn to look at something (a position, or the viewer), maybe with an emote - then carry on. */
+  _noticeReaction({ toward = 'camera', emote, wave = false, up = false } = {}) {
+    const ch = this.ch, w = this.w;
+    const yaw = toward === 'camera' || !toward ? w.camYaw : faceYaw(ch.root.position, toward);
+    const say0 = emote !== undefined ? emote : pick([null, null, '?', '!', 'heart', 'star']);
+    const say = Math.random() < 0.5 ? say0 : null; // most of the time they just look; a bubble is the exception
+    return { dur: rnd(2.2, 4.4), pose: 'look', say, lookYaw: yaw, wave };
   }
 
   // ---- hiding: inside the home, or offstage beyond the frame ---------------------------
   enterHome(sleep) {
-    const ch = this.ch;
+    const ch = this.ch; ch.restoreHat(); this.errand = null;
     ch.hidden = true; ch.root.visible = false; this.state = 'hidden'; this.hiddenKind = 'home'; ch.moving = false;
     this.w.theme.onEnterHome?.(ch, sleep);
   }
@@ -143,7 +177,7 @@ export class Brain {
     this.w.theme.onExitHome?.(ch);
   }
   goOffstage(task) {
-    const ch = this.ch;
+    const ch = this.ch; ch.restoreHat(); this.errand = null;
     ch.hidden = true; ch.root.visible = false; ch.holdItem(null); ch.moving = false; this.w.release(ch);
     this.state = 'hidden'; this.hiddenKind = 'offstage'; this.timer = rnd(task.away[0], task.away[1]);
     this.gate = this.wps[this.wps.length - 1].gate || this.gate;
@@ -269,8 +303,14 @@ export class Brain {
       if (r.type === 'quake') ch.pose = r.t < 2.3 ? 'stumble' : r.t < 3.0 ? 'fall' : 'idle';
       if (r.type === 'wave' || r.type === 'cheer' || r.type === 'bow' || r.type === 'poke') this.turnToward(w.camYaw, dt);
       if (r.type === 'wave' && r.t > 1.7) ch.pose = 'idle';
-      if (r.type === 'waveBack' && this.faceTo != null) this.turnToward(this.faceTo, dt);
-      if (r.t >= r.dur) { this.react = null; ch.lookAtYaw(null); ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.3, 1.2); }
+      if ((r.type === 'waveBack' || r.type === 'notice' || r.type === 'gust') && this.faceTo != null) this.turnToward(this.faceTo, r.type === 'gust' ? dt * 1.5 : dt);
+      if (r.type === 'notice' && r.wave && r.t > 1.1 && r.t < r.dur - 0.4) ch.pose = 'wave';
+      if (r.type === 'gust' && r.style === 'tumble') ch.pose = r.t < 0.9 ? 'stumble' : r.t < 1.5 ? 'fall' : 'idle';
+      if (this.push && this.push.t > 0) { const P = ch.root.position, k = this.push.t / this.push.T; P.x += this.push.vx * dt * k; this.w.resolve(P, 0.2); this.push.t -= dt; }
+      if (r.t >= r.dur) {
+        this.react = null; ch.lookAtYaw(null); ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.3, 1.2);
+        if (this.errand) { const ft = this.w.theme.tasks.find((x) => x.id === 'fetchHat'); if (!ft || !this.begin(ft)) { ch.restoreHat(); this.errand = null; } }
+      }
       return;
     }
 

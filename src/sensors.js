@@ -1,7 +1,7 @@
 // Browser sensor hub. Everything runs locally in the page: webcam frames are downscaled to 80x60,
 // analysed, and discarded. Nothing is uploaded or recorded. On the real device this module is the
 // swap point for hardware (mmWave radar, ambient-light sensor, MEMS mic, ToF) emitting the same events.
-import { MotionAnalyzer, GestureDetector, LightSensor, BlowDetector, lumaFromRGBA, estimateAudience } from './analysis.js';
+import { MotionAnalyzer, LightSensor, BlowDetector, lumaFromRGBA, estimateAudience } from './analysis.js';
 
 const W = 80, H = 60;
 
@@ -16,7 +16,6 @@ export class SensorHub {
       blow: 0, volume: 0, audience: 'unknown', lastGesture: null, faceBoxes: [],
     };
     this.motion = new MotionAnalyzer(W, H, { threshold: this.settings.motionThreshold });
-    this.gestures = new GestureDetector();
     this.light = new LightSensor({ offLevel: this.settings.lightOff, onLevel: this.settings.lightOn });
     this.blow = new BlowDetector({ sensitivity: this.settings.blowSens });
     this._lastMotionAt = 0; this._lastFaceAt = 0; this._lastSeenAt = -1e9; this._lastAudience = 'unknown';
@@ -75,7 +74,7 @@ export class SensorHub {
     if (ctx.state === 'suspended') await ctx.resume();
     const src = ctx.createMediaStreamSource(this.micStream);
     const an = this.analyser = ctx.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.25;
-    src.connect(an); this._freq = new Uint8Array(an.frequencyBinCount);
+    src.connect(an); this._freq = new Uint8Array(an.frequencyBinCount); this._td = new Uint8Array(an.fftSize);
     this.state.mic = true;
   }
 
@@ -99,6 +98,14 @@ export class SensorHub {
       let vol = 0; for (let i = 1; i < 80; i++) if (this._freq[i] > vol) vol = this._freq[i];
       s.volume = vol / 255;
       if (r.fired) this.emit('blow', { level: r.level });
+      if (now - (this._lastAudioAt || 0) >= 50) { // loudness (RMS of the waveform) + how much of it is deep bass
+        this._lastAudioAt = now; this.analyser.getByteTimeDomainData(this._td);
+        let sum = 0; for (let i = 0; i < this._td.length; i++) { const v = (this._td[i] - 128) / 128; sum += v * v; }
+        const rms = Math.sqrt(sum / this._td.length);
+        const binHz = this.audioCtx.sampleRate / (this._freq.length * 2); let low = 0, all = 0;
+        for (let i = 1; i < this._freq.length; i++) { const e = this._freq[i] * this._freq[i]; all += e; if (i * binHz < 180) low += e; }
+        s.level = rms; this.emit('audio', { t: now, level: Math.min(1, rms * 2.2), low: all > 0 ? low / all : 0 });
+      }
     }
   }
 
@@ -111,7 +118,7 @@ export class SensorHub {
     s.brightness = m.brightness;
     const cx = m.cx == null ? null : 1 - m.cx; // mirror: user's right = +x
     s.motion = { energy: m.energy, cx: cx ?? s.motion.cx, cy: m.cy ?? s.motion.cy };
-    for (const g of this.gestures.push(now, { energy: m.energy, cx, cy: m.cy })) { s.lastGesture = { ...g, at: now }; this.emit('gesture', g); }
+    this.emit('motion', { t: now, energy: m.energy, cx, cy: m.cy }); // raw physical signal; the AmbientMapper decides what it means
     const l = this.light.update(now, m.brightness);
     if (l) { s.lightsOn = l.lightsOn; this.emit('lights', { on: l.lightsOn, brightness: l.brightness }); }
   }

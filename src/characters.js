@@ -110,7 +110,7 @@ export class Character {
     // hat
     const hat = outfit.hat;
     if (hat) {
-      const g = pivot(0, 0.19, 0); head.add(g);
+      const g = pivot(0, 0.19, 0); head.add(g); this.hat = g; this.hatHome = { p: g.position.clone(), s: g.scale.clone() };
       if (hat.type === 'straw' || hat.type === 'sun') {
         const brim = cyl(0.36, 0.36, 0.035, hat.color, 28); brim.position.y = 0.17; g.add(brim);
         const dome = ball(0.2, hat.color); dome.scale.set(1, 0.7, 1); dome.position.y = 0.19; g.add(dome);
@@ -163,6 +163,16 @@ export class Character {
   restoreSandal(side = 'B') {
     const s = this.sandals?.[side]; if (!s || !s.userData.lost) return;
     s.userData.lost = false; s.userData.hip.add(s); s.position.set(0, 0, 0); s.rotation.set(0, 0, 0); s.scale.set(1, 1, 1);
+  }
+  /** The hat leaves the head and becomes a free object in the world (returned so the caller can fling it). */
+  loseHat() {
+    if (!this.hat || this.hatLost) return null;
+    this.hatLost = true; this.root.parent.attach(this.hat); return this.hat; // attach() keeps its world scale and position
+  }
+  restoreHat() {
+    if (!this.hat || !this.hatLost) return;
+    if (this.hatFlying) { this.hatRestoreOnLand = true; return; }
+    this.hatLost = false; this.j.head.add(this.hat); this.hat.position.copy(this.hatHome.p); this.hat.rotation.set(0, 0, 0); this.hat.scale.copy(this.hatHome.s);
   }
   setGlasses(on) { this.wearingGlasses = on; if (this.glasses) this.glasses.visible = on; }
   setSelected(v) { this.selected = v; this.ring.visible = v; }

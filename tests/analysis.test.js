@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MotionAnalyzer, GestureDetector, LightSensor, BlowDetector, estimateAudience, lumaFromRGBA } from '../src/analysis.js';
+import { MotionAnalyzer, LightSensor, BlowDetector, estimateAudience, lumaFromRGBA } from '../src/analysis.js';
 import { mapWeather, daylightFactor, fallbackSun, mapWWO, sunTimes } from '../src/live.js';
 
 const W = 64, H = 48;
@@ -14,63 +14,10 @@ function frame(bg, blob) {
   }
   return f;
 }
-function run(det, motion, samples) {
-  const events = [];
-  samples.forEach((b, i) => {
-    const m = motion.analyze(frame(b.bg ?? 90, b.blob));
-    for (const e of det.push(i * 66, m)) events.push({ ...e, at: i });
-  });
-  return events;
-}
 
 test('luma conversion', () => {
   const out = lumaFromRGBA(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255]), 2, 1);
   assert.ok(out[0] >= 254 && out[1] === 0);
-});
-
-test('still room produces no motion and no gestures', () => {
-  const ma = new MotionAnalyzer(W, H), gd = new GestureDetector();
-  const ev = run(gd, ma, Array.from({ length: 40 }, () => ({})));
-  assert.deepEqual(ev, []);
-});
-
-test('a person jumping (blob goes up then down) is a jump, not a wave', () => {
-  const ma = new MotionAnalyzer(W, H), gd = new GestureDetector();
-  const s = [];
-  for (let i = 0; i < 6; i++) s.push({ blob: { x: 32, y: 30, rx: 8, ry: 14 } });
-  // 12 frames: rise ~13 px then fall
-  for (let i = 0; i < 12; i++) { const k = Math.sin((i / 11) * Math.PI); s.push({ blob: { x: 32, y: 30 - 13 * k, rx: 8, ry: 14 } }); }
-  for (let i = 0; i < 6; i++) s.push({ blob: { x: 32, y: 30, rx: 8, ry: 14 } });
-  const ev = run(gd, ma, s).filter((e) => e.type !== 'burst');
-  assert.equal(ev.length, 1, JSON.stringify(ev));
-  assert.equal(ev[0].type, 'jump');
-});
-
-test('a waving hand (horizontal oscillation) is a wave, not a jump', () => {
-  const ma = new MotionAnalyzer(W, H), gd = new GestureDetector();
-  const s = [];
-  for (let i = 0; i < 4; i++) s.push({});
-  for (let i = 0; i < 18; i++) s.push({ blob: { x: 32 + 8 * Math.sin(i * 1.15), y: 20, rx: 5, ry: 7 } });
-  const ev = run(gd, ma, s).filter((e) => e.type !== 'burst');
-  assert.equal(ev.length, 1, JSON.stringify(ev));
-  assert.equal(ev[0].type, 'wave');
-});
-
-test('walking sideways across the frame is neither jump nor wave', () => {
-  const ma = new MotionAnalyzer(W, H), gd = new GestureDetector();
-  const s = [];
-  for (let i = 0; i < 4; i++) s.push({});
-  for (let i = 0; i < 20; i++) s.push({ blob: { x: 10 + i * 2.2, y: 28, rx: 7, ry: 13 } });
-  const ev = run(gd, ma, s).filter((e) => e.type !== 'burst');
-  assert.deepEqual(ev, []);
-});
-
-test('sudden big motion out of stillness is a burst', () => {
-  const ma = new MotionAnalyzer(W, H), gd = new GestureDetector();
-  const s = Array.from({ length: 8 }, () => ({}));
-  s.push({ blob: { x: 32, y: 24, rx: 26, ry: 20 } });
-  const ev = run(gd, ma, s);
-  assert.ok(ev.some((e) => e.type === 'burst'));
 });
 
 test('lights: dark room flips off after dwell; hysteresis stops flicker; bright flips on', () => {

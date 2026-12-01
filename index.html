@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1814">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Microworlds</title>
+<link rel="stylesheet" href="./styles.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/build/three.module.js",
+  "three/addons/": "./vendor/three/examples/jsm/",
+  "mediapipe-vision": "./vendor/mediapipe/vision_bundle.mjs"
+} }
+</script>
+</head>
+<body>
+<main id="wall">
+  <div id="frame">
+    <div id="glass"></div>
+  </div>
+</main>
+
+<aside id="panel" aria-label="Microworlds controls">
+  <div class="phead"><h1>Microworlds</h1><button id="panelHide" class="ghost" title="Hide panel (H)">Hide</button></div>
+
+  <section>
+    <h2>World</h2>
+    <div class="row"><span class="lab">Time</span><div class="seg" id="timeSeg"><button data-v="auto">Auto</button><button data-v="day">Day</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div></div>
+    <div class="row"><span class="lab">Weather</span><div class="seg wrap" id="wxSeg"><button data-v="live">Live</button><button data-v="clear">Clear</button><button data-v="rain">Rain</button><button data-v="storm">Storm</button><button data-v="snow">Snow</button><button data-v="fog">Fog</button></div></div>
+    <p id="liveInfo" class="muted">Live weather off.</p>
+  </section>
+
+  <section>
+    <h2>Trigger by hand</h2>
+    <div class="grid2">
+      <button data-act="quake">Earthquake <kbd>E</kbd></button>
+      <button data-act="gust">Gust / blow <kbd>G</kbd></button>
+      <button data-act="wave">Wave hello <kbd>W</kbd></button>
+      <button data-act="startle">Startle <kbd>X</kbd></button>
+      <button data-act="cheer">Cheer <kbd>C</kbd></button>
+      <button data-act="lights">Lights off/on <kbd>L</kbd></button>
+    </div>
+    <p class="muted">Click a character to select it; drag to pick it up; click the ground to send the selected one there.</p>
+  </section>
+
+  <section>
+    <h2>Sensors <span class="muted">(all local; nothing leaves this page)</span></h2>
+    <div class="grid2">
+      <button id="btnCam">Enable camera</button>
+      <button id="btnMic">Enable microphone</button>
+    </div>
+    <canvas id="camPreview" width="320" height="240"></canvas>
+    <dl class="stat">
+      <dt>Presence</dt><dd id="sPresence">-</dd>
+      <dt>People</dt><dd id="sPeople">-</dd>
+      <dt>Vision AI</dt><dd id="sVision">off</dd>
+      <dt>Lights</dt><dd id="sLights">-</dd>
+      <dt>Motion</dt><dd><span class="bar"><i id="barMotion"></i></span></dd>
+      <dt>Blow</dt><dd><span class="bar"><i id="barBlow"></i></span></dd>
+      <dt>Audience</dt><dd><div class="seg" id="audSeg"><button data-v="auto">Auto</button><button data-v="kid">Kid</button><button data-v="adult">Adult</button></div></dd>
+    </dl>
+    <label class="slide">Motion sensitivity<input id="rngMotion" type="range" min="8" max="50" value="22"></label>
+    <label class="slide">Blow sensitivity<input id="rngBlow" type="range" min="50" max="200" value="100"></label>
+    <label class="slide">Dark-room threshold<input id="rngDark" type="range" min="10" max="100" value="38"></label>
+    <label class="check"><input id="chkParallax" type="checkbox" checked> Head-tracked parallax</label>
+  </section>
+
+  <section>
+    <h2>Event log</h2>
+    <ol id="log"></ol>
+  </section>
+</aside>
+<button id="panelShow" class="gear" hidden aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="start">
+  <div class="card">
+    <h1>Microworlds</h1>
+    <p class="lead">A tiny winter world on your wall. The little people go about their day, and the frame notices what is happening in your room.</p>
+    <ul class="what">
+      <li><b>Camera</b> sees when someone is there, a wave, a jump, and when the lights go out.</li>
+      <li><b>Location</b> brings the real weather and daylight into the frame.</li>
+      <li><b>Microphone</b> hears you blow on the frame.</li>
+    </ul>
+    <label class="check"><input id="optCam" type="checkbox" checked> Use the camera</label>
+    <label class="check"><input id="optMic" type="checkbox" checked> Use the microphone</label>
+    <label class="check"><input id="optLive" type="checkbox" checked> Match my local weather and daylight</label>
+    <div class="actions"><button id="go" class="primary">Start</button><button id="goNoSensors">Look without sensors</button></div>
+    <p class="muted">Everything runs on this device. Camera frames are shrunk to a tiny grid, read, and thrown away. Nothing is recorded or sent anywhere.</p>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

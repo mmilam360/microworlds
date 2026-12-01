@@ -1,0 +1,15 @@
+{
+  "name": "microworlds",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Microworlds — an interactive living diorama for a wall frame. Web prototype.",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "three": "^0.187.0"
+  }
+}

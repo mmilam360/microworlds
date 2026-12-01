@@ -121,6 +121,8 @@ export class Character {
     head.scale.setScalar(spec.kid ? 1.14 : 1);
   }
 
+  /** A natural walking speed (world units / s) for this body. The animated rig overrides it with its measured stride. */
+  pace() { return (this.kid ? 1.05 : 0.92) * this.baseScale * 0.85; }
   get x() { return this.root.position.x; }
   get z() { return this.root.position.z; }
 

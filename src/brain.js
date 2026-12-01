@@ -43,6 +43,7 @@ export class Brain {
       if (t && this.revenge.who && !this.revenge.who.hidden) { this.forceTarget = this.revenge.who; this.revenge = null; return t; }
     }
     this.revenge = null;
+    if (this.forceNext) { const t = w.theme.tasks.find((x) => x.id === this.forceNext); this.forceNext = null; if (t && (!t.spot || w.hasFree(t.spot)) && t.weight(c, w) > -1) return t; }
     for (const t of w.theme.tasks) {
       let wt = t.weight(c, w);
       if (wt <= 0) continue;
@@ -70,10 +71,10 @@ export class Brain {
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
     ch.pose = task.travelPose || 'idle';
-    ch.speed = (task.speed || 1) * (ch.kid ? 3.2 : 2.9); // this matches the measured stride of the walk clip -> feet plant instead of skating // a natural walking pace for their body size (the walk clip is measured to match)
+    ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
     ch.lookAtYaw(null);
     if (task.item) ch.holdItem(task.item(ch), task.hand || 'A');
-    this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0; this.cmd = false;
+    this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0; this.cmd = false; this.sp = 0;
     return true;
   }
 
@@ -85,7 +86,7 @@ export class Brain {
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
-    ch.pose = 'idle'; ch.speed = ch.kid ? 3.2 : 2.9; ch.lookAtYaw(null);
+    ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;
   }
@@ -94,9 +95,10 @@ export class Brain {
     const ch = this.ch, t = this.task;
     if (t?.exit) t.exit(ch, this.w, this);
     ch.holdItem(null); ch.moving = false; ch.pose = 'idle'; ch.lookAtYaw(null);
-    ch.speed = ch.kid ? 3.2 : 2.9;
+    ch.speed = ch.pace();
     this.w.release(ch);
-    this.task = null; this.partner = null; this.state = 'idle'; this.timer = rnd(0.4, 1.6); this.faceTo = null;
+    if (this.cargo) { this.cargo.done?.(ch, this.w); this.cargo = null; } // a traveller's load is put down where it belongs
+    this.task = null; this.partner = null; this.state = 'idle'; this.timer = rnd(1.4, 3.4); this.faceTo = null; // a beat to take stock before the next thing
   }
 
   // ---- reactions (override whatever the character is doing) ---------------------------
@@ -172,7 +174,9 @@ export class Brain {
   exitHome() {
     const ch = this.ch, h = this.w.theme.spots.home[0];
     ch.hidden = false; ch.root.visible = true;
-    ch.root.position.set(h.x, 0, h.z); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
+    const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1]];
+    const o = offs.find(([ox, oz]) => !this.w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - (h.x + ox), c.root.position.z - (h.z + oz)) < 0.95)) || offs[0];
+    ch.root.position.set(h.x + o[0], 0, h.z + o[1]); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
     this.task = null; this.w.release(ch); this.state = 'idle'; this.timer = rnd(0.5, 3); this.hiddenKind = null;
     this.w.theme.onExitHome?.(ch);
   }
@@ -188,8 +192,10 @@ export class Brain {
     ch.hidden = false; ch.root.visible = true; this.hiddenKind = null; this.task = null;
     ch.root.position.set(g.far.x, 0, g.far.z); ch.root.rotation.y = faceYaw(g.far, g.edge);
     ch.nextLeaveAt = w.t + rnd(60, 130);
-    const dest = w.randomPoint() || g.approach;
-    this.begin(w.theme.arriveTask, [g.edge, g.approach, dest]);
+    const cg = ch.cargo; ch.cargo = null;
+    const dest = cg?.dest ? cg.dest(w, ch) : (w.randomPoint() || g.approach);
+    this.begin(w.theme.arriveTask, [{ ...g.edge, tight: true }, { ...g.approach }, dest]);
+    if (cg) { ch.holdItem(cg.item?.(ch) ?? null, 'front'); this.cargo = cg; }
   }
 
   command(x, z) {
@@ -200,7 +206,7 @@ export class Brain {
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.task = null; this.react = null; this.partner = null;
     this.wps = [{ x, z }]; this.wpi = 0; this.state = 'travel'; this.cmd = true; this.travelT = 0; this.stuckT = 0; this.stuckRef = 1e9; this.detours = 0;
-    ch.pose = 'idle'; ch.speed = ch.kid ? 3.6 : 3.3;
+    ch.pose = 'idle'; ch.speed = ch.pace() * 1.35;
   }
 
   afterDrop() {
@@ -259,21 +265,71 @@ export class Brain {
       }
       if (d < m && d >= 0) { const s = (m - Math.min(d, m)) / m * (d > 1e-3 ? 1 : 1); px += (ox / d) * s; pz += (oz / d) * s; }
     }
+    // other people: personal space + yielding. Anyone ahead of me inside my path is steered around (never walked through);
+    // a standing person is simply an obstacle, two walkers meeting head-on settle it by priority (the junior slows and lets go).
+    let yieldF = 1; const myR = this.radius(), tx0 = dx / dist, tz0 = dz / dist;
     for (const c of w.characters) {
       if (c === ch || c.hidden || c.dragged) continue;
-      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz);
-      if (d < 0.55 && d > 1e-3) { const s = (0.55 - d) / 0.55; px += (ox / d) * s * 0.8; pz += (oz / d) * s * 0.8; }
+      const cx = c.root.position.x - p.x, cz = c.root.position.z - p.z, d = Math.hypot(cx, cz);
+      const space = myR + c.brain.radius() + 0.35;
+      if (d < 1e-3 || d > space * 2.4) continue;
+      if (Math.hypot(c.root.position.x - tx, c.root.position.z - tz) < space * 1.3) continue;   // I am walking up to this person (chat, a hand-over): no repulsion; the hard floor below still keeps bodies apart
+      const ahead = (cx * tx0 + cz * tz0) / d;                         // 1 = directly in my way
+      if (d < space) { const s2 = (space - d) / space; px -= (cx / d) * s2 * 1.1; pz -= (cz / d) * s2 * 1.1; }
+      if (ahead > 0.25 && d < space * 2.2) {
+        const cross = tx0 * cz - tz0 * cx;
+        const side = Math.abs(cross) < 0.22 * d ? 1 : (cross > 0 ? 1 : -1);   // nearly head-on: everyone keeps to the same hand, so two walkers pass instead of mirroring each other
+        px += -tz0 * side * (0.9 * ahead); pz += tx0 * side * (0.9 * ahead);
+        // two walkers closing on each other: the junior one eases off (never to a stop) and lets the other through
+        const theirMoving = c.moving && c.brain.state === 'travel';
+        if (theirMoving && d < space * 1.6 && this.pri() < c.brain.pri()) yieldF = Math.min(yieldF, clamp((d - space * 0.7) / (space * 0.9), 0.35, 1));
+      }
     }
+    this.yielding = yieldF < 0.6;
+    // Avoidance steers a walker around things; it must never turn them back toward where they came from. Crowds add up, so
+    // cancel most of any component pointing away from the goal, and cap the total sideways shove.
+    const back = px * tx0 + pz * tz0;
+    if (back < 0) { px -= back * tx0 * 0.9; pz -= back * tz0 * 0.9; }
+    const am = Math.hypot(px, pz) * 1.8; if (am > 1.1) { px *= 1.1 / am; pz *= 1.1 / am; }
     let sx = dx / dist + px * 1.8, sz = dz / dist + pz * 1.8;
     const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
     const want = Math.atan2(sx, sz); let hd = ch.root.rotation.y;
     const diff = wrapAngle(want - hd);
-    hd += clamp(diff, -7 * dt, 7 * dt); ch.root.rotation.y = hd;
-    const step = Math.min(dist, ch.speed * speedMul * dt * Math.max(0.15, Math.cos(diff)));
+    hd += clamp(diff, -4.6 * dt, 4.6 * dt); ch.root.rotation.y = hd;       // people turn, they do not pivot on a spot
+    // ease in and out: nobody starts or stops at full speed, and the last leg slows into the destination
+    const lastLeg = this.wpi >= this.wps.length - 1;
+    const goal = ch.speed * speedMul * yieldF * Math.max(0.15, Math.cos(diff)) * (lastLeg ? clamp(dist / 1.1, 0.4, 1) : 1);
+    this.sp = (this.sp ?? 0) + (goal - (this.sp ?? 0)) * Math.min(1, dt * (goal < this.sp ? 7 : 3.2));
+    const step = Math.min(dist, this.sp * dt);
     p.x += Math.sin(hd) * step; p.z += Math.cos(hd) * step;
+    // hard floor: two bodies never overlap, whatever happened above (a push, a spawn, a crowded spot)
+    for (const c of w.characters) {
+      if (c === ch || c.hidden || c.dragged) continue;
+      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.82;
+      if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
+    }
     w.resolve(p, 0.2);
     ch.moving = true;
     return Math.hypot(tx - p.x, tz - p.z);
+  }
+
+  /** Body footprint radius in world units, and a stable priority for settling who gives way. */
+  radius() { return 0.28 * this.ch.baseScale; }                 // shoulder-width body, not arms-and-hat
+  pri() { if (this._pri == null) { let h = 7; for (const c of this.ch.name) h = (h * 31 + c.charCodeAt(0)) % 997; this._pri = h; } return this._pri + (this.task?.errand ? 500 : 0); }
+
+  /** Standing people ease apart when their bodies intersect (a shared spot, a hand-over, someone walking up): they shuffle, they do not stack. */
+  separate(dt) {
+    const ch = this.ch, w = this.w, p = ch.root.position;
+    if (ch.hidden || ch.dragged || (this.state === 'perform' && this.wps.length && this.wps[this.wps.length - 1].y != null)) return; // seated people stay put
+    const myR = this.radius(); let px = 0, pz = 0;
+    for (const c of w.characters) {
+      if (c === ch || c.hidden || c.dragged) continue;
+      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.95;
+      if (d >= min) continue;
+      const k = (min - d) / min;
+      if (d < 1e-4) { this.sepA = this.sepA ?? Math.random() * 6.28; px += Math.cos(this.sepA); pz += Math.sin(this.sepA); } else { px += (ox / d) * k; pz += (oz / d) * k; }
+    }
+    if (px || pz) { p.x += px * dt * 1.6; p.z += pz * dt * 1.6; w.resolve(p, 0.2); }
   }
 
   turnToward(yaw, dt) {
@@ -314,10 +370,10 @@ export class Brain {
       return;
     }
 
-    if (this.state === 'micro') { this.updateMicro(dt); return; }
+    if (this.state === 'micro') { this.separate(dt); this.updateMicro(dt); return; }
 
     if (this.state === 'idle') {
-      ch.moving = false;
+      ch.moving = false; this.separate(dt);
       if (this.frozen) { this.timer = 1e9; return; } // debug/test: no self-started behaviour (can still react / be pulled into a pair task)
       if (ch.wearingGlasses && (w.env.night > 0.5 || (w.env.precipKind !== 'none' && w.env.precipI > 0.05))) ch.setGlasses(false);
       this.timer -= dt; this.microT -= dt;
@@ -334,14 +390,18 @@ export class Brain {
       this.travelT += dt; this.microT -= dt;
       const wp = this.wps[this.wpi];
       const d = this.moveToward(wp.x, wp.z, dt);
-      if (d < this.stuckRef - 0.05) { this.stuckRef = d; this.stuckT = 0; } else this.stuckT += dt;
+      if (d < this.stuckRef - 0.05) { this.stuckRef = d; this.stuckT = 0; } else if (!this.yielding) this.stuckT += dt;
+      this.task?.travelUpdate?.(dt, ch, w, this);
       // blocked? try a detour waypoint before giving up (there is no navmesh, only steering + collision)
       if (this.stuckT > 1.4 && this.detours < 2 && !wp.gate && !this.cmd) {
         const q = w.randomPoint(); if (q) { this.wps.splice(this.wpi, 0, q); this.detours++; this.stuckRef = 1e9; this.stuckT = 0; return; }
       }
       if (this.stuckT > 4 || this.travelT > 60) { this.cmd = false; this.endTask(); return; }
-      if (d < (wp.y != null ? 0.05 : 0.09)) {
+      const finalLeg = this.wpi >= this.wps.length - 1, tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
+      if (d < tol) {
         this.stuckRef = 1e9; this.stuckT = 0; this.wpi++;
+        this.task?.onReach?.(this.wpi - 1, ch, w, this);              // pick something up, open a door, put something down
+        if (this.state !== 'travel') return;                           // the hook may have ended or changed the task
         if (this.wpi >= this.wps.length) { this.arrive(); return; }
       }
       if (this.task) { this.checkT += dt; if (this.checkT > 1.5) { this.checkT = 0; this.maybeAbort(); } }
@@ -350,7 +410,7 @@ export class Brain {
     }
 
     if (this.state === 'perform') {
-      ch.moving = false;
+      ch.moving = false; this.separate(dt);
       const t = this.task, last = this.wps[this.wps.length - 1];
       if (last.yaw != null) this.turnToward(last.yaw, dt);
       else if (this.faceTo != null) this.turnToward(this.faceTo, dt);

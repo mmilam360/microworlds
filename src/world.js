@@ -163,10 +163,13 @@ export class World {
     return null;
   }
   hasFree(name) { const s = this.theme.spots[name]; return !!s && s.some((x) => x.shared || !x.by); }
+  /** A spot is clear when nobody (else) is standing on it: a task that just ended releases its spot while its person is still there. */
+  spotClear(s, ch) { return !this.characters.some((o) => o !== ch && !o.hidden && !o.dragged && Math.hypot(o.root.position.x - s.x, o.root.position.z - s.z) < 1.0); }
   claim(name, ch) {
     const s = (this.theme.spots[name] || []).filter((x) => x.shared || !x.by);
     if (!s.length) return null;
-    const slot = pick(s); if (!slot.shared) slot.by = ch; return slot;
+    const clear = s.filter((x) => this.spotClear(x, ch));
+    const slot = pick(clear.length ? clear : s); if (!slot.shared) slot.by = ch; return slot;
   }
   release(ch) { for (const k in this.theme.spots) for (const s of this.theme.spots[k]) if (s.by === ch) s.by = null; }
 

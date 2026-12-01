@@ -18,19 +18,22 @@ const runTasks = (themeId) => page.evaluate((themeId) => {
   const mw = window.__mw, w = mw.world; w.setTheme(themeId); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 });
   mw.advance(3);
   const focus = new Set([w.characters[1], w.characters[3]]); // bystanders are frozen so they cannot hog spots
-  for (const c of w.characters) if (!focus.has(c)) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.state = 'idle'; c.brain.timer = 1e9; c.brain.frozen = true; w.release(c); }
+  w.director.nextEventIn = 1e9; // no random gusts or visitors while a task is being timed
+  for (const c of w.characters) if (!focus.has(c)) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.holdItem(null); w.release(c); c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; c.brain.frozen = true; } // bystanders are in town, not standing around as statues
+  { const V = w.theme.props?.village?.ledger; if (V) { if (!V.saplings.some((s) => !s.planted)) V.saplings.push({ born: w.director.state.days, u: 0.4, v: 0.5 }); w.theme.props.village.state.parcels = 2; w.theme.props.village.refreshDepot(); } }
   const out = [];
   for (const task of w.theme.tasks) {
     if (task.sleep || task.internal) continue; // sleep: covered by the night test in smoke.mjs; internal: only started by a reaction (qa/environment.mjs)
     const ch = w.characters[task.id === 'sandcastle' || task.id === 'splash' || task.id === 'snowman' ? 3 : 1];
     ch.brain.endTask?.(); ch.brain.react = null; ch.hidden = false; ch.root.visible = true;
+    { const pr = w.characters[3]; if (pr !== ch && !pr.hidden) { pr.brain.endTask?.(); pr.brain.state = 'idle'; pr.brain.timer = 1e9; pr.root.position.set(Math.max(-11, Math.min(11, ch.x + 3)), 0, Math.max(-6, Math.min(5, ch.z + 0.6))); w.resolve(pr.root.position, 0.2); } } // a pair task needs somebody nearby
     const before = { x: ch.x, z: ch.z };
     ch.brain.begin(task);
     const began = ch.brain.task === task;
     let why = null;
     if (!began) why = { state: ch.brain.state, others: w.characters.map((o) => `${o.name}:${o.brain.state}:${o.brain.partner ? 'paired' : '-'}:${Math.hypot(o.x - ch.x, o.z - ch.z).toFixed(1)}`) };
     let tPerform = null, tDone = null, t = 0, maxY = 0;
-    for (; t < 90; t += 0.05) {
+    for (; t < (task.offstage ? 160 : 90); t += 0.05) {   // a trip out of the frame includes up to ~40 s away
       w.update(0.05);
       maxY = Math.max(maxY, ch.root.position.y);
       const st = ch.brain.state;

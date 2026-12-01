@@ -166,6 +166,9 @@ export class KenneyCharacter extends Character {
     this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
   }
 
+  /** An unhurried walk: ~65% of the speed the walk clip was authored for, so the feet plant and the gait reads as strolling. */
+  pace() { const nom = this.stride?.walk ? this.stride.walk * this.model.scale.x * this.baseScale : this.baseScale; return nom * (this.kid ? 0.74 : 0.66); }
+
   /** Speech/emote icons were removed on purpose: the world must look like real little people, not a game HUD. */
   say() {}
 

@@ -56,8 +56,10 @@ await click('#wxSeg', 'storm'); await sim(10); await snap('s05-storm');
 await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(34); await snap('s06-night');
 const hidden = await hiddenCount(); console.log('asleep indoors at night', hidden);
 assert.ok(hidden >= 3, `expected most characters asleep indoors at night, got ${hidden}`);
-await click('#timeSeg', 'day'); await sim(10);
-assert.equal(await hiddenCount(), 0, 'everyone should be up again by day');
+await click('#timeSeg', 'day');
+// indoor stays are finite by design (a visit is up to ~20 s), so give everyone time to come out
+let hiddenDay = 0; for (let i = 0; i < 40; i += 2) { await sim(2); hiddenDay = await hiddenCount(); if (hiddenDay === 0) break; }
+assert.equal(hiddenDay, 0, 'everyone should be up again by day');
 
 await sim(2); assert.equal((await state()).fireLit, true);
 await page.keyboard.press('g'); await sim(0.9); await snap('s07-gust');

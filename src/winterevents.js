@@ -193,6 +193,8 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
 
   return {
     events,
+    /** Adds one present under the tree (persisted); false when the pile is full. */
+    addPresent() { const dir = world.director, n = dir.state.gifts; if (n >= GIFT_SLOTS.length) return false; dir.state.gifts = n + 1; dir.dirty = true; placePresent(n, true); return true; },
     onDirector(dir) { for (let i = 0; i < Math.min(dir.state.gifts, GIFT_SLOTS.length); i++) placePresent(i, false); },
     update(dt, env) {
       for (let i = live.length - 1; i >= 0; i--) if (live[i].update(dt, env)) { live[i].cleanup?.(); live.splice(i, 1); }

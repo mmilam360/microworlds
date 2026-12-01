@@ -88,11 +88,26 @@ const chat = makePairTask({
 });
 
 // ---- tasks every theme has ----------------------------------------------------------
+/** The walk out through one of the theme's gates (lane mouth, up the lane, over the edge). */
+export function gateRoute(w) {
+  const g = pick(w.theme.gates); if (!g) return null;
+  const route = [{ ...g.approach }];           // mouth of the lane (always reachable from the open slab)
+  if (g.lane) route.push({ x: g.lane.x > 0 ? Math.min(g.lane.x, g.edge.x) : Math.max(g.lane.x, g.edge.x), z: g.lane.z, tight: true, tol: 0.3 }); // then up the lane (aligned with the corridor before the back wall)
+  route.push({ ...g.edge, tight: true }, { ...g.far, gate: g });
+  return route;
+}
+
 export function commonTasks() {
   return [
-    { id: 'wander', outdoor: true, pose: 'idle', dur: [1.4, 4], look: true,
-      weight: () => 3.2,
-      waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; } },
+    // A stroll has a destination: somewhere worth standing (the fire, the pond edge, the tree, the porch...), then a good look
+    // at it. Falls back to a random open spot only if the theme has no points of interest.
+    { id: 'wander', outdoor: true, pose: 'idle', dur: [3, 8], look: true,
+      weight: () => 1.6,
+      waypoints: (c, w, ch) => {
+        const pois = (w.theme.pois || []).filter((q) => w.free(q) && !w.characters.some((o) => o !== ch && !o.hidden && Math.hypot(o.root.position.x - q.x, o.root.position.z - q.z) < 2.6));
+        if (pois.length) { const q = pick(pois); return [{ x: q.x, z: q.z, yaw: q.yaw }]; }
+        const p = w.randomPoint(); return p ? [p] : null;
+      } },
     // Whole-night sleep inside the home. Wakes when daylight returns (see Brain.update).
     { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999],
       weight: (c) => (c.night && !c.ch.nightOwl ? 60 : 0) },
@@ -114,13 +129,7 @@ export function commonTasks() {
     // Walk out of the frame along one of the walkways, spend a while offstage, then walk back in.
     { id: 'leave', offstage: true, dur: [0, 0], away: [14, 38], noAbort: true, micro: false,
       weight: (c) => (c.daylight > 0.3 && !c.heavy && c.t > c.ch.nextLeaveAt ? 1.1 : 0),
-      waypoints: (c, w, ch) => {
-        const g = pick(w.theme.gates); if (!g) return null;
-        const route = [{ ...g.approach }];           // mouth of the lane (always reachable from the open slab)
-        if (g.lane) route.push({ x: g.lane.x > 0 ? Math.min(g.lane.x, g.edge.x) : Math.max(g.lane.x, g.edge.x), z: g.lane.z }); // then up the lane
-        route.push({ ...g.edge }, { ...g.far, gate: g });
-        return route;
-      } },
+      waypoints: (c, w, ch) => { const r = gateRoute(w); if (r) ch.cargo = w.theme.pickCargo?.(ch, 'town') || null; return r; } },
   ];
 }
 export const partnerTasks = [chat.partnerTask];

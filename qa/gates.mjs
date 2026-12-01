@@ -30,11 +30,12 @@ const result = await page.evaluate(async (THEMES) => {
   const ndc = (ch) => { const v = ch.root.position.clone(); v.y += 0.5; v.project(w.camera); return { x: v.x, y: v.y }; };
   for (const themeId of (window.__THEMES || ['winterbox'])) {
     w.setTheme(themeId); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 }); mw.advance(2);
+    w.director.nextEventIn = 1e9; // a random gust must not interrupt a route being timed
     for (const c of w.characters) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.frozen = true; w.release(c); }
     const ch = w.characters[1], task = w.theme.tasks.find((t) => t.id === 'leave');
     for (const gate of w.theme.gates) {
       for (let k = 0; k < 5; k++) {
-        w.characters.forEach((c, i) => { if (i !== 1) { c.root.position.set(3.5 + i * 0.1, 0, 4.9); } });
+        w.characters.forEach((c, i) => { if (i !== 1) { c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; } }); // everyone else is out of the way, in town
         const p = w.randomPoint(); ch.root.position.set(p.x, 0, p.z); ch.root.visible = true; ch.hidden = false; ch.brain.hiddenKind = null; ch.brain.state = 'idle'; ch.brain.task = null;
         const startDist = Math.hypot(p.x - gate.approach.x, p.z - gate.approach.z);
         ch.brain.frozen = false;

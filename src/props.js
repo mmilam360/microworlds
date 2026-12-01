@@ -27,21 +27,25 @@ export function makeFire() {
   let level = 1, blown = 0, t = Math.random() * 10;
   const api = {
     group, light,
+    fuel: 1, // 0..1: a fire needs wood; below ~0.1 it dies, and a low fire burns small
     blow(strength = 1) { blown = Math.max(blown, 2.8 + strength * 2); },
+    relight(fuel = 0.55) { blown = 0; api.fuel = Math.max(api.fuel, fuel); },
     get lit() { return level > 0.4; },
     update(dt, env) {
       t += dt; blown = Math.max(0, blown - dt);
-      level = damp(level, blown > 0 ? 0 : 1, blown > 0 ? 7 : 1.1, dt);
+      const burning = blown <= 0 && api.fuel > 0.08;
+      level = damp(level, burning ? 1 : 0, burning ? 1.1 : (blown > 0 ? 7 : 0.6), dt);
+      const size = 0.45 + 0.55 * clamp(api.fuel, 0, 1); // a low fire burns small
       flames.forEach((f, i) => {
         const u = f.userData, fl = 1 + Math.sin(t * (11 + (i % 4) * 4) + u.ph) * 0.16 + Math.sin(t * 27 + u.ph * 2) * 0.07;
-        const k = Math.max(0.001, level * fl);
-        f.scale.set(level * (0.94 + Math.sin(t * 9 + u.ph) * 0.07), k, level * (0.94 + Math.cos(t * 8 + u.ph) * 0.07));
+        const k = Math.max(0.001, level * fl * size);
+        f.scale.set(level * size * (0.94 + Math.sin(t * 9 + u.ph) * 0.07), k, level * size * (0.94 + Math.cos(t * 8 + u.ph) * 0.07));
         f.rotation.z = Math.sin(t * (6 + (i % 3)) + u.ph) * u.tilt + env.wind * 0.22 * level;
         f.rotation.x = Math.cos(t * (5 + (i % 2)) + u.ph) * u.tilt * 0.7;
         f.visible = level > 0.02;
       });
       const fl = 0.88 + Math.sin(t * 23) * 0.06 + Math.sin(t * 11) * 0.06;
-      light.intensity = level * (6 + env.night * 20) * fl; halo.material.opacity = level * (0.16 + env.night * 0.8) * fl; // a faint warm bloom by day, a real glow at night
+      light.intensity = level * size * (6 + env.night * 20) * fl; halo.material.opacity = level * size * (0.16 + env.night * 0.8) * fl; // a faint warm bloom by day, a real glow at night
     },
   };
   return api;

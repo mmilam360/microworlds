@@ -40,6 +40,11 @@ const BULB_SETS = [
 const DEFAULT_TRAITS = { Mara: [0.65, 0.8, 0.5, 0.6], Kai: [0.55, 0.5, 0.75, 0.5], Nana: [0.35, 0.7, 0.4, 0.8], Pip: [0.9, 0.85, 0.6, 0.3], Juno: [0.8, 0.45, 0.9, 0.4], Suki: [0.85, 0.75, 0.45, 0.35], Rudi: [0.5, 0.6, 0.6, 0.7], Bram: [0.45, 0.4, 0.55, 0.85], Otto: [0.7, 0.55, 0.65, 0.75], Vera: [0.6, 0.8, 0.5, 0.55], Milo: [0.95, 0.7, 0.4, 0.3], Ivy: [0.8, 0.6, 0.55, 0.5] };
 const KEY = 'mw-world-v1';
 
+// What each person wants, and which activities satisfy it. Needs drift down over time (faster in the cold, in the dark,
+// while walking), and doing the right thing fills them back up, so what someone does next has a reason.
+const NEED_FOR = { warm: 'warm', cocoa: 'warm', visitHome: 'warm', inside: 'warm', skate: 'fun', snowball: 'fun', dance: 'fun', snowAngel: 'fun', rollSnowball: 'fun', carry: 'fun', decorate: 'fun', snowman: 'fun', chat: 'social', wander: 'rest' };
+const GIVES = { warm: { warm: 0.05 }, cocoa: { warm: 0.035, rest: 0.03 }, visitHome: { warm: 0.06, rest: 0.04 }, inside: { warm: 0.05, rest: 0.03 }, skate: { fun: 0.05 }, snowball: { fun: 0.05, social: 0.04 }, dance: { fun: 0.07, social: 0.02 }, snowAngel: { fun: 0.05 }, rollSnowball: { fun: 0.04 }, decorate: { fun: 0.025 }, snowman: { fun: 0.03 }, chat: { social: 0.07 }, chatPartner: { social: 0.07 }, stokeFire: { warm: 0.02 }, deliverParcel: { social: 0.01 }, sleep: { rest: 0.08 }, wander: { rest: 0.01 } };
+
 export class Director {
   constructor(world, { storage = null, now = () => new Date(), rng = Math.random } = {}) {
     this.w = world; this.storage = storage; this.nowFn = now; this.rng = rng;
@@ -51,7 +56,7 @@ export class Director {
   // ------------------------------------------------------------------ persistence
   _load() {
     let s = null; try { s = JSON.parse(this.storage?.getItem(KEY) || 'null'); } catch { s = null; }
-    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}) };
+    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}), village: { logs: 6, folk: 0, saplings: [], ...((s && s.village) || {}) } };
   }
   save() { if (!this.dirty || !this.storage) return; try { this.storage.setItem(KEY, JSON.stringify(this.s)); this.dirty = false; } catch { /* storage full or blocked */ } }
   get state() { return this.s; }
@@ -70,6 +75,8 @@ export class Director {
       for (const name of Object.keys(this.s.traits)) for (let i = 0; i < 4; i++) this.s.traits[name][i] = clamp(this.s.traits[name][i] + (dr() - 0.5) * 0.28, 0.15, 1);
       for (const k of Object.keys(this.s.aff)) this.s.aff[k] *= 0.88;
       if (dr() < 0.65) this.s.gifts = Math.min(9, this.s.gifts + 1); // a new present appears most days
+      const vg = this.s.village; vg.logs = Math.min(14, vg.logs + 3);  // firewood gets cut while nobody is watching
+      if (vg.saplings.length < 14) vg.saplings.push({ born: this.s.days, u: dr(), v: dr() }); // and a young pine takes root somewhere new
       this.dirty = true;
     }
   }
@@ -101,6 +108,7 @@ export class Director {
       else if (tag === 'adventure') m *= lerp(0.4, 1.8, t.brave);
       else if (tag === 'creative' || tag === 'chore') m *= lerp(0.6, 1.5, t.tidy);
     }
+    const need = NEED_FOR[task.id]; if (need) m *= 0.35 + 2.05 * (1 - this.need(ch, need));   // wants steer choices
     // memory: the more recently and often something was done, the less likely; things not tried lately get a bump
     const mem = this.memory.get(ch.name) || [], now = this.w.t ?? 0;
     let recent = 0; for (const e of mem) if (e.id === task.id) recent += now - e.t < 360 ? 1 : 0.35;
@@ -110,6 +118,19 @@ export class Director {
   noteTask(ch, id) {
     const mem = this.memory.get(ch.name) || []; mem.push({ id, t: this.w.t ?? 0 }); if (mem.length > 7) mem.shift(); this.memory.set(ch.name, mem);
     this.s.stats[id] = (this.s.stats[id] || 0) + 1; this.dirty = true;
+  }
+
+  // ------------------------------------------------------------------ needs
+  need(ch, key) { return this.needsOf(ch)[key]; }
+  needsOf(ch) { return (ch.needs ||= { warm: 0.7 + this.rng() * 0.25, fun: 0.45 + this.rng() * 0.4, social: 0.4 + this.rng() * 0.4, rest: 0.8 + this.rng() * 0.15 }); }
+  tickNeeds(dt, ctx) {
+    for (const ch of this.w.characters) {
+      const n = this.needsOf(ch), st = ch.brain?.state, id = ch.brain?.task?.id;
+      const cold = 1 + (ctx.night ?? 0) * 0.8 + (ctx.precip && ctx.precip !== 'none' ? 0.6 : 0) + (ctx.cold ? 0.3 : 0);
+      n.warm -= dt * 0.0045 * cold; n.fun -= dt * 0.0035; n.social -= dt * 0.0035; n.rest -= dt * (st === 'travel' ? 0.0045 : 0.0018);
+      if ((st === 'perform' || st === 'hidden') && id && GIVES[id]) for (const k in GIVES[id]) n[k] += GIVES[id][k] * dt;
+      for (const k in n) n[k] = clamp(n[k], 0, 1);
+    }
   }
 
   // ------------------------------------------------------------------ relationships
@@ -151,6 +172,7 @@ export class Director {
     e.start(this.w, this); return true;
   }
   update(dt, ctx) {
+    this.tickNeeds(dt, ctx);
     this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 15; this.save(); }
     this.nextEventIn -= dt;
     if (this.nextEventIn <= 0) {

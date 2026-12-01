@@ -1,6 +1,6 @@
 # Microworlds
 
-**Live demo: https://mmilam360.github.io/microworlds/**  (HTTPS, so the camera and microphone work on an iPhone, an Android phone or a laptop. Hold a phone sideways for the biggest view.)
+**Live demo (temp link on our VPS): https://microworlds.159.195.14.37.sslip.io/**  (HTTPS, so the camera and microphone work on an iPhone, an Android phone or a laptop. Hold a phone sideways for the biggest view.)
 
 ## What it is
 

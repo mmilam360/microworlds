@@ -431,7 +431,7 @@ export class Brain {
       if (this.stuckT > 1.4 && this.detours < 2 && !wp.gate && !this.cmd) {
         const q = this.localDetour(wp); if (q) { this.wps.splice(this.wpi, 0, { x: q.x, z: q.z, detour: true }); this.detours++; this.stuckRef = 1e9; this.stuckT = 0; return; }
       }
-      if (this.stuckT > 4 || this.travelT > 110) { this.cmd = false; this.endTask(); return; }   // a wide hamlet: long errands are normal
+      if (this.stuckT > 4 || this.travelT > 150) { this.cmd = false; this.endTask(); return; }   // a wide hamlet: long errands are normal
       const finalLeg = this.wpi >= this.wps.length - 1, tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
       if (d < tol) {
         this.stuckRef = 1e9; this.stuckT = 0; this.wpi++;

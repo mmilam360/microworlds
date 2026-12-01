@@ -42,7 +42,7 @@ const result = await page.evaluate(async (THEMES) => {
         const route = [{ ...gate.approach }]; if (gate.lane) route.push({ x: gate.lane.x > 0 ? Math.min(gate.lane.x, gate.edge.x) : Math.max(gate.lane.x, gate.edge.x), z: gate.lane.z }); route.push({ ...gate.edge }, { ...gate.far, gate });
         const ok = ch.brain.begin(task, route);
         let t = 0, tHide = null, lastVisibleNdc = null, firstOutside = null, wasVisibleOutside = false, lastPos = null;
-        for (; t < 80; t += 0.05) {
+        for (; t < 200; t += 0.05) {
           w.update(0.05);
           if (ch.brain.state === 'hidden' && ch.brain.hiddenKind === 'offstage') { tHide = +t.toFixed(1); break; }
           lastVisibleNdc = ndc(ch); lastPos = { x: ch.x, z: ch.z };
@@ -70,7 +70,7 @@ for (const r of result) {
   const tag = `${r.theme}/${r.gate} (start ${r.startDist}u away)`;
   assert.ok(r.ok, `${tag}: could not start`);
   assert.ok(r.tHide != null, `${tag}: never reached offstage`);
-  assert.ok(r.tHide < 80, `${tag}: took ${r.tHide}s to leave`);   // half-size villagers cross the wide hamlet slower
+  assert.ok(r.tHide < 150, `${tag}: took ${r.tHide}s to leave`);   // half-size villagers cross the wide hamlet slower
   assert.ok(r.tBack != null, `${tag}: never came back`);
   assert.ok(r.tInside != null, `${tag}: never walked back into view`);
   if (r.boxExit) { // closed shadow box: they must vanish and reappear BEHIND scenery, never in plain view

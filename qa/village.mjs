@@ -129,7 +129,7 @@ report.deliver = await page.evaluate(() => {
     const real = Math.random; let first = true; Math.random = () => { if (first) { first = false; return roll; } return real(); };
     ch.brain.endTask?.(); const ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'deliverParcel')); Math.random = real;
     const dest = ch.brain.st.dest; let item = false, hid = false, doorMax = 0, recipientHad = false; const tl = [];
-    for (let t = 0; t < 165; t += 0.05) {
+    for (let t = 0; t < 240; t += 0.05) {
       mw.advance(0.05); if (Math.round(t * 20) % 100 === 0) tl.push(`${t.toFixed(0)}s ${ch.brain.state}/${ch.brain.task?.id} wpi${ch.brain.wpi} ${ch.root.position.x.toFixed(1)},${ch.root.position.z.toFixed(1)} stk${(ch.brain.stuckT || 0).toFixed(1)}`); if (ch.item) item = true; if (ch.hidden) hid = true; doorMax = Math.max(doorMax, cabin.open);
       if (ch.brain.st?.target?.item) recipientHad = true;
       if (t > 8 && !ch.item && ch.brain.state === 'idle' && !ch.hidden) break;

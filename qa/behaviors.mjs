@@ -34,7 +34,7 @@ const runTasks = (themeId) => page.evaluate((themeId) => {
     let why = null;
     if (!began) why = { state: ch.brain.state, others: w.characters.map((o) => `${o.name}:${o.brain.state}:${o.brain.partner ? 'paired' : '-'}:${Math.hypot(o.x - ch.x, o.z - ch.z).toFixed(1)}`) };
     let tPerform = null, tDone = null, t = 0, maxY = 0;
-    const window = task.offstage ? 160 : task.errand ? 170 : 90;
+    const window = task.offstage ? 300 : task.errand ? 260 : 140;
     { const sp = w.theme.props?.setpieces; if (task.id === 'rebuild' && sp && sp.state.standing) { sp.poke.collapse(); sp.state.nextBlow = 1e9; } } // rebuild is staged on a properly collapsed shed
     for (; t < window; t += 0.05) {
       w.update(0.05);

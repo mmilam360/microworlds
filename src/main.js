@@ -10,12 +10,15 @@ import { clamp } from './shapes.js';
 import { AmbientMapper } from './ambient.js';
 
 const params = new URLSearchParams(location.search);
-const DEV = params.has('dev'), SENSORS = params.get('sensors') !== '0', LIVE = params.get('live') !== '0', RIG = params.get('rig') || 'kenney';
+const DEV = params.has('dev'), SENSORS = params.get('sensors') !== '0', LIVE = params.get('live') !== '0', RIG = params.get('rig') || 'kaykit';
 const glass = document.querySelector('#glass');
 
 // ------------------------------------------------------------------ world
 const world = new World(glass);
-if (RIG === 'kenney') {
+if (RIG === 'kaykit') {
+  try { const { preloadKaykit } = await import('./kaykitrig.js'); await preloadKaykit(); world.rigMode = 'kaykit'; }
+  catch (e) { console.warn('[microworlds] kaykit rig unavailable:', e); }
+} else if (RIG === 'kenney') {
   try { const { preloadRigs } = await import('./kenneyrig.js'); await preloadRigs(); world.rigMode = 'kenney'; }
   catch (e) { console.warn('[microworlds] animated rig unavailable, using the built-in bodies:', e); }
 }

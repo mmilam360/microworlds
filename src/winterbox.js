@@ -400,7 +400,13 @@ export function buildWinterBox(world) {
   const greetViewer = {
     id: 'greetViewer', pose: 'wave', dur: [2.4, 3.2], micro: false, travelPose: 'idle', speed: 1.5,
     weight: () => 0,                                                                 // invitation-only (world.viewerArrived)
-    waypoints: (c, w, ch) => { const k = (w.characters.indexOf(ch) % 3) - 1; return [{ x: home.x + k * 1.6, z: home.z + 1.2, yaw: Math.PI }]; },
+    waypoints: (c, w, ch) => {                                   // greet from whichever porch side is really open
+      for (const [dx, dz] of [[0, 1.2], [1.6, 1.2], [-1.6, 1.2], [2.4, 1.8], [-2.4, 1.8]]) {
+        const q = { x: home.x + dx, z: home.z + dz };
+        if (w.free(q)) return [{ ...q, yaw: Math.PI }];
+      }
+      const p = w.randomPoint(); return p ? [p] : null;
+    },
     enter(ch) { ch.pose = 'wave'; },
     update(dt, ch, w) { ch.lookAtYaw(w.camYaw); },
     exit(ch) { ch.pose = 'idle'; },

@@ -1,0 +1,298 @@
+// KayKit Adventurers rig: 41-bone humanoid (shoulders/lower arms/wrists, knees, toes) with 76 authored clips — the
+// articulate villager bodies. CC0 from KayKit-Game-Assets (github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0).
+// Five base bodies, tinted per villager so all twelve read as their own person. Same Character surface as kenneyrig —
+// the world swaps rigs without touching task logic: pose strings, holdItem, hats, skates, lookAtYaw all stay.
+import * as THREE from 'three';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as skeletonClone } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
+import { Character } from './characters.js';
+import { blobShadow, ball, cyl, cone, rbox, clamp, wrapAngle } from './shapes.js';
+
+export const KAYKIT_MODELS = ['Barbarian', 'Knight', 'Mage', 'Rogue', 'Rogue_Hooded'];
+
+// which hero plays which villager (tint keeps them readable as different people)
+export const KAYKIT_CAST = {
+  Mara: { model: 'Knight', tint: 0xffd9c9 }, Kai: { model: 'Barbarian', tint: 0xcfe3ff },
+  Nana: { model: 'Rogue_Hooded', tint: 0xe6d2ff }, Pip: { model: 'Rogue', tint: 0xffe3b0 },
+  Juno: { model: 'Mage', tint: 0xc9f2e8 }, Suki: { model: 'Knight', tint: 0xc8e6ff },
+  Rudi: { model: 'Barbarian', tint: 0xffd0b0 }, Bram: { model: 'Mage', tint: 0xd9ffd9 },
+  Otto: { model: 'Knight', tint: 0xe8e2cf }, Vera: { model: 'Rogue', tint: 0xf0d6ff },
+  Milo: { model: 'Rogue_Hooded', tint: 0xd6ecff }, Ivy: { model: 'Rogue', tint: 0xffe8c9 },
+};
+
+const REGISTRY = new Map(); // model -> { scene, clips, height, stride }
+export const rigReady = (name) => { const m = KAYKIT_CAST[name]; return !!m && REGISTRY.has(m.model); };
+
+export async function preloadKaykit() {
+  await Promise.all(KAYKIT_MODELS.map((model) => new Promise((resolve) => {
+    new GLTFLoader().load(`./vendor/kaykit/${model}.glb`, (gltf) => {
+      const byName = new Map(gltf.animations.map((c) => [c.name, c]));
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const height = Math.max(0.1, box.max.y - box.min.y || 1.7);
+      const stride = {
+        walk: byName.get('Walking_A') ? measureStride(gltf.scene, byName.get('Walking_A')) : null,
+        run: byName.get('Running_A') ? measureStride(gltf.scene, byName.get('Running_A')) : null,
+      };
+      REGISTRY.set(model, { scene: gltf.scene, clips: gltf.animations, height, stride });
+      resolve();
+    }, undefined, () => resolve());
+  })));
+}
+
+/** Nominal ground speed of a locomotion clip, from the lowest skinned vertices ("feet") per side. */
+function measureStride(scene, clip) {
+  const holder = new THREE.Group(); const model = skeletonClone(scene); holder.add(model); holder.updateMatrixWorld(true);
+  const skinned = []; model.traverse((o) => { if (o.isSkinnedMesh) skinned.push(o); });
+  if (!skinned.length) return null;
+  const v = new THREE.Vector3(), verts = [];
+  let minY = Infinity, maxY = -Infinity;
+  for (const m of skinned) {
+    const n = m.geometry.attributes.position.count;
+    for (let i = 0; i < n; i++) { m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); verts.push({ x: v.x, y: v.y, z: v.z }); if (v.y < minY) minY = v.y; if (v.y > maxY) maxY = v.y; }
+  }
+  const cut = minY + (maxY - minY) * 0.05;
+  const feet = verts.filter((p) => p.y < cut);
+  if (feet.length < 3) return null;
+  const mixer = new THREE.AnimationMixer(model); mixer.clipAction(clip).play();
+  const N = 48, out = [];
+  for (let k = 0; k <= N; k++) {
+    mixer.setTime((k / N) * clip.duration); holder.updateMatrixWorld(true);
+    let xs = 0, zs = 0;
+    for (const p of feet) { xs += p.x; zs += p.z; }
+    out.push({ x: xs / feet.length, z: zs / feet.length });
+  }
+  let step = 0;
+  for (let k = 1; k < out.length; k++) step += Math.abs(out[k].z - out[k - 1].z) + Math.abs(out[k].x - out[k - 1].x);
+  step /= (out.length * 2);
+  return step > 0.02 ? +step.toFixed(3) : null;
+}
+
+// our pose vocabulary -> the KayKit authored clips
+const LOOP = { idle: 'Idle', wander: 'Idle', arrive: 'Walking_A', leave: 'Walking_A', sleep: 'Lie_Idle', inside: 'Sit_Floor_Idle', sit: 'Sit_Floor_Idle', cocoa: 'Sit_Floor_Idle', read: 'Sit_Floor_Idle', fish: 'Sit_Floor_Idle', snowAngel: 'Lie_Idle', sandcastle: 'Sit_Floor_Idle', skipStone: 'Sit_Floor_Idle', coconut: 'Sit_Floor_Idle', snowman: 'PickUp', skate: 'Walking_C', sitChair: 'Sit_Chair_Idle' };
+const GESTURE = {
+  wave: 'Cheer', waveBack: 'Cheer', cheer: 'Cheer', dance: 'Cheer', stretch: 'Cheer', hop: 'Cheer', hop1: 'Cheer',
+  shrug: 'Interact', cmdIdle: 'Cheer', poke: 'Interact', hand2head: 'Interact', warm: 'Interact', decorate: 'Interact',
+  drink: 'Use_Item', reach: 'Interact', toss: 'Throw', blowHands: 'Interact', tie: 'Interact', yawn: 'Idle',
+  scratch: 'Interact', watch: 'Interact', fan: 'Interact', checkWatch: 'Interact', stubToe: 'Interact', look: 'Idle',
+  lookUp: 'Idle', chat: 'Idle', snowball: 'Idle', crouch: 'PickUp', bow: 'Interact', chop: '1H_Melee_Attack_Chop',
+  splat: 'Sit_Floor_Idle', stumble: 'Dodge_Forward', fall: 'Sit_Floor_Idle', dragged: 'Sit_Floor_Idle',
+  quake: 'Dodge_Backward', sneeze: 'Interact', trip: 'Dodge_Backward', angel: 'Lie_Idle', shiver: 'Idle', carry: 'Interact',
+};
+const CLIP_RATE = { dance: 1.3, cheer: 1.2 };
+
+const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3();
+
+export class KayKitCharacter extends Character {
+  _build() {
+    const { spec, j } = this;
+    const cast = KAYKIT_CAST[spec.name]; const src = REGISTRY.get(cast.model);
+    if (!src) throw new Error(`kaykit: preload missing for ${cast.model}`);
+    const rig = new THREE.Group(); this.root.add(rig); j.rig = rig;
+    this.root.add(this.shadowBlob = blobShadow(0.95, 0.6));
+    this.hitMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.45, 4, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.hitMesh.position.y = 0.55; this.hitMesh.userData.character = this; this.root.add(this.hitMesh);
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 8), new THREE.MeshBasicMaterial({ visible: false })); this.root.add(this.ring);
+    j.legA = j.legB = new THREE.Group();
+    this.model = skeletonClone(src.scene);
+    this.model.scale.setScalar(1.05 / src.height);
+    rig.add(this.model);
+    this.baseScale = spec.kid ? 1.12 : 1.5;
+    this.root.scale.setScalar(this.baseScale);
+    // the hero packs come with weapons and kit baked in: put them away (the villagers are off duty)
+    const WEAPON = /sword|shield|dagger|staff|wand|quiver|arrow|crossbow|bomb|spellbook|mug/i;
+    this.model.traverse((o) => { if (o.isMesh && WEAPON.test(o.name || '')) { o.visible = false; } });
+    // tint the hero toward their winter outfit (kept close to white so shading stays)
+    const tint = new THREE.Color(cast.tint).lerp(new THREE.Color('#ffffff'), 0.55);
+    this.model.traverse((o) => { if (o.isMesh && o.material) { o.material = o.material.clone(); o.material.color = tint; } });
+    this.stride = src.stride;
+    this.bones = {
+      head: this.model.getObjectByName('head'), chest: this.model.getObjectByName('chest'),
+      hip: this.model.getObjectByName('hips'),
+      armL: this.model.getObjectByName('upperarm.l'), armR: this.model.getObjectByName('upperarm.r'),
+      handL: this.model.getObjectByName('handslotl'), handR: this.model.getObjectByName('handslotr'),
+      footL: this.model.getObjectByName('foot.l'), footR: this.model.getObjectByName('foot.r'),
+    };
+    j.head = this.bones.head || this.model;
+    // grips live on the pack's own hand-attachment slots, falling back to the wrist
+    for (const [key, slot] of [['handA', 'handslotl'], ['handB', 'handslotr']]) {
+      const b = this.model.getObjectByName(slot) || this.model.getObjectByName(slot.replace('handslot', 'wrist')) || this.model;
+      const grip = new THREE.Group(); b.add(grip); j[key] = grip;
+    }
+    const front = new THREE.Group(); front.position.set(0, 1.0, 0.35); (this.bones.chest || this.model).add(front); j.front = front;
+    this.carryG = new THREE.Group(); this.root.add(this.carryG); this.carryMode = false; this._armOffset = new Map();
+    this.armBones = [this.bones.armL, this.bones.armR].filter(Boolean);
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.actions = new Map();
+    for (const clip of src.clips) this.actions.set(clip.name, this.mixer.clipAction(clip));
+    this.cur = null; this.lookOff = 0; this._appliedHead = 0;
+    this.vel = 0; this._last = null;
+    // carry overlay: find, at build, whether rotateX or rotateY swings these arms forward+up on THIS skeleton
+    this._carryRot = { axis: 'x', sign: 1 };
+    for (const b of this.armBones) {
+      const rest = b.getWorldPosition(_v3c).clone();
+      b.rotateX(1.1); b.updateWorldMatrix(true, true); const px = this.j.handA.getWorldPosition(_v3a).clone().sub(rest); b.rotateX(-1.1);
+      b.rotateY(1.1); b.updateWorldMatrix(true, true); const py = this.j.handA.getWorldPosition(_v3a).clone().sub(rest); b.rotateY(-1.1);
+      const score = (d) => d.y * 1.0 + d.z * 0.6;                        // forward is +z in the model's own frame
+      this._carryRot = score(px) > score(py) ? { axis: 'x', sign: 1 } : { axis: 'y', sign: 1 };
+      break;
+    }
+    this._hat();
+  }
+
+  _hat() {
+    const hat = this.outfit.hat; if (!hat) return;
+    this.hat = hat.type ? this._buildHat(hat.type, hat) : null;
+    if (this.hat) this.j.head.add(this.hat); // fitted live on the first frames
+  }
+
+  _buildHat(kind, hat) { // same yarn shapes as kenneyrig, sized for a slightly bigger head
+    const g = new THREE.Group();
+    if (kind === 'beanie') {
+      const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); g.add(dome);
+      const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); g.add(cuff);
+      const pom = ball(0.05, hat.cuff || '#fffaf0'); pom.position.y = 0.3; g.add(pom);
+    } else if (kind === 'santa') {
+      const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.16, -0.04); body.rotation.x = -0.25; g.add(body);
+      const trim = cyl(0.235, 0.235, 0.07, '#fffaf0', 24); g.add(trim);
+      const pom = ball(0.06, '#fffaf0'); pom.position.set(0, 0.38, -0.13); g.add(pom);
+    }
+    return g;
+  }
+
+  /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). Same discipline as kenneyrig. */
+  _fitHat() {
+    const h = this.j.head, HB = headBox(this.model, this.bones.head);
+    if (!HB || HB.isEmpty()) return;
+    const headW = HB.max.x - HB.min.x, headH = HB.max.y - HB.min.y;
+    const hb = new THREE.Box3().setFromObject(this.hat);
+    const curW = Math.max(0.001, hb.max.x - hb.min.x);
+    if (curW > 0.001 && Math.abs(curW - headW * 1.02) / headW > 0.04) this.hat.scale.multiplyScalar((headW * 1.02) / curW);
+    this.hat.updateWorldMatrix(true, true);
+    const baseWorld = new THREE.Vector3((HB.min.x + HB.max.x) / 2, HB.max.y - headH * 0.14, (HB.min.z + HB.max.z) / 2);
+    this.hat.position.copy(h.worldToLocal(baseWorld.clone()));
+    if (this.hatLost) return;
+    this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
+  }
+
+  _updateHatFit() {
+    if (!this.hat || this.hatLost) { this._hatFitT = 3; return; }
+    if ((this._hatFitT ?? 0) >= 2.5) return;
+    this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + 0.05;
+  }
+
+  /** An unhurried stroll: absolute world speed proportional to body size (the raw stride measure under-shoots on KayKit). */
+  pace() { return this.baseScale * 1.32 * (this.kid ? 0.88 : 1); }
+
+  say() {} // no floating emotes: body language only
+
+  holdItem(mesh, hand = 'A') {
+    if (hand !== 'both') return super.holdItem(mesh, hand);
+    if (this.item) this.item.parent?.remove(this.item);
+    this.item = mesh; this.carryMode = true;
+    if (mesh) { this.carryG.add(mesh); mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; }
+  }
+
+  _updateCarry(dt) {
+    if (!this.carryMode) { if (this._armOffset.size) for (const b of this.armBones) { const o = this._armOffset.get(b.uuid) || 0; if (o) { b.rotation.x -= o; this._armOffset.set(b.uuid, 0); } } return; }
+    const a = this.j.handA.getWorldPosition(_v3a), c = this.j.handB.getWorldPosition(_v3b);
+    const mid = a.add(c).multiplyScalar(0.5); mid.y += 0.02;
+    this.root.worldToLocal(mid); mid.z += 0.10;
+    this.carryG.position.lerp(mid, 1 - Math.exp(-10 * dt));
+    const on = !(this.cur === '2H_Melee_Idle');
+    for (const b of this.armBones) {
+      const prev = this._armOffset.get(b.uuid) || 0; b.rotation.x -= prev;
+      const o = on ? 1.15 * this._carryRot.sign : 0;
+      b.rotation.x += o; this._armOffset.set(b.uuid, o);
+    }
+  }
+
+  setSkates(on) {
+    this.skatesOn = on;
+    if (on && !this.skateMeshes) {
+      this.skateMeshes = [];
+      for (const bn of ['footl', 'footr']) {
+        const bone = this.model.getObjectByName(bn); if (!bone) continue;
+        const g = new THREE.Group();
+        const boot = rbox(0.3, 0.18, 0.26, '#39404f', { r: 0.04 }); boot.position.y = 0.1; g.add(boot);
+        const blade = rbox(0.34, 0.05, 0.07, '#d7dde8', { r: 0.012, material: new THREE.MeshStandardMaterial({ color: '#e8edf5', roughness: 0.35, metalness: 0.6 }) }); blade.position.y = -0.04; g.add(blade);
+        bone.add(g); this.skateMeshes.push(g);
+        const footWorld = bone.getWorldPosition(_v3a).clone(); footWorld.y = 0.05;
+        g.position.copy(bone.worldToLocal(footWorld)); g.scale.setScalar(1);
+      }
+    } else if (!on && this.skateMeshes) { for (const g of this.skateMeshes) g.parent?.remove(g); this.skateMeshes = null; }
+  }
+
+  update(dt) {
+    this._updateHatFit();
+    this.t += dt;
+    if (this.moving) this.walkPhase += dt * this.speed * 8.5;
+    if (this.squash > 0) this.squash = Math.max(0, this.squash - dt * 3.5);
+    const sq = Math.sin(this.squash * Math.PI) * 0.18;
+    this.root.scale.set(this.baseScale * (1 + sq * 0.6), this.baseScale * (1 - sq), this.baseScale * (1 + sq * 0.6));
+    const p = this.root.position;
+    if (this._last && dt > 0) { const inst = Math.hypot(p.x - this._last.x, p.z - this._last.z) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
+    this._last = { x: p.x, z: p.z };
+
+    const walking = this.vel > 0.12 && !this.hidden;
+    const scaleW = this.model.scale.x * this.baseScale;
+    const nomWalk = this.stride?.walk ? this.stride.walk * scaleW : null, nomRun = this.stride?.run ? this.stride.run * scaleW : null;
+    let target, rate = 1;
+    if (walking) {
+      const ratio = nomWalk ? this.vel / nomWalk : 1;
+      if (nomRun && ratio > 1.7) { target = 'Running_A'; rate = clamp(this.vel / nomRun, 0.7, 1.5); } else { target = 'Walking_A'; rate = clamp(ratio, 0.55, 1.8); }
+    } else if (this.item && !this.moving) target = '2H_Melee_Idle';            // standing with something in both hands
+    else target = (GESTURE[this.pose] && GESTURE[this.pose] !== 'idle' ? GESTURE[this.pose] : LOOP[this.pose] || 'Idle');
+    if (!walking) rate = CLIP_RATE[this.pose] || 1;
+    this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
+    this.crossTo(target, walking ? 0.16 : 0.24);
+    // head look-at layered on top of the clip
+    const head = this.bones.head;
+    if (head) head.rotateY(-this._appliedHead);
+    this.mixer.update(dt);
+    const want = this.lookYaw != null ? clamp(wrapAngle(this.lookYaw - this.root.rotation.y), -1.2, 1.2) : 0;
+    this.lookOff += (want - this.lookOff) * Math.min(1, dt * 7);
+    this._appliedHead = this.lookOff * 0.6;
+    if (head) head.rotateY(this._appliedHead);
+    this._updateCarry(dt);
+    for (const m of [this.item, this.hat]) {
+      const pop = m?.userData?.pop;
+      if (pop) { pop.t += dt; const u = Math.min(1, pop.t / pop.dur), e = 1 - Math.pow(1 - u, 3); m.scale.copy(pop.base).multiplyScalar(0.55 + 0.45 * e); if (u >= 1) { m.scale.copy(pop.base); delete m.userData.pop; } }
+    }
+    const h = this.hat;
+    if (h && h.chase) {
+      if (this.hatLost) { const lc = h.chase; lc.t += dt; const lp = h.parent.worldToLocal(this.j.head.localToWorld(new THREE.Vector3())); h.position.lerp(lp, 1 - Math.exp(-4.2 * dt)); if (h.position.distanceTo(lp) < 0.06) this.restoreHat(); } else h.chase = null;
+    }
+  }
+
+  crossTo(name, fade) {
+    if (this.cur === name) return;
+    const next = this.actions.get(name);
+    if (!next) {                                                     // any pose the pack doesn't author degrades to the idle
+      const fb = this.actions.get('Idle');
+      if (!fb || this.cur === 'Idle') return;
+      this.cur = name; this.crossTo('Idle', fade); return;
+    }
+    if (!this.cur) { next.reset().play(); next.time = Math.random() * next.getClip().duration; this.cur = name; return; }
+    next.reset().fadeIn(fade).play();
+    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; next.setLoop(2200, Infinity); }
+    this.actions.get(this.cur)?.fadeOut(fade);
+    this.cur = name;
+  }
+}
+
+function headBox(model, headBone) {
+  if (!headBone) return null;
+  model.updateWorldMatrix(true, true);
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const idx = o.skeleton.bones.indexOf(headBone); if (idx < 0) return;
+    const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    for (let i = 0; i < si.count; i++) {
+      let wgt = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === idx) wgt += sw.getComponent(i, k);
+      if (wgt < 0.7) continue;
+      o.getVertexPosition(i, v); o.localToWorld(v); box.expandByPoint(v);
+    }
+  });
+  return box.min.x !== Infinity ? box : null;
+}

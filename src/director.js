@@ -37,7 +37,7 @@ const BULB_SETS = [
   ['#6bd6ff', '#9ad1e8', '#c9a7ff', '#ffffff', '#9be28a'], ['#ff6b6b', '#ffffff', '#ff6b6b', '#ffffff', '#9be28a'],
   ['#ffd166', '#ffd166', '#fff0b0', '#ffe08a', '#ffffff'],
 ];
-const DEFAULT_TRAITS = { Mara: [0.65, 0.8, 0.5, 0.6], Kai: [0.55, 0.5, 0.75, 0.5], Nana: [0.35, 0.7, 0.4, 0.8], Pip: [0.9, 0.85, 0.6, 0.3], Juno: [0.8, 0.45, 0.9, 0.4] };
+const DEFAULT_TRAITS = { Mara: [0.65, 0.8, 0.5, 0.6], Kai: [0.55, 0.5, 0.75, 0.5], Nana: [0.35, 0.7, 0.4, 0.8], Pip: [0.9, 0.85, 0.6, 0.3], Juno: [0.8, 0.45, 0.9, 0.4], Suki: [0.85, 0.75, 0.45, 0.35], Rudi: [0.5, 0.6, 0.6, 0.7], Bram: [0.45, 0.4, 0.55, 0.85] };
 const KEY = 'mw-world-v1';
 
 export class Director {

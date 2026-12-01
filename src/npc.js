@@ -101,10 +101,16 @@ export function commonTasks() {
       weight: (c) => (c.heavy && !c.night ? (c.kid ? 2 : 9) : 0) },
     chat.leader,
     // Chase a hat the wind took, pick it up, put it back on. Only ever started by a gust (weight 0 = never chosen at random).
-    { id: 'fetchHat', internal: true, pose: 'crouch', dur: [1.1, 1.6], weight: () => 0, noAbort: true, travelPose: 'idle',
+    // Chase a hat the wind took: crouch, grab it into a fist, carry it, raise it and put it back on.
+    { id: 'fetchHat', internal: true, pose: 'crouch', dur: [3.2, 3.8], weight: () => 0, noAbort: true, travelPose: 'idle',
       waypoints: (c, w, ch, br) => (br.errand ? [{ ...br.errand.land }] : null),
-      update(dt, ch, w, br) { br.st.t = (br.st.t || 0) + dt; if (br.st.t > 0.6 && br.errand) { br.errand.hat.parent?.remove(br.errand.hat); ch.restoreHat(); br.errand = null; ch.say(pick([null, 'heart', '!']), 1.4); } },
-      exit(ch, w, br) { if (br.errand) { br.errand.hat.parent?.remove(br.errand.hat); ch.restoreHat(); br.errand = null; } } },
+      update(dt, ch, w, br) {
+        const st = (br.st.t = (br.st.t || 0) + dt, br.st);
+        if (st.ph === undefined && st.t > 0.5) { st.ph = 1; st.t = 0; ch.pose = 'shrug'; if (!ch.grabHat()) { ch.restoreHat(); br.endTask(); } else ch.say(pick([null, '!', null]), 1.2); }
+        else if (st.ph === 1 && st.t > 0.9) { st.ph = 2; st.t = 0; ch.pose = 'hand2head'; br.errand = null; ch.donHat(1.2); }
+        else if (st.ph === 2 && st.t > 1.6) { st.ph = 3; ch.say('heart', 1.4); ch.pose = 'idle'; br.timer = Math.min(br.timer ?? 99, 0.5); }
+      },
+      exit(ch, w, br) { if (br.errand) { br.errand = null; if (!(ch.hatGliding || ch.donHat(0.6))) ch.restoreHat(); } } },
     // Walk out of the frame along one of the walkways, spend a while offstage, then walk back in.
     { id: 'leave', offstage: true, dur: [0, 0], away: [14, 38], noAbort: true, micro: false,
       weight: (c) => (c.daylight > 0.3 && !c.heavy && c.t > c.ch.nextLeaveAt ? 1.1 : 0),

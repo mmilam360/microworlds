@@ -13,6 +13,9 @@ export const CAST = [
   { name: 'Nana', kid: false, skin: '#f6d3b6', hair: '#d8d8df', hairStyle: 'bun' },
   { name: 'Pip',  kid: true,  skin: '#e9b48c', hair: '#8a4b2a', hairStyle: 'short' },
   { name: 'Juno', kid: true,  skin: '#8d5a3b', hair: '#14100f', hairStyle: 'bun' },
+  { name: 'Suki', kid: true,  skin: '#f2cfae', hair: '#26201f', hairStyle: 'long' },
+  { name: 'Rudi', kid: false, skin: '#7c4a2d', hair: '#171210', hairStyle: 'short' },
+  { name: 'Bram', kid: false, skin: '#e6b08a', hair: '#6b3d21', hairStyle: 'bun' },
 ];
 
 // ---- speech icons (canvas-drawn, no emoji) --------------------------------------------
@@ -149,7 +152,10 @@ export class Character {
   holdItem(mesh, hand = 'A') {
     if (this.item) this.item.parent?.remove(this.item);
     this.item = mesh;
-    if (mesh) (hand === 'front' ? this.j.front : hand === 'A' ? this.j.handA : this.j.handB).add(mesh);
+    if (mesh) {
+      (hand === 'front' ? this.j.front : hand === 'A' ? this.j.handA : this.j.handB).add(mesh);
+      mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; // taken out of a pocket, not teleported
+    }
   }
   say(kind, dur = 1.8) {
     this.bubble.material.map = iconTexture(kind); this.bubble.material.needsUpdate = true;
@@ -167,12 +173,28 @@ export class Character {
   /** The hat leaves the head and becomes a free object in the world (returned so the caller can fling it). */
   loseHat() {
     if (!this.hat || this.hatLost) return null;
-    this.hatLost = true; this.root.parent.attach(this.hat); return this.hat; // attach() keeps its world scale and position
+    this.hatLost = true; this.hat.chase = null; this.root.parent.attach(this.hat); return this.hat; // attach() keeps its world scale and position
+  }
+  /** Pick the hat up into a fist (it slides the last bit into the grip). */
+  grabHat(hand = 'A') {
+    if (!this.hat || !this.hatLost || this.hat.chase) return false;
+    const h = this.hat, p = hand === 'A' ? this.j.handA : this.j.handB;
+    const lp = p.worldToLocal(h.getWorldPosition(new THREE.Vector3())); lp.y += 0.3;
+    p.add(h); h.position.copy(lp);
+    h.scale.setScalar(1); h.rotation.set(0.5, 0, 0.18); // carried in the fist
+    h.userData.pop = { t: 0, dur: 0.2, base: h.scale.clone() };
+    this.hatGliding = false; return true;
+  }
+  /** Raise the hat from the hand onto the head: a smooth world-space glide, finished by a clean re-parent. */
+  donHat(dur = 1.0) {
+    if (!this.hat || !this.hatLost || this.hatFlying) return false;
+    this.hat.chase = { t: 0, dur }; this.hatGliding = true; return true;
   }
   restoreHat() {
-    if (!this.hat || !this.hatLost) return;
+    const h = this.hat;
+    if (!h || !this.hatLost) return;
     if (this.hatFlying) { this.hatRestoreOnLand = true; return; }
-    this.hatLost = false; this.j.head.add(this.hat); this.hat.position.copy(this.hatHome.p); this.hat.rotation.set(0, 0, 0); this.hat.scale.copy(this.hatHome.s);
+    h.chase = null; this.hatGliding = false; this.hatLost = false; this.j.head.add(h); h.position.copy(this.hatHome.p); h.rotation.set(0, 0, 0); h.scale.copy(this.hatHome.s);
   }
   setGlasses(on) { this.wearingGlasses = on; if (this.glasses) this.glasses.visible = on; }
   setSelected(v) { this.selected = v; this.ring.visible = v; }
@@ -235,7 +257,7 @@ export class Character {
   update(dt, camYaw) {
     this.t += dt;
     if (this.moving) this.walkPhase += dt * this.speed * (this.pose === 'skate' ? 0 : 8.5);
-    const T = this._targets(), j = this.j, lam = 13;
+    const T = this._targets(), j = this.j, lam = this.moving ? 13 : 9.5;
     j.legA.rotation.x = damp(j.legA.rotation.x, T.legA, lam, dt);
     j.legB.rotation.x = damp(j.legB.rotation.x, T.legB, lam, dt);
     j.armA.rotation.x = damp(j.armA.rotation.x, T.armAx, lam, dt);
@@ -250,6 +272,23 @@ export class Character {
     let yawT = 0;
     if (this.lookYaw != null) yawT = clamp(wrapAngle(this.lookYaw - this.root.rotation.y), -1.1, 1.1);
     j.head.rotation.y = damp(j.head.rotation.y, yawT, 8, dt);
+    // item pop-in (taken out of a pocket)
+    for (const m of [this.item, this.hat]) {
+      const pop = m?.userData?.pop;
+      if (pop) { pop.t += dt; const u = Math.min(1, pop.t / pop.dur), e = 1 - Math.pow(1 - u, 3); m.scale.copy(pop.base).multiplyScalar(0.55 + 0.45 * e); if (u >= 1) { m.scale.copy(pop.base); delete m.userData.pop; } }
+    }
+    // hat being put on: chase the head anchor in world space, re-parent only when it is already there
+    const h = this.hat;
+    if (h && h.chase) {
+      if (this.hatLost) {
+        const c = h.chase; c.t += dt;
+        const lp = h.parent.worldToLocal(this.j.head.localToWorld(this.hatHome.p.clone()));
+        const d = h.position.distanceTo(lp);
+        h.position.lerp(lp, 1 - Math.exp(-4.2 * dt));
+        h.quaternion.slerp(this.j.head.getWorldQuaternion(new THREE.Quaternion()).premultiply(h.parent.getWorldQuaternion(new THREE.Quaternion()).invert()));
+        if ((c.t > c.dur && d < 0.22) || d < 0.045) { this.restoreHat(); }
+      } else { h.chase = null; }
+    }
     // landing squash
     if (this.squash > 0) { this.squash = Math.max(0, this.squash - dt * 3.5); }
     const sq = Math.sin(this.squash * Math.PI) * 0.18;

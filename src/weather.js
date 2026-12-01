@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { rnd, clamp, lerp } from './shapes.js';
 import { makeCloud } from './props.js';
 
-const RAIN_N = 1000, SNOW_N = 520, SPLASH_N = 70, PUFF_N = 70, CLOUD_N = 6;
+const RAIN_N = 1400, SNOW_N = 860, SPLASH_N = 70, PUFF_N = 70, CLOUD_N = 6;
 const _o = new THREE.Object3D();
 const CLOUD_SHADE = new THREE.Color('#cfd9e6'); // cool blue-gray for shaded cloud undersides (day only)
 
@@ -24,12 +24,12 @@ export class WeatherFX {
     this.rainMat = new THREE.MeshBasicMaterial({ color: '#d4e8ff', transparent: true, opacity: 0.5, depthWrite: false });
     this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_N);
     this.rain.frustumCulled = false; this.group.add(this.rain);
-    this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-7.5, 7.5), y: rnd(0, 10), z: rnd(-7.5, 7.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
+    this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
     // snow
     this.snowMat = new THREE.MeshBasicMaterial({ color: '#e6f0fc', transparent: true, opacity: 1, depthWrite: false });
     this.snow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 7, 6), this.snowMat, SNOW_N);
     this.snow.frustumCulled = false; this.group.add(this.snow);
-    this.snowP = Array.from({ length: SNOW_N }, () => ({ x: rnd(-7.5, 7.5), y: rnd(0, 10), z: rnd(-7.5, 7.5), v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) }));
+    this.snowP = Array.from({ length: SNOW_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) }));
     // splashes
     this.splashes = Array.from({ length: SPLASH_N }, () => {
       const m = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.14, 20), new THREE.MeshBasicMaterial({ color: '#f2f8ff', transparent: true, opacity: 0, depthWrite: false }));
@@ -45,7 +45,7 @@ export class WeatherFX {
     this.clouds = [];
     for (let i = 0; i < CLOUD_N; i++) {
       const c = makeCloud(rnd(0.75, 1.15));
-      c.userData.sx = rnd(-7.5, 7.5); c.userData.sy = rnd(5.4, 7.0); c.userData.v = rnd(0.14, 0.3);
+      c.userData.sx = rnd(-8.5, 8.5); c.userData.sy = rnd(5.4, 7.0); c.userData.v = rnd(0.14, 0.3);
       this.group.add(c); this.clouds.push(c);
     }
     this.cloudColor = new THREE.Color('#fffdf8'); this._tmp = new THREE.Color();

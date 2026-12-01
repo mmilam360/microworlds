@@ -53,10 +53,10 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
   function aurora() {
     if (!auroraMesh) {
       const tex = auroraTexture(); auroraMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
-      auroraMesh = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W * 1.7, 5.2), auroraMat); auroraMesh.position.set(0, OPEN_H - 2.6, BACK_Z + 0.045); auroraMat.userData.shared = true; group.add(auroraMesh);
+      auroraMesh = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W * 0.96, 5.2), auroraMat); auroraMesh.position.set(0, OPEN_H - 3.0, BACK_Z + 0.045); auroraMat.userData.shared = true; group.add(auroraMesh);
       // a second, fainter curtain a little in front that drifts the other way, so it reads as layers of light rather than one flat wash
       const tex2 = tex.clone(); tex2.needsUpdate = true; tex2.repeat.set(0.7, 1); auroraMat2 = new THREE.MeshBasicMaterial({ map: tex2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
-      auroraMesh2 = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W * 1.7, 4.2), auroraMat2); auroraMesh2.position.set(0, OPEN_H - 2.2, BACK_Z + 0.05); auroraMat2.userData.shared = true; group.add(auroraMesh2);
+      auroraMesh2 = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W * 0.8, 4.2), auroraMat2); auroraMesh2.position.set(0, OPEN_H - 2.6, BACK_Z + 0.05); auroraMat2.userData.shared = true; group.add(auroraMesh2);
     }
     auroraLife = rnd(40, 75); auroraT = 0;
     world.notice({ x: 0, z: BACK_Z }, { radius: 99, prob: 0.5, emote: 'star' });
@@ -106,19 +106,22 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
   // ---------------------------------------------------------------- birds
   function birds() {
     const flock = add(new THREE.Group()), dir = Math.random() < 0.5 ? 1 : -1, n = 3 + Math.floor(Math.random() * 3), y0 = rnd(5.6, 7.4), cols = ['#33425a', '#46556b'];
+    const allMats = []; flock.traverse((o) => { if (o.isMesh) { o.material.transparent = true; allMats.push(o.material); } });
     const bs = [];
     for (let k = 0; k < n; k++) {
       const b = new THREE.Group(); const body = ball(0.07, cols[k % 2], { ws: 8, hs: 6 }); body.scale.set(1.5, 0.8, 0.8); b.add(body);
       const mk = (s) => { const w = ball(0.1, cols[k % 2], { ws: 8, hs: 4 }); w.scale.set(0.5, 0.12, 1.5); const piv = new THREE.Group(); w.position.z = s * 0.14; piv.add(w); b.add(piv); return piv; };
       const wa = mk(1), wb = mk(-1); b.position.set(-dir * k * 0.55, (k % 2 ? 1 : -1) * k * 0.14, (k % 2 ? 0.2 : -0.2) * k); flock.add(b); bs.push({ b, wa, wb, ph: Math.random() * 6 });
     }
-    flock.position.set(dir > 0 ? -OPEN_W / 2 - 1 : OPEN_W / 2 + 1, y0, BACK_Z + 1.4);
+    flock.position.set(dir > 0 ? -(OPEN_W / 2 - 2.4) : (OPEN_W / 2 - 2.4), y0, BACK_Z + 1.6); flock.scale.setScalar(0.85);
     let t = 0, told = false; const sp = rnd(1.5, 2.1);
     run('birds', (dt) => {
       t += dt; flock.position.x += dir * sp * dt; flock.position.y = y0 + Math.sin(t * 0.9) * 0.2;
       bs.forEach((o) => { const f = Math.sin(t * 13 + o.ph) * 0.8; o.wa.rotation.x = f; o.wb.rotation.x = -f; o.b.rotation.y = dir > 0 ? 0 : Math.PI; });
-      if (!told && Math.abs(flock.position.x) < OPEN_W / 2 - 2) { told = true; world.notice({ x: 0, z: BACK_Z }, { radius: 99, prob: 0.4, emote: pick([null, '?', '!']) }); }
-      return (dir > 0 ? flock.position.x > OPEN_W / 2 + 1.5 : flock.position.x < -OPEN_W / 2 - 1.5);
+      const edge = Math.abs(flock.position.x) / (OPEN_W / 2 - 1.0); // fade near either wall
+      const op = clamp(Math.min(1 - Math.max(0, edge - 0.75) * 4, 1), 0, 1); if (t < 0.7) for (const m of allMats) m.opacity = Math.min(m.opacity ?? 1, t / 0.7); else for (const m of allMats) m.opacity = op;
+      if (!told && Math.abs(flock.position.x) < OPEN_W / 2 - 2.5) { told = true; world.notice({ x: 0, z: BACK_Z }, { radius: 99, prob: 0.4, emote: pick([null, '?', '!']) }); }
+      return edge > 0.97;
     }, () => kill(flock));
   }
 
@@ -150,13 +153,16 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
     for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const r = cyl(0.014, 0.014, 0.62, '#6b4a30', 5); r.position.set(x * 0.19, 0.18, z * 0.19); r.rotation.z = -x * 0.3; r.rotation.x = z * 0.3; g.add(r); }
     const burner = ball(0.035, '#ffb347', { ws: 6, hs: 5 }); burner.material = new THREE.MeshBasicMaterial({ color: '#ffd27a', toneMapped: false }); burner.position.y = 0.18; g.add(burner);
     for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI; const gore = ball(0.7, pal[1], { ws: 14, hs: 10 }); gore.scale.set(0.12, 1.1, 1.01); gore.position.y = 1.15; gore.rotation.y = a; g.add(gore); } // stripes
-    g.scale.setScalar(0.85); const dir = Math.random() < 0.5 ? 1 : -1, y0 = rnd(5.2, 6.0);
-    g.position.set(dir > 0 ? -OPEN_W / 2 - 1.5 : OPEN_W / 2 + 1.5, y0, BACK_Z + 1.0);
+    g.scale.setScalar(0.8); const dir = Math.random() < 0.5 ? 1 : -1, y0 = rnd(5.4, 6.2);
+    const gMats = []; g.traverse((o) => { if (o.isMesh) { o.material.transparent = true; gMats.push(o.material); } });
+    g.position.set(dir > 0 ? -(OPEN_W / 2 - 1.6) : (OPEN_W / 2 - 1.6), y0, BACK_Z + 1.2);
     let t = 0, told = false;
     run('balloon', (dt) => {
       t += dt; g.position.x += dir * 0.5 * dt; g.position.y = y0 + Math.sin(t * 0.5) * 0.25; g.rotation.z = Math.sin(t * 0.7) * 0.05;
+      const edge = Math.abs(g.position.x) / (OPEN_W / 2 - 1.0);
+      const op = clamp(Math.min(1 - Math.max(0, edge - 0.72) * 3.5, 1), 0, 1); if (t < 0.9) for (const m of gMats) m.opacity = Math.min(m.opacity ?? 1, t / 0.9); else for (const m of gMats) m.opacity = op;
       if (!told && Math.abs(g.position.x) < OPEN_W / 2 - 3) { told = true; world.notice({ x: g.position.x, z: BACK_Z }, { radius: 99, prob: 0.6, emote: pick(['star', '?', 'heart']) }); }
-      return dir > 0 ? g.position.x > OPEN_W / 2 + 2 : g.position.x < -OPEN_W / 2 - 2;
+      return edge > 0.97;
     }, () => kill(g));
   }
 
@@ -194,9 +200,9 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
         auroraT += dt; auroraLife -= dt;
         const want = auroraLife > 0 && env.night > 0.6 && env.overcast < 0.6 ? Math.min(1, auroraLife / 6) * 0.62 : 0;
         auroraMat.opacity += (want - auroraMat.opacity) * Math.min(1, dt * 0.7); auroraMesh.visible = auroraMat.opacity > 0.01;
-        auroraMat.map.offset.x = auroraT * 0.004; auroraMesh.position.y = OPEN_H - 2.6 + Math.sin(auroraT * 0.3) * 0.15;
+        auroraMat.map.offset.x = auroraT * 0.004; auroraMesh.position.y = OPEN_H - 3.0 + Math.sin(auroraT * 0.3) * 0.15;
         auroraMat2.opacity += (want * 0.65 - auroraMat2.opacity) * Math.min(1, dt * 0.5); auroraMesh2.visible = auroraMat2.opacity > 0.01;
-        auroraMat2.map.offset.x = -auroraT * 0.0027 + 0.3; auroraMesh2.position.y = OPEN_H - 2.2 + Math.sin(auroraT * 0.21 + 1) * 0.2;
+        auroraMat2.map.offset.x = -auroraT * 0.0027 + 0.3; auroraMesh2.position.y = OPEN_H - 2.6 + Math.sin(auroraT * 0.21 + 1) * 0.2;
       }
     },
     /** Test hook: how many effects of this kind are running right now. */

@@ -87,7 +87,7 @@ const snd = await R(() => {
   out.lively = +w.env.lively.toFixed(2); mw.advance(40); out.livelyAfter = +w.env.lively.toFixed(2);
   window.__t = t; w.onEvent = prev; return out;
 });
-assert.ok(Math.min(...snd.counts) < 5 && Math.max(...snd.counts) >= 2, 'noise should hit different numbers of them each time: ' + JSON.stringify(snd)); assert.ok(Object.keys(snd.kinds).length >= 2, 'and in different ways: ' + JSON.stringify(snd.kinds)); assert.equal(snd.quakes, 1, 'only the heavy thump may shake the frame'); assert.ok(snd.livelyAfter > 0.4, JSON.stringify(snd));
+assert.ok(new Set(snd.counts).size >= 3 && Math.min(...snd.counts) < Math.max(...snd.counts), 'noise should hit different numbers of them each time: ' + JSON.stringify(snd)); assert.ok(Object.keys(snd.kinds).length >= 2, 'and in different ways: ' + JSON.stringify(snd.kinds)); assert.equal(snd.quakes, 1, 'only the heavy thump may shake the frame'); assert.ok(snd.livelyAfter > 0.4, JSON.stringify(snd));
 ok('14 door slams hit a different number of them, in different ways; only the heavy thump shakes the frame; a party raises the energy', JSON.stringify({ counts: snd.counts, kinds: snd.kinds, livelyAfter: snd.livelyAfter }));
 await R(() => { window.__mw.advance(60); });
 

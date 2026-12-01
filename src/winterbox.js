@@ -56,13 +56,20 @@ export function buildWinterBox(world) {
   // The box the world sits in: a small far wall closed in by interior side walls and a ceiling, exactly like a real
   // diorama sunk into the wall. The walls are what make the depth read; the physical frame covers the edges.
   const backH = 12.5;
-  const innerMat = new THREE.MeshStandardMaterial({ color: '#e9eef5', roughness: 1, metalness: 0 });
+  const wallTex = (() => { const c = document.createElement('canvas'); c.width = 512; c.height = 256; const g = c.getContext('2d');
+    const h = g.createLinearGradient(0, 0, 512, 0); h.addColorStop(0, '#f6e6d0'); h.addColorStop(1, '#dde4ec'); g.fillStyle = h; g.fillRect(0, 0, 512, 256); // warm front -> cool back
+    g.fillStyle = 'rgba(140,100,70,0.13)'; for (let x = 10; x < 512; x += 22) g.fillRect(x, 0, 2, 256); // vertical slat seams
+    const v = g.createLinearGradient(0, 200, 0, 256); v.addColorStop(0, 'rgba(255,252,246,0)'); v.addColorStop(1, 'rgba(255,252,246,0.95)'); g.fillStyle = v; g.fillRect(0, 200, 512, 56); // lit snow banked at the base
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const innerMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: wallTex, emissiveMap: wallTex, roughness: 1, metalness: 0 }); hazeMats.push({ m: innerMat, haze: 1.2 }); // haze emissive: warm plaster by day, faint moon-blue at night
   sky.tex.repeat.set(1, backH / OPEN_H); // the gradient spans the opening; above it the top colour simply continues
   const back = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, backH), skyMat); back.position.set(0, backH / 2 - 0.45, BACK_Z); group.add(back);
   for (const sx of [-1, 1]) {
-    const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, backH), innerMat); side.position.set(sx * (OPEN_W / 2 + 0.01), backH / 2 - 0.45, midZ); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; group.add(side);
+    let mat = innerMat; if (sx > 0) { const t = wallTex.clone(); t.repeat.x = -1; t.offset.x = 1; t.needsUpdate = true; mat = innerMat.clone(); mat.map = mat.emissiveMap = t; hazeMats.push({ m: mat, haze: 1.2 }); } // mirror so both walls go warm->cool toward the back
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, backH), mat); side.position.set(sx * (OPEN_W / 2 + 0.01), backH / 2 - 0.45, midZ); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; group.add(side);
   }
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, depth), new THREE.MeshStandardMaterial({ color: '#efe6d2', roughness: 1 })); ceil.rotation.x = Math.PI / 2; // normal points DOWN into the box - seen from underneath
+  const ceilMat = new THREE.MeshStandardMaterial({ color: '#f7efe2', roughness: 1, metalness: 0 }); hazeMats.push({ m: ceilMat, haze: 1.6 }); // self-lit warm plaster: the sun never reaches the underside
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, depth), ceilMat); ceil.rotation.x = Math.PI / 2; // normal points DOWN into the box - seen from underneath
   ceil.position.set(0, OPEN_H + 0.01, midZ); group.add(ceil);
 
   // floor: deep snow slab, bluer in the shade
@@ -319,13 +326,13 @@ export function buildWinterBox(world) {
     ],
     bounds: { minX: -7.9, maxX: 7.9, minZ: -3.4, maxZ: 5.6 },
     precipMap: { rain: 'snow', snow: 'snow' },
-    sky: { day: ['#8cc4e8', '#ffe2c0'], dusk: ['#c68ca6', '#ffc59a'], night: ['#0b1030', '#26386c'] },
+    sky: { day: ['#9cc3dc', '#ffe2c0'], dusk: ['#c99aa4', '#ffc59a'], night: ['#141c44', '#34497e'] },
     lightMul: { hemi: 0.72, sun: 1.2, env: 0.45, ground: '#d9b89a' },
     props: { fire, snowman, pines }, tasks, events: happenings.events, onDirector: happenings.onDirector, happenings,
     groundY() { return 0; },
     cloudColor: '#fffdf8',
     outfits: {
-      Mara: { top: '#d9453f', coat: '#b93a35', bottom: '#3a4a6b', shoe: '#5a3a2a', scarf: '#fff4d6', hat: { type: 'beanie', color: '#f2c14e', cuff: '#fff6e0' } },
+      Mara: { top: '#d9453f', coat: '#b93a35', bottom: '#3a4a6b', shoe: '#5a3a2a', scarf: '#fff4d6', hat: { type: 'beanie', color: '#e8a86a', cuff: '#fff6e0' } },
       Kai:  { top: '#2f6f8f', coat: '#285d79', bottom: '#2d3142', shoe: '#4b3a2e', scarf: '#e8736a', hat: { type: 'beanie', color: '#4b5d73', cuff: '#e8e2d4' } },
       Nana: { top: '#8a5fb5', coat: '#76509d', bottom: '#3a3a4a', shoe: '#4b3a2e', scarf: '#ffe08a', hat: { type: 'santa', color: '#d9453f' } },
       Pip:  { top: '#f2a03d', coat: '#d98a2e', bottom: '#3b6ea5', shoe: '#c8553d', scarf: '#7bc4a4', hat: { type: 'beanie', color: '#e8736a', cuff: '#fff6e0' } },
@@ -338,7 +345,7 @@ export function buildWinterBox(world) {
     view: { pos: [0, 9.0, 23.0], target: [0, 5.0, FRONT_Z], frameW: OPEN_W, frameH: OPEN_H, parallax: [1.6, 0.85], cover: true },
     charScale: 1.3, toneMapping: 'neutral',
     fxVolume: { x0: -8.6, x1: 8.6, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
-    noClouds: true, wallBg: '#12172b',
+    noClouds: true, wallBg: '#1a2138',
     sunPos: () => [-9, 18, 14], sunTarget: [0, 1.5, 1], shadowExtent: 11,
     fogRange: { n0: 40, f0: 140, n1: 18, f1: 52 },
     update(dt, env) {

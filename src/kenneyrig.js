@@ -126,9 +126,12 @@ export class KenneyCharacter extends Character {
 
   _hat() {
     const hat = this.outfit.hat; if (!hat) return;
-    const g = new THREE.Group(); this.hat = g;
-    const kind = hat.type;
-    // build the hat at its natural size FIRST, then measure it, then fit it to this head
+    this.hat = hat.type ? this._buildHat(hat.type, hat) : null;
+    if (this.hat) this.j.head.add(this.hat); // fitted live on the first frames (see update)
+  }
+
+  _buildHat(kind, hat) {
+    const g = new THREE.Group();
     if (kind === 'beanie') {
       const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); g.add(dome);
       const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); g.add(cuff);
@@ -142,23 +145,32 @@ export class KenneyCharacter extends Character {
       const dome = ball(0.2, hat.color); dome.scale.set(1, 0.7, 1); dome.position.y = 0.17; g.add(dome);
       const band = cyl(0.205, 0.205, 0.05, hat.band || '#ef6a5a', 24); band.position.y = 0.18; g.add(band);
     }
-    const h = this.j.head;
-    const nat = new THREE.Box3().setFromObject(g), natW = Math.max(0.2, nat.max.x - nat.min.x);
-    h.add(g);
-    const hb = headBox(this.model, this.bones.head); // the real head: skin-weighted vertices of the head bone, in world space
-    const S = this.model.scale.x * this.baseScale;   // head-bone local units -> world units
-    const w = hb ? hb.max.x - hb.min.x : 0.5 * S, top = hb ? hb.max.y : 1.0, hgt = hb ? hb.max.y - hb.min.y : 0.4 * S;
-    g.scale.setScalar((w * 0.95) / (natW * S));
-    const cx = hb ? (hb.min.x + hb.max.x) / 2 : 0, cz = hb ? (hb.min.z + hb.max.z) / 2 : 0;
-    const baseY = top - hgt * (kind === 'beanie' ? 0.46 : kind === 'santa' ? 0.5 : 0.42); // rests on the brow, hat-sized, not buried
-    if (hb) g.position.copy(h.worldToLocal(new THREE.Vector3(cx, baseY, cz))); else g.position.y = 0.16;
-    this.hatHome = { p: g.position.clone(), s: g.scale.clone() }; // captured AFTER fitting, so restoreHat() puts it back exactly here
+    return g;
+  }
+
+  /**
+   * Fit the hat to this head from LIVE matrices only (the build-time transform chain lies about the skinned skeleton,
+   * which is how hats ended up several times too big and hovering). Runs every frame for the first few seconds.
+   */
+  _fitHat() {
+    const h = this.j.head, HB = headBox(this.model, this.bones.head);
+    if (!HB || HB.isEmpty()) return;
+    const headW = HB.max.x - HB.min.x, headH = HB.max.y - HB.min.y;
+    const hb = new THREE.Box3().setFromObject(this.hat);
+    const curW = Math.max(0.001, hb.max.x - hb.min.x);
+    if (curW > 0.001 && Math.abs(curW - headW * 1.02) / headW > 0.04) this.hat.scale.multiplyScalar((headW * 1.02) / curW);
+    this.hat.updateWorldMatrix(true, true);
+    const baseWorld = new THREE.Vector3((HB.min.x + HB.max.x) / 2, HB.max.y - headH * 0.14, (HB.min.z + HB.max.z) / 2);
+    this.hat.position.copy(h.worldToLocal(baseWorld.clone()));
+    if (this.hatLost) return;                                                // never fight the fetch choreography
+    this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
   }
 
   /** Speech/emote icons were removed on purpose: the world must look like real little people, not a game HUD. */
   say() {}
 
   update(dt) {
+    if (this.hat && this._hatFitPending !== false) { this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + dt; if (this._hatFitT > 2.5) this._hatFitPending = false; }
     this.t += dt;
     if (this.moving) this.walkPhase += dt * this.speed * 8.5;
     if (this.squash > 0) this.squash = Math.max(0, this.squash - dt * 3.5);

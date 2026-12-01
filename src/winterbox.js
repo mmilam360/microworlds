@@ -69,8 +69,6 @@ export function buildWinterBox(world) {
     const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, backH), mat); side.position.set(sx * (OPEN_W / 2 + 0.01), backH / 2 - 0.45, midZ); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; group.add(side);
   }
   const ceilMat = new THREE.MeshStandardMaterial({ color: '#f7efe2', roughness: 1, metalness: 0 }); hazeMats.push({ m: ceilMat, haze: 1.6 }); // self-lit warm plaster: the sun never reaches the underside
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, depth), ceilMat); ceil.rotation.x = Math.PI / 2; // normal points DOWN into the box - seen from underneath
-  ceil.position.set(0, OPEN_H + 0.01, midZ); group.add(ceil);
 
   // floor: deep snow slab, bluer in the shade
   const floor = rbox(OPEN_W + 0.2, 1.0, depth + 0.2, SNOW, { r: 0.3, shadow: false }); floor.position.set(0, -0.5, midZ); group.add(floor);
@@ -342,12 +340,12 @@ export function buildWinterBox(world) {
       Bram: { top: '#d9a13f', coat: '#b9852f', bottom: '#413427', shoe: '#3a2d22', scarf: '#7bc4a4', hat: { type: 'beanie', color: '#b06fd0', cuff: '#fff6e0' } },
     },
     // ---- shadow-box camera + environment hooks read by World ----
-    view: { pos: [0, 9.0, 23.0], target: [0, 5.0, FRONT_Z], frameW: OPEN_W, frameH: OPEN_H, parallax: [1.6, 0.85], cover: true },
+    view: { pos: [0, 30.0, 44.0], target: [0, 1.5, 1.0], frameW: 37, frameH: 21, parallax: [2.2, 1.2], cover: true }, // macro: high and far, ~4x the world in frame, looking down into the box
     charScale: 1.3, toneMapping: 'neutral',
     fxVolume: { x0: -8.6, x1: 8.6, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
     noClouds: true, wallBg: '#1a2138',
-    sunPos: () => [-9, 18, 14], sunTarget: [0, 1.5, 1], shadowExtent: 11,
-    fogRange: { n0: 40, f0: 140, n1: 18, f1: 52 },
+    sunPos: () => [-9, 24, 16], sunTarget: [0, 1, 1], shadowExtent: 22,
+    fogRange: { n0: 60, f0: 200, n1: 26, f1: 70 },
     update(dt, env) {
       for (const u of updaters) u(dt, env);
       happenings.update(dt, env);

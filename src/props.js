@@ -13,9 +13,15 @@ export function makeFire() {
   for (let i = 0; i < 3; i++) {
     const l = cyl(0.06, 0.06, 0.72, '#6b4a33', 12); l.rotation.z = Math.PI / 2; l.rotation.y = (i * Math.PI) / 3; l.position.y = 0.13; group.add(l);
   }
-  const mats = [glowMat('#ff7a1a', 1.8), glowMat('#ffb02e', 2.0), glowMat('#fff0a0', 2.2)];
-  const flames = [cone(0.27, 0.8, '#ff7a1a', 14, mats[0]), cone(0.19, 0.62, '#ffb02e', 14, mats[1]), cone(0.11, 0.42, '#fff0a0', 14, mats[2])];
-  flames.forEach((f, i) => { f.castShadow = false; f.position.y = 0.3 + i * 0.01; group.add(f); });
+  // Flame = a bundle of teardrop tongues (lathe profile) in three nested colours, each swaying on its own clock.
+  // Unlit + untonemapped materials keep the fire saturated at any exposure.
+  const fmat = ['#ff7a12', '#ffb01e', '#fff2a0'].map((c) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false, fog: false }));
+  const tongueGeo = (H, R) => { const pts = []; for (let i = 0; i <= 14; i++) { const t = i / 14; pts.push(new THREE.Vector2(Math.max(0.0001, R * Math.sin(Math.PI * Math.pow(t, 0.72)) * (1 - 0.42 * t)), H * t)); } return new THREE.LatheGeometry(pts, 14); };
+  const flames = [];
+  const addTongue = (x, z, H, R, m, tilt) => { const f = new THREE.Mesh(tongueGeo(H, R), fmat[m]); f.position.set(x, 0.16, z); f.castShadow = false; f.userData = { H, ph: Math.random() * 6, tilt, x, z, m }; group.add(f); flames.push(f); };
+  for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 + 0.3; addTongue(Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0.62 + (i % 3) * 0.12, 0.17, 0, 0.18); } // outer red-orange
+  for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2 + 1; addTongue(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0.58 + i * 0.1, 0.13, 1, 0.1); }  // middle orange
+  addTongue(0, 0, 0.5, 0.1, 2, 0.05);                                                                                                                  // inner yellow core
   const light = new THREE.PointLight('#ff9a4a', 0, 11, 1.4); light.position.y = 0.8; group.add(light);
   const halo = glowSprite('#ff8a3a', 4.6); halo.position.y = 0.6; group.add(halo);
   let level = 1, blown = 0, t = Math.random() * 10;
@@ -27,10 +33,11 @@ export function makeFire() {
       t += dt; blown = Math.max(0, blown - dt);
       level = damp(level, blown > 0 ? 0 : 1, blown > 0 ? 7 : 1.1, dt);
       flames.forEach((f, i) => {
-        const fl = 1 + Math.sin(t * (13 + i * 5) + i * 2) * 0.13 + Math.sin(t * 29 + i) * 0.05;
-        f.scale.set(level * (0.95 + Math.sin(t * 9 + i) * 0.06), Math.max(0.001, level * fl), level * (0.95 + Math.cos(t * 8 + i) * 0.06));
-        f.position.y = 0.16 + f.geometry.parameters.height * 0.5 * Math.max(0.001, level * fl);
-        f.rotation.z = Math.sin(t * 7 + i) * 0.06 + env.wind * 0.18 * level;
+        const u = f.userData, fl = 1 + Math.sin(t * (11 + (i % 4) * 4) + u.ph) * 0.16 + Math.sin(t * 27 + u.ph * 2) * 0.07;
+        const k = Math.max(0.001, level * fl);
+        f.scale.set(level * (0.94 + Math.sin(t * 9 + u.ph) * 0.07), k, level * (0.94 + Math.cos(t * 8 + u.ph) * 0.07));
+        f.rotation.z = Math.sin(t * (6 + (i % 3)) + u.ph) * u.tilt + env.wind * 0.22 * level;
+        f.rotation.x = Math.cos(t * (5 + (i % 2)) + u.ph) * u.tilt * 0.7;
         f.visible = level > 0.02;
       });
       const fl = 0.88 + Math.sin(t * 23) * 0.06 + Math.sin(t * 11) * 0.06;

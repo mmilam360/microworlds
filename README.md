@@ -1,5 +1,7 @@
 # Microworlds
 
+**Live demo: https://mmilam360.github.io/microworlds/**  (HTTPS, so the camera and microphone work on an iPhone, an Android phone or a laptop. Hold a phone sideways for the biggest view.)
+
 ## What it is
 
 Microworlds is a web prototype of a digital picture frame, built with Three.js. Chibi characters live in an isometric miniature with two themes: Island and Winter. The world reacts to camera and microphone input and can match local weather and daylight; you can also trigger reactions by hand.
@@ -80,3 +82,11 @@ The harnesses use Playwright with Chromium and look for Playwright at `/home/mm/
 - Connect frame hardware: mmWave radar for presence, an ambient light sensor, a MEMS microphone, and a time-of-flight (ToF) camera for depth.
 - Replace procedural art with authored glTF assets.
 - Add theme packs beyond Island and Winter.
+
+## Winter-only demo build
+
+The default (and only exposed) world is the **snow shadow-box**: a wall-mounted frame you look into, built from real depth layers so it shifts with your head when the camera tracks you. The older island and flat-winter diorama remain in `src/themes.js` for later (press 3 for the island, 2 for flat winter).
+
+Weather comes from Open-Meteo, then wttr.in, then a cached copy; sunrise and sunset are computed on the device, so day and night always follow the real sun for your location even when the weather lookup is down.
+
+Deploy: it is a plain static site (no build step). `scripts/vendor.mjs` copies three.js and the face detector into `vendor/`; push to `master` and GitHub Pages serves it.

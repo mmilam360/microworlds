@@ -222,7 +222,9 @@ export class World {
     const aspect = w / h;
     if (this.theme?.view) { // fit the whole bezel + a little wall into the canvas, whatever its aspect
       const v = this.theme.view, D = v.pos[2] - v.target[2];
-      const halfH = Math.max(v.frameH / 2, v.frameW / 2 / aspect);
+      const tight = Math.min(w, h) < 520 ? 0.55 : 0; // phones: shave the wall margin around the bezel
+      const fh = v.frameH - tight, fw = v.frameW - tight;
+      const halfH = Math.max(fh / 2, fw / 2 / aspect);
       this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
       return;
     }

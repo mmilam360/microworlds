@@ -1,6 +1,6 @@
-// Browser smoke test: loads the page, starts without sensors, drives the world through its states,
-// saves screenshots of the frame, and asserts real behaviour (sleep at night, shelter in rain, fire blown out).
-// Run:  node qa/smoke.mjs   (needs Playwright; set PLAYWRIGHT=/path/to/playwright/index.mjs if not at the default)
+// Browser smoke test for the snow shadow-box: drives the world through its states with the real panel controls,
+// saves screenshots of the whole canvas, and asserts real behaviour (night sleep, snow weather, fire blow-out,
+// earthquake, lights-off). Run: node qa/smoke.mjs   (MW_URL to test a deployed copy)
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
@@ -18,80 +18,57 @@ page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 
 await page.goto(BASE, { waitUntil: 'load' });
-await page.waitForFunction(() => window.__mw && window.__mw.world?.theme, null, { timeout: 30000 });
+await page.waitForFunction(() => window.__mw && window.__mw.world?.theme, null, { timeout: 60000 });
 await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
 await page.click('#goNoSensors');
-await page.evaluate(() => document.body.classList.remove('nopanel')); // the product hides the panel; the test needs its buttons
-const snap = async (name) => { await page.evaluate(() => window.__mw.world.render()); await page.waitForTimeout(350); await page.locator('#frame').screenshot({ path: `${OUT}/${name}.png` }); };
+await page.waitForTimeout(1500);
+await page.evaluate(() => document.body.classList.remove('nopanel')); // the product hides the panel; the test drives it
+const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(900); await page.screenshot({ path: `${OUT}/${name}.png` }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
 const state = () => page.evaluate(() => window.__mw.snapshot());
 const click = (sel, v) => page.click(`${sel} button[data-v="${v}"]`);
 const sim = (sec) => page.evaluate((s) => window.__mw.advance(s), sec);
-const settle = (ms) => sim(ms / 1000); // sim seconds, not wall-clock: headless software GL only manages a few fps
 const hiddenCount = async () => (await state()).chars.filter((c) => c.hidden).length;
 
-// canvas actually drew something (not a flat clear colour)
 const stats = await page.evaluate(() => {
-  window.__mw.world.render(); // read back in the same task as the draw (no preserveDrawingBuffer)
+  window.__mw.world.render();
   const c = document.querySelector('#glass canvas'); const t = document.createElement('canvas'); t.width = 64; t.height = 48;
   const g = t.getContext('2d'); g.drawImage(c, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data;
   const seen = new Set(); for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-  return { distinctColors: seen.size, w: c.width, h: c.height };
+  return { distinctColors: seen.size, theme: window.__mw.world.themeId };
 });
 console.log('canvas', JSON.stringify(stats));
-assert.ok(stats.distinctColors > 25, 'canvas looks blank');
+assert.equal(stats.theme, 'winterbox');
+assert.ok(stats.distinctColors > 40, 'canvas looks blank');
 
-// ---- island, day, clear
-await click('#timeSeg', 'day'); await click('#wxSeg', 'clear'); await settle(6000); await snap('01-island-day');
-console.log('extent', JSON.stringify(await page.evaluate(() => window.__mw.extent())));
-console.log('island day', JSON.stringify((await state()).chars.map((c) => `${c.name}:${c.state}/${c.task || c.pose}`)));
+await click('#timeSeg', 'day'); await click('#wxSeg', 'clear'); await sim(8); await snap('s01-day');
+await click('#timeSeg', 'dusk'); await sim(6); await snap('s02-dusk');
 
-// ---- earthquake: everyone reacts, world shakes, then recovers
-await page.keyboard.press('e'); await settle(700);
-const q = await state(); await snap('02-island-quake');
+await click('#timeSeg', 'day'); await sim(6);
+await page.keyboard.press('e'); await sim(0.7);
+const q = await state(); await snap('s03-quake');
 assert.ok(q.env.quake > 0.3, 'quake envelope should be active');
-assert.ok(q.chars.some((c) => c.state === 'react' && (c.pose === 'stumble' || c.pose === 'fall')), 'someone should stumble');
-await settle(3800);
-assert.equal((await state()).env.quake, 0, 'quake should end');
+assert.ok(q.chars.some((c) => c.state === 'react' && ['stumble', 'fall'].includes(c.pose)), 'someone should stumble');
+await sim(4); assert.equal((await state()).env.quake, 0, 'quake should end');
 
-// ---- rain (day): sky/lighting change, splashes, adults duck inside
-await click('#wxSeg', 'rain'); await settle(9000); await snap('03-island-rain');
-const rainState = await state();
-assert.equal(rainState.env.precipKind, 'rain');
-console.log('rain', JSON.stringify(rainState.chars.map((c) => `${c.name}:${c.state}/${c.task || c.pose}`)));
+await click('#wxSeg', 'snow'); await sim(10); await snap('s04-snow');
+assert.equal((await state()).env.precipKind, 'snow');
+await click('#wxSeg', 'storm'); await sim(10); await snap('s05-storm');
 
-// ---- night storm: dark, lightning, everyone goes to bed (except the night owl)
-await click('#wxSeg', 'storm'); await click('#timeSeg', 'night'); await settle(12000); await snap('04-island-night-storm');
-const hidden = await hiddenCount();
-console.log('hidden at night', hidden, JSON.stringify((await state()).chars.map((c) => `${c.name}:${c.state}/${c.task || c.pose}`)));
-assert.ok(hidden >= 2, `expected most characters asleep indoors, got ${hidden}`);
-await click('#wxSeg', 'clear'); await settle(4000); await snap('05-island-night-clear');
+await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(16); await snap('s06-night');
+const hidden = await hiddenCount(); console.log('hidden at night', hidden);
+assert.ok(hidden >= 2, `expected most characters indoors at night, got ${hidden}`);
+await click('#timeSeg', 'day'); await sim(10);
+assert.equal(await hiddenCount(), 0, 'everyone should be up again by day');
 
-// ---- morning: they wake up again
-await click('#timeSeg', 'day'); await settle(8000);
-assert.equal(await hiddenCount(), 0, 'everyone should be up at day');
+await sim(2); assert.equal((await state()).fireLit, true);
+await page.keyboard.press('g'); await sim(0.9); await snap('s07-gust');
+assert.equal((await state()).fireLit, false, 'a strong gust should blow the fire out');
+await sim(7); assert.equal((await state()).fireLit, true, 'fire should relight');
 
-// ---- winter day with snow; snowman gets built
-await page.keyboard.press('2'); await click('#timeSeg', 'day'); await click('#wxSeg', 'snow'); await settle(9000); await snap('06-winter-day-snow');
-console.log('winter', JSON.stringify((await state()).chars.map((c) => `${c.name}:${c.state}/${c.task || c.pose}`)));
-await page.evaluate(() => { const s = window.__mw.world.theme.props.snowman; s.set(1); }); await click('#wxSeg', 'clear'); await settle(2.5); await snap('07-winter-day-clear-snowman');
-await click('#wxSeg', 'fog'); await settle(3500); await snap('08-winter-fog');
-await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await settle(12000); await snap('09-winter-night');
-assert.ok((await hiddenCount()) >= 2, 'winter: characters should go indoors at night');
-
-// ---- blow out the campfire
-const before = (await state()).fireLit;
-await page.keyboard.press('g'); await settle(900); await snap('10-winter-gust');
-const after = (await state()).fireLit;
-console.log('fire lit before/after gust', before, after);
-assert.equal(before, true); assert.equal(after, false, 'a strong gust should blow the fire out');
-await settle(6500);
-assert.equal((await state()).fireLit, true, 'fire should relight');
-
-// ---- lights off via room-dark (what the webcam light sensor drives)
-await click('#timeSeg', 'day'); await settle(5000);
-await page.evaluate(() => window.__mw.world.setRoomDark(true)); await settle(5000); await snap('11-room-lights-off');
-assert.ok((await state()).daylight < 0.2, 'room dark should push the world to night');
-await page.evaluate(() => window.__mw.world.setRoomDark(false)); await settle(3500);
+await page.evaluate(() => window.__mw.world.setRoomDark(true)); await sim(8); await snap('s08-lights-off');
+assert.ok((await state()).daylight < 0.2, 'lights-off should push the world to night');
+await page.evaluate(() => window.__mw.world.setRoomDark(false)); await click('#timeSeg', 'day'); await sim(6);
+assert.ok((await state()).daylight > 0.8, 'lights-on should bring the day back');
 
 const real = errors.filter((e) => !/favicon|swiftshader|GPU stall|GroupMarker|Automatic fallback/i.test(e));
 console.log('errors', JSON.stringify(real, null, 1));

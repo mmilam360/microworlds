@@ -1,3 +1,5 @@
+Note: the hosted demo at https://mmilam360.github.io/microworlds/ is HTTPS, so no TLS proxy is needed for an iPhone test.
+
 # iOS Safari
 
 ## Camera, microphone, and HTTPS

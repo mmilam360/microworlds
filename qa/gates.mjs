@@ -14,10 +14,18 @@ await page.waitForFunction(() => window.__mw?.world?.theme);
 await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
 await page.click('#goNoSensors');
 
-const result = await page.evaluate(() => {
+const result = await page.evaluate(async (THEMES) => {
+  const THREE = await import('three');
+  window.__THEMES = THEMES;
   const mw = window.__mw, w = mw.world, out = [];
+  const occluded = (p) => { // is a character standing here hidden from the camera by scenery?
+    const w2 = window.__mw.world, head = new THREE.Vector3(p.x, 0.7, p.z), cam = w2.camera.position.clone(), dir = head.clone().sub(cam), dist = dir.length(); dir.normalize();
+    const meshes = []; w2.theme.group.traverse((o) => { if (o.isMesh && o.visible && o.material && o.material.visible !== false && !o.userData.character) meshes.push(o); });
+    const hits = new THREE.Raycaster(cam, dir, 0, dist - 0.15).intersectObjects(meshes, false);
+    return hits.length > 0;
+  };
   const ndc = (ch) => { const v = ch.root.position.clone(); v.y += 0.5; v.project(w.camera); return { x: v.x, y: v.y }; };
-  for (const themeId of ['island', 'winter']) {
+  for (const themeId of (window.__THEMES || ['winterbox'])) {
     w.setTheme(themeId); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 }); mw.advance(2);
     for (const c of w.characters) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.frozen = true; w.release(c); }
     const ch = w.characters[1], task = w.theme.tasks.find((t) => t.id === 'leave');
@@ -29,39 +37,46 @@ const result = await page.evaluate(() => {
         ch.brain.frozen = false;
         const route = [{ ...gate.approach }]; if (gate.lane) route.push({ x: gate.lane.x > 0 ? Math.min(gate.lane.x, gate.edge.x) : Math.max(gate.lane.x, gate.edge.x), z: gate.lane.z }); route.push({ ...gate.edge }, { ...gate.far, gate });
         const ok = ch.brain.begin(task, route);
-        let t = 0, tHide = null, lastVisibleNdc = null, firstOutside = null, wasVisibleOutside = false;
+        let t = 0, tHide = null, lastVisibleNdc = null, firstOutside = null, wasVisibleOutside = false, lastPos = null;
         for (; t < 80; t += 0.05) {
           w.update(0.05);
           if (ch.brain.state === 'hidden' && ch.brain.hiddenKind === 'offstage') { tHide = +t.toFixed(1); break; }
-          lastVisibleNdc = ndc(ch);
+          lastVisibleNdc = ndc(ch); lastPos = { x: ch.x, z: ch.z };
           if (firstOutside == null && Math.abs(lastVisibleNdc.x) > 1.0) firstOutside = +t.toFixed(1);
         }
         // now wait for the return
-        let tBack = null, spawnNdc = null, tInside = null;
+        let tBack = null, spawnNdc = null, tInside = null, spawnPos = null, occHide = null, occSpawn = null;
+        if (tHide != null && lastPos) occHide = occluded(lastPos);
         if (tHide != null) {
           for (let u = 0; u < 90; u += 0.05) {
             w.update(0.05);
-            if (tBack == null && !ch.hidden) { tBack = +u.toFixed(1); spawnNdc = ndc(ch); }
+            if (tBack == null && !ch.hidden) { tBack = +u.toFixed(1); spawnNdc = ndc(ch); spawnPos = { x: ch.x, z: ch.z }; occSpawn = occluded(spawnPos); }
             if (tBack != null) { const n = ndc(ch); if (Math.abs(n.x) < 0.98 && Math.abs(n.y) < 0.98) { tInside = +u.toFixed(1); break; } }
           }
         }
         ch.brain.frozen = true; ch.brain.endTask?.();
-        out.push({ theme: themeId, gate: gate.id, ok, startDist: +startDist.toFixed(1), tHide, firstOutsideFrame: firstOutside, lastVisibleNdcX: lastVisibleNdc && +lastVisibleNdc.x.toFixed(2), tBack, spawnNdcX: spawnNdc && +spawnNdc.x.toFixed(2), tInside });
+        out.push({ theme: themeId, gate: gate.id, ok, startDist: +startDist.toFixed(1), tHide, firstOutsideFrame: firstOutside, lastVisibleNdcX: lastVisibleNdc && +lastVisibleNdc.x.toFixed(2), tBack, spawnNdcX: spawnNdc && +spawnNdc.x.toFixed(2), tInside, boxExit: !!w.theme.view, occHide, occSpawn });
       }
     }
   }
   return out;
-});
+}, (process.env.THEMES || 'winterbox').split(','));
 for (const r of result) console.log(JSON.stringify(r));
 for (const r of result) {
   const tag = `${r.theme}/${r.gate} (start ${r.startDist}u away)`;
   assert.ok(r.ok, `${tag}: could not start`);
   assert.ok(r.tHide != null, `${tag}: never reached offstage`);
   assert.ok(r.tHide < 45, `${tag}: took ${r.tHide}s to leave`);
-  assert.ok(r.firstOutsideFrame != null && r.firstOutsideFrame < r.tHide, `${tag}: vanished without first walking out of the frame`);
-  assert.ok(Math.abs(r.lastVisibleNdcX) > 1.0, `${tag}: last visible NDC x ${r.lastVisibleNdcX} is still inside the frame`);
-  assert.ok(r.tBack != null && Math.abs(r.spawnNdcX) > 1.0, `${tag}: returned at NDC x ${r.spawnNdcX}, expected outside the frame`);
-  assert.ok(r.tInside != null, `${tag}: never walked back into the frame`);
+  assert.ok(r.tBack != null, `${tag}: never came back`);
+  assert.ok(r.tInside != null, `${tag}: never walked back into view`);
+  if (r.boxExit) { // closed shadow box: they must vanish and reappear BEHIND scenery, never in plain view
+    assert.equal(r.occHide, true, `${tag}: character vanished in plain view (not hidden behind scenery)`);
+    assert.equal(r.occSpawn, true, `${tag}: character popped into existence in plain view`);
+  } else {
+    assert.ok(r.firstOutsideFrame != null && r.firstOutsideFrame < r.tHide, `${tag}: vanished without first walking out of the frame`);
+    assert.ok(Math.abs(r.lastVisibleNdcX) > 1.0, `${tag}: last visible NDC x ${r.lastVisibleNdcX} is still inside the frame`);
+    assert.ok(Math.abs(r.spawnNdcX) > 1.0, `${tag}: returned at NDC x ${r.spawnNdcX}, expected outside the frame`);
+  }
 }
 console.log('errors', JSON.stringify(errors));
 await browser.close();

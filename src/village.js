@@ -84,6 +84,13 @@ export function makeVillage(o) {
     let w = 0; for (const m of marks) if (ageClock - m.born < m.life) { marks[w++] = m; drawMark(m); } marks.length = w;
     fpDirty = 1;
   };
+
+  /** A skate line on the ice: a thin pale streak on the same ground canvas; snowfall ages it away like every other mark. */
+  const trail = (x0, z0, x1, z1) => {
+    fpCtx.strokeStyle = 'rgba(240,250,255,0.55)'; fpCtx.lineWidth = 2.2; fpCtx.lineCap = 'round'; fpCtx.globalAlpha = 1;
+    fpCtx.beginPath(); fpCtx.moveTo(((x0 - FP.x0) / (FP.x1 - FP.x0)) * FP.W, ((z0 - FP.z0) / (FP.z1 - FP.z0)) * FP.H); fpCtx.lineTo(((x1 - FP.x0) / (FP.x1 - FP.x0)) * FP.W, ((z1 - FP.z0) / (FP.z1 - FP.z0)) * FP.H); fpCtx.stroke();
+    fpDirty = 1;
+  };
   const walked = new Map();
   const trackSteps = (dt) => {
     for (const c of world.characters) {
@@ -207,8 +214,10 @@ export function makeVillage(o) {
         if (st.parcels <= 0) { br.endTask(); return; }
         st.parcels--; refreshDepot(); ch.holdItem(parcelBox(), 'A');
         if (br.st.dest === 'person' && br.st.target) {                                  // walk up to wherever the neighbour is NOW, a pace short of them
-        const o = br.st.target, p = ch.root.position, d = Math.hypot(o.root.position.x - p.x, o.root.position.z - p.z) || 1, k = Math.max(0, d - 2.2) / d;
-        br.wps[br.wps.length - 1] = { x: p.x + (o.root.position.x - p.x) * k, z: p.z + (o.root.position.z - p.z) * k };
+        // stand an arm's length from wherever the neighbour is NOW, on open ground, on the courier's side
+        const o = br.st.target, p = ch.root.position, op = o.root.position; let best = null, bestD = Infinity;
+        for (const r of [1.5, 1.9, 2.4]) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, q = { x: op.x + Math.cos(a) * r, z: op.z + Math.sin(a) * r }; if (!world.free(q)) continue; const dd = Math.hypot(q.x - p.x, q.z - p.z); if (dd < bestD) { bestD = dd; best = q; } }
+        if (best) br.wps[br.wps.length - 1] = { ...best, yaw: faceYaw(best, op) };
         }
       }
     },
@@ -225,7 +234,8 @@ export function makeVillage(o) {
         br.enterHome(false); br.timer = rnd(5, 9);          // step inside with it, come back out a while later
       } else if (dest === 'person' && !br.st.done && br.st.t > 0.9) {
         br.st.done = true; const o = br.st.target;
-        if (o && !o.hidden && o.brain.state === 'perform' && !o.brain.partner) {
+        const near = o && Math.hypot(o.root.position.x - ch.x, o.root.position.z - ch.z) < 3.2;
+        if (o && !o.hidden && near && ['perform', 'idle', 'micro'].includes(o.brain.state) && !o.brain.partner && !o.brain.task?.noAbort) {   // they stop what they are doing to take it
           ch.holdItem(null); o.brain.cancelMicro?.();
           o.brain.endTask(); o.lookAtYaw(faceYaw(o.root.position, ch.root.position)); o.holdItem(parcelBox(), 'A');
           world.later(1.0, () => { if (o.item && !o.hidden && o.brain.state === 'idle') { o.lookAtYaw(null); o.brain.begin(world.theme.tasks.find((t) => t.id === 'deliverCarried')); } else if (o.item) o.holdItem(null); });
@@ -337,7 +347,7 @@ export function makeVillage(o) {
 
   refreshLogs(); refreshDepot();
   return {
-    state: st, ledger: vg, update, hooks, commitFolk, retargetSite, refreshLogs, refreshDepot,
+    state: st, ledger: vg, update, hooks, commitFolk, retargetSite, refreshLogs, refreshDepot, trail, layout: { woodpile, depot, fireAt, tend },
     tasks: [stokeFire, gatherWood, deliverParcel, deliverCarried, rollSnowball, visitHome],
     stamp,
   };

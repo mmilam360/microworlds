@@ -24,6 +24,7 @@ const runTasks = (themeId) => page.evaluate((themeId) => {
   const out = [];
   for (const task of w.theme.tasks) {
     if (task.sleep || task.internal) continue; // sleep: covered by the night test in smoke.mjs; internal: only started by a reaction (qa/environment.mjs)
+    { const V = w.theme.props?.village?.ledger; if (V && task.id === 'plantSapling' && !V.saplings.some((s) => !s.planted)) V.saplings.push({ born: w.director.state.days, u: 0.6, v: 0.2 }); } // a fresh sapling for this staging
     const ch = w.characters[task.id === 'sandcastle' || task.id === 'splash' || task.id === 'snowman' ? 3 : 1];
     ch.brain.endTask?.(); ch.brain.react = null; ch.hidden = false; ch.root.visible = true;
     { const pr = w.characters[3]; if (pr !== ch && !pr.hidden) { pr.brain.endTask?.(); pr.brain.state = 'idle'; pr.brain.timer = 1e9; pr.root.position.set(Math.max(-11, Math.min(11, ch.x + 3)), 0, Math.max(-6, Math.min(5, ch.z + 0.6))); w.resolve(pr.root.position, 0.2); } } // a pair task needs somebody nearby
@@ -33,7 +34,9 @@ const runTasks = (themeId) => page.evaluate((themeId) => {
     let why = null;
     if (!began) why = { state: ch.brain.state, others: w.characters.map((o) => `${o.name}:${o.brain.state}:${o.brain.partner ? 'paired' : '-'}:${Math.hypot(o.x - ch.x, o.z - ch.z).toFixed(1)}`) };
     let tPerform = null, tDone = null, t = 0, maxY = 0;
-    for (; t < (task.offstage ? 160 : 90); t += 0.05) {   // a trip out of the frame includes up to ~40 s away
+    const window = task.offstage ? 160 : task.errand ? 170 : 90;
+    { const sp = w.theme.props?.setpieces; if (task.id === 'rebuild' && sp && sp.state.standing) { sp.poke.collapse(); sp.state.nextBlow = 1e9; } } // rebuild is staged on a properly collapsed shed
+    for (; t < window; t += 0.05) {
       w.update(0.05);
       maxY = Math.max(maxY, ch.root.position.y);
       const st = ch.brain.state;

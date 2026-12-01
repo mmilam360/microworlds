@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
 import { Character } from './characters.js';
-import { blobShadow, ball, cyl, cone, clamp } from './shapes.js';
+import { blobShadow, ball, cyl, cone, clamp, rbox } from './shapes.js';
 
 // which mini plays which villager (kids are the same models, scaled down)
 export const KENNEY_CAST = {
@@ -87,6 +87,7 @@ export async function preloadRigs(names = Object.keys(KENNEY_CAST)) {
 }
 
 // continuous clips our task poses map to
+const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3();
 const LOOP = { wander: 'idle', arrive: 'walk', leave: 'walk', sleep: 'sit', inside: 'sit', sit: 'sit', cocoa: 'sit', fish: 'sit', read: 'sit', sunbathe: 'sit', snowAngel: 'sit', sandcastle: 'crouch', skipStone: 'crouch', coconut: 'crouch', snowman: 'crouch', idle: 'idle' };
 // gesture-like poses -> the closest authored clip (this pack has no wave / dance / drink / throw clips, so these are approximations)
 const GESTURE = { wave: 'emote-yes', waveBack: 'emote-yes', cheer: 'emote-yes', dance: 'emote-yes', stretch: 'emote-yes', hop: 'emote-yes', hop1: 'emote-yes', shrug: 'emote-no', cmdIdle: 'emote-yes', poke: 'interact-left', adjustHat: 'interact-right', hand2head: 'interact-right', warm: 'interact-right', decorate: 'interact-left', drink: 'interact-right', reach: 'interact-right', toss: 'interact-right', blowHands: 'pick-up', tie: 'pick-up', yawn: 'pick-up', scratch: 'interact-left', watch: 'interact-left', fan: 'interact-left', checkWatch: 'interact-left', stubToe: 'pick-up', bow: 'pick-up', throw: 'attack-melee-right', crouch: 'crouch', shield: 'crouch', splat: 'crouch', stumble: 'crouch', fall: 'sit', dragged: 'sit', quake: 'crouch', sneeze: 'crouch', trip: 'crouch', talk: 'idle', look: 'idle', lookUp: 'idle', chat: 'idle', snowball: 'idle' };
@@ -112,10 +113,13 @@ export class KenneyCharacter extends Character {
     this.stride = src.stride;
     this.bones = { head: this.model.getObjectByName('head'), torso: this.model.getObjectByName('torso') };
     j.head = this.bones.head || this.model;
-    for (const [key, bone, side] of [['handA', 'arm-left', -1], ['handB', 'arm-right', 1]]) {
-      const grip = new THREE.Group(); grip.position.set(side * 0.14, -0.5, 0.1); (this.model.getObjectByName(bone) || this.model).add(grip); j[key] = grip;
+    // the hands sit at each arm bone's tip (the arm hangs from the shoulder and reaches out along +x/-x)
+    for (const [key, bone, handSide] of [['handA', 'arm-left', 0.284], ['handB', 'arm-right', -0.284]]) {
+      const grip = new THREE.Group(); grip.position.set(handSide, 0.04, 0.044); (this.model.getObjectByName(bone) || this.model).add(grip); j[key] = grip;
     }
     const front = new THREE.Group(); front.position.set(0, 0.6, 0.3); (this.bones.torso || this.model).add(front); j.front = front;
+    this.carryG = new THREE.Group(); this.root.add(this.carryG); this.carryMode = false; this._armOffset = new Map();
+    this.armBones = ['arm-left', 'arm-right'].map((n) => this.model.getObjectByName(n)).filter(Boolean);
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = new Map();
     for (const clip of src.clips) this.actions.set(clip.name, this.mixer.clipAction(clip)); // keyed by NAME: every lookup is by name
@@ -166,11 +170,54 @@ export class KenneyCharacter extends Character {
     this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
   }
 
+  /** Two-handed carry: the item sits on a ring placed between the two hands every frame, and the arms add a forward hold on top of the walk. */
+  holdItem(mesh, hand = 'A') {
+    if (hand !== 'both') return super.holdItem(mesh, hand);
+    if (this.item) this.item.parent?.remove(this.item);
+    this.item = mesh; this.carryMode = true;
+    if (mesh) { this.carryG.add(mesh); mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; }
+  }
+  _updateCarry(dt) {
+    if (!this.carryMode) {                                        // carrying stopped: release the arm bend
+      if (this._armOffset.size) for (const b of this.armBones) { const o = this._armOffset.get(b.uuid) || { x: 0, z: 0 }; b.rotateX(-o.x); b.rotateZ(-o.z); this._armOffset.set(b.uuid, { x: 0, z: 0 }); }
+      return;
+    }
+    const a = this.j.handA.getWorldPosition(_v3a), c = this.j.handB.getWorldPosition(_v3b);
+    const mid = a.add(c).multiplyScalar(0.5); mid.y += 0.02;
+    this.root.worldToLocal(mid); mid.x *= 1.0; mid.z += 0.16;                  // a little further out in front of the body
+    this.carryG.position.lerp(mid, 1 - Math.exp(-10 * dt));
+    // arms: bend forward onto the load while walking (the holding-both clip already does it while standing)
+    const on = !(this.cur === 'holding-both');
+    for (const b of this.armBones) {
+      const prev = this._armOffset.get(b.uuid) || { y: 0 }; b.rotateY(-prev.y);
+      let oy = 0; if (on) oy = b.name === 'arm-left' ? -0.95 : 0.95;                 // swing the arm forward into the carry
+      b.rotateY(oy); this._armOffset.set(b.uuid, { y: oy });
+    }
+  }
+  setSkates(on) {
+    this.skatesOn = on;
+    if (on && !this.skateMeshes) {
+      this.skateMeshes = [];
+      const stand = this.root.position; const rw = this.root.getWorldPosition(_v3a);
+      for (const [name, side] of [['leg-left', -1], ['leg-right', 1]]) {
+        const bone = this.model.getObjectByName(name); if (!bone) continue;
+        const g = new THREE.Group();
+        const boot = rbox(0.34, 0.26, 0.2, '#39404f', { r: 0.04 }); boot.position.y = 0.13; g.add(boot);
+        const blade = rbox(0.36, 0.05, 0.06, '#d7dde8', { r: 0.012, material: new THREE.MeshStandardMaterial({ color: '#e8edf5', roughness: 0.35, metalness: 0.6 }) }); blade.position.y = -0.02; g.add(blade);
+        bone.add(g); this.skateMeshes.push(g);
+        const staticPose = this.model.getWorldPosition(_v3b).clone();
+        const footWorld = new THREE.Vector3(rw.x + side * 0.16 * this.baseScale * this.model.scale.x * 1.5, stand.y + 0.05, rw.z + 0.03);
+        g.position.copy(bone.worldToLocal(footWorld)); g.scale.setScalar(1.05);
+      }
+    } else if (!on && this.skateMeshes) { for (const g of this.skateMeshes) g.parent?.remove(g); this.skateMeshes = null; }
+  }
+
   /** An unhurried walk: ~65% of the speed the walk clip was authored for, so the feet plant and the gait reads as strolling. */
   pace() { const nom = this.stride?.walk ? this.stride.walk * this.model.scale.x * this.baseScale : this.baseScale; return nom * (this.kid ? 0.74 : 0.66); }
 
   /** Speech/emote icons were removed on purpose: the world must look like real little people, not a game HUD. */
   say() {}
+  /** No floating speech/emote icons: the world must read as real little people, so feelings show in body language only. */
 
   update(dt) {
     if (this.hat && this._hatFitPending !== false) { this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + dt; if (this._hatFitT > 2.5) this._hatFitPending = false; }
@@ -209,6 +256,8 @@ export class KenneyCharacter extends Character {
     this._appliedHead = this.lookOff * 0.7; this._appliedTorso = this.lookOff * 0.25;
     if (head) head.rotateY(this._appliedHead);
     if (torso) torso.rotateY(this._appliedTorso);
+
+    this._updateCarry(dt);
 
     // item / hat tweens (same rules as the procedural rig)
     for (const m of [this.item, this.hat]) {

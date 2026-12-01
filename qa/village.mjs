@@ -87,7 +87,7 @@ report.fire = await page.evaluate(() => {
   V.logs = 5; S.fuel = 0.12; const L0 = V.logs, s0 = S.stoked;
   const ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'stokeFire'));
   let nearPile = 99, carried = false, nearFire = 99;
-  for (let t = 0; t < 50; t += 0.05) { mw.advance(0.05); const P = ch.root.position; nearPile = Math.min(nearPile, Math.hypot(P.x + 5.7, P.z + 0.5)); nearFire = Math.min(nearFire, Math.hypot(P.x, P.z - 2.6)); if (ch.item && ch.brain.task?.id === 'stokeFire') carried = true; if (!ch.brain.task && ch.brain.state === 'idle' && t > 5) break; }
+  for (let t = 0; t < 50; t += 0.05) { mw.advance(0.05); const P = ch.root.position; const L = w.theme.props.village.layout; nearPile = Math.min(nearPile, Math.hypot(P.x - L.woodpile.approach.x, P.z - L.woodpile.approach.z)); nearFire = Math.min(nearFire, Math.hypot(P.x - L.fireAt.x, P.z - L.fireAt.z)); if (ch.item && ch.brain.task?.id === 'stokeFire') carried = true; if (!ch.brain.task && ch.brain.state === 'idle' && t > 5) break; }
   return { ok, nearPile: +nearPile.toFixed(2), nearFire: +nearFire.toFixed(2), carried, logsUsed: L0 - V.logs, stoked: S.stoked - s0, fuel: +S.fuel.toFixed(2), lit: fire.lit };
 });
 assert.ok(report.fire.ok && report.fire.carried, 'stoker never carried a log');
@@ -102,9 +102,9 @@ report.gather = await page.evaluate(() => {
   const ch = w.characters.find((c) => !c.hidden); window.__iso([ch]); ch.brain.endTask?.(); mw.advance(1);
   V.logs = 0; vil.refreshLogs();
   const ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'gatherWood'));
-  let wentOff = false, backWithLoad = false, logsBack = V.logs;
-  for (let t = 0; t < 140; t += 0.1) { mw.advance(0.1); if (ch.hidden && ch.brain.hiddenKind === 'offstage') wentOff = true; if (wentOff && !ch.hidden && ch.item) backWithLoad = true; if (wentOff && !ch.hidden && !ch.brain.task && ch.brain.state === 'idle') break; }
-  return { ok, wentOff, backWithLoad, logsAfter: V.logs };
+  let wentOff = false, backWithLoad = false, logsBack = V.logs; const tl = [`start ${ch.name} ${ch.root.position.x.toFixed(1)},${ch.root.position.z.toFixed(1)} wps=${JSON.stringify((ch.brain.wps || []).map((q) => [+q.x.toFixed(1), +q.z.toFixed(1)]))}`];
+  for (let t = 0; t < 140; t += 0.1) { mw.advance(0.1); if (Math.round(t * 10) % 100 === 0) tl.push(`${t.toFixed(0)}s ${ch.brain.state}/${ch.brain.task?.id} wpi${ch.brain.wpi} ${ch.root.position.x.toFixed(1)},${ch.root.position.z.toFixed(1)} stk${(ch.brain.stuckT || 0).toFixed(1)} react=${ch.brain.react?.type || '-'} frozen=${ch.brain.frozen}`); if (ch.hidden && ch.brain.hiddenKind === 'offstage') wentOff = true; if (wentOff && !ch.hidden && ch.item) backWithLoad = true; if (wentOff && !ch.hidden && !ch.brain.task && ch.brain.state === 'idle') break; }
+  return { ok, wentOff, backWithLoad, logsAfter: V.logs, tl: tl.join(' | ') };
 });
 assert.ok(report.gather.ok && report.gather.wentOff && report.gather.backWithLoad, `no wood run: ${JSON.stringify(report.gather)}`);
 assert.ok(report.gather.logsAfter >= 3, `the pile did not grow (${report.gather.logsAfter})`);
@@ -121,7 +121,7 @@ report.deliver = await page.evaluate(() => {
     const real = Math.random; let first = true; Math.random = () => { if (first) { first = false; return roll; } return real(); };
     ch.brain.endTask?.(); const ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'deliverParcel')); Math.random = real;
     const dest = ch.brain.st.dest; let item = false, hid = false, doorMax = 0, recipientHad = false; const tl = [];
-    for (let t = 0; t < 70; t += 0.05) {
+    for (let t = 0; t < 115; t += 0.05) {
       mw.advance(0.05); if (Math.round(t * 20) % 100 === 0) tl.push(`${t.toFixed(0)}s ${ch.brain.state}/${ch.brain.task?.id} wpi${ch.brain.wpi} ${ch.root.position.x.toFixed(1)},${ch.root.position.z.toFixed(1)} stk${(ch.brain.stuckT || 0).toFixed(1)}`); if (ch.item) item = true; if (ch.hidden) hid = true; doorMax = Math.max(doorMax, cabin.open);
       if (ch.brain.st?.target?.item) recipientHad = true;
       if (t > 8 && !ch.item && ch.brain.state === 'idle' && !ch.hidden) break;
@@ -180,6 +180,40 @@ report.sites = await page.evaluate(() => {
   return out;
 });
 for (const r of report.sites) assert.ok(r.began && r.base >= 0.3 && r.badSpots === 0, `snow-person site ${r.site} is broken: ${JSON.stringify(r)}`);
+
+// ---------------------------------------------------------------- 5c. set pieces: the shed blows down and the VILLAGE rebuilds it (not just "a task finished")
+report.shed = await page.evaluate(() => {
+  const mw = window.__mw, w = mw.world, sp = w.theme.props.setpieces, st = sp.state;
+  w.director.nextEventIn = 1e9; w.setTimeMode('day');
+  for (const o of w.characters) { o.brain.endTask?.(); o.hidden = false; o.root.visible = true; o.brain.frozen = false; o.brain.state = 'idle'; o.brain.timer = 0.3; o.brain.hiddenKind = null; }
+  mw.advance(2); const carried0 = st.carried;
+  sp.poke.collapse(); mw.advance(0.6); const tiltMid = Math.abs(st.tip); mw.advance(1.5);
+  const down = !st.standing && Math.abs(st.tip) > 1.0; let twoHand = 0, helpers = new Set(), t = 0;
+  for (; t < 300 && !st.standing; t += 0.1) { mw.advance(0.1); for (const c of w.characters) if (c.brain.task?.id === 'rebuild') { helpers.add(c.name); if (c.carryMode && c.item && c.brain.state === 'travel') twoHand++; } }
+  mw.advance(3);
+  return { down, tiltMid: +tiltMid.toFixed(2), rebuiltAfter: +t.toFixed(0), standing: st.standing, upright: Math.abs(st.tip) < 0.01, placed: st.placed, needed: st.needed, logsCarried: st.carried - carried0, helpers: helpers.size, twoHandTicks: twoHand, looseLogs: st.logs.length };
+});
+assert.ok(report.shed.down, `the shed did not blow over: ${JSON.stringify(report.shed)}`);
+assert.ok(report.shed.standing && report.shed.upright && report.shed.looseLogs === 0, `the village never rebuilt the shed: ${JSON.stringify(report.shed)}`);
+assert.ok(report.shed.logsCarried >= report.shed.needed && report.shed.twoHandTicks > 20, `logs were not physically carried back two-handed: ${JSON.stringify(report.shed)}`);
+assert.ok(report.shed.helpers >= 2, `rebuilding should be a group effort: ${JSON.stringify(report.shed)}`);
+
+// ---------------------------------------------------------------- 5d. skating is a whole arc: sit, skates on, glide, sit, skates off; marshmallows actually toast
+report.skate = await page.evaluate(() => {
+  const mw = window.__mw, w = mw.world; const ch = w.characters[1]; window.__iso([ch]); w.director.nextEventIn = 1e9; mw.advance(1);
+  ch.brain.endTask?.(); ch.brain.state = 'idle';
+  const ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'skateGear'));
+  const seen = new Set(), onIceT = { n: 0 }; let sat = false, skatesOn = false, offAgain = false;
+  const pond = w.theme.props.setpieces; void pond;
+  for (let t = 0; t < 150; t += 0.1) { mw.advance(0.1); const id = ch.brain.task?.id; if (id) seen.add(id); if (id === 'skateGear' && ch.brain.state === 'perform') sat = true; if (ch.skatesOn) skatesOn = true; if (id === 'skate' && ch.brain.state === 'travel') onIceT.n++; if (skatesOn && !ch.skatesOn) { offAgain = true; break; } }
+  // marshmallow
+  const r = w.characters[2]; window.__iso([r]); r.brain.endTask?.(); r.brain.state = 'idle'; mw.advance(0.5);
+  const rok = r.brain.begin(w.theme.tasks.find((t) => t.id === 'roast')); let maxDone = 0, ate = false;
+  for (let t = 0; t < 60; t += 0.1) { mw.advance(0.1); maxDone = Math.max(maxDone, r.brain.st?.doneness || 0); if (r.brain.st?.eaten) ate = true; if (!r.brain.task && t > 3) break; }
+  return { ok, sat, skatesOn, glideTicks: onIceT.n, offAgain, sequence: [...seen].join('>'), roast: { rok, maxDone: +maxDone.toFixed(2), ate, holdingAfter: !!r.item } };
+});
+assert.ok(report.skate.ok && report.skate.sat && report.skate.skatesOn && report.skate.glideTicks > 20 && report.skate.offAgain, `skating arc incomplete: ${JSON.stringify(report.skate)}`);
+assert.ok(report.skate.roast.rok && report.skate.roast.maxDone > 1 && report.skate.roast.ate && !report.skate.roast.holdingAfter, `marshmallow roast incomplete: ${JSON.stringify(report.skate.roast)}`);
 
 // ---------------------------------------------------------------- 6. the cabin door really opens for someone arriving, then closes
 report.door = await page.evaluate(() => {

@@ -123,12 +123,16 @@ export class Character {
 
   /** A natural walking speed (world units / s) for this body. The animated rig overrides it with its measured stride. */
   pace() { return (this.kid ? 1.05 : 0.92) * this.baseScale * 0.85; }
+  /** Bare-foot stub: the procedural rig has no skate boots; the Kenney rig dresses the feet. */
+  setSkates(on) { this.skatesOn = on; }
   get x() { return this.root.position.x; }
   get z() { return this.root.position.z; }
 
   holdItem(mesh, hand = 'A') {
+    if (hand === 'both') hand = 'front';
     if (this.item) this.item.parent?.remove(this.item);
     this.item = mesh;
+    if (!mesh && this.carryMode) this.carryMode = false;
     if (mesh) {
       (hand === 'front' ? this.j.front : hand === 'A' ? this.j.handA : this.j.handB).add(mesh);
       mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; // taken out of a pocket, not teleported

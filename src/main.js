@@ -130,7 +130,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // test / debug hook (read-only helpers for the QA harnesses; there is no way to control anyone from the page)
-window.__mw = {
+window.__mw = { THREE, 
   world, sensors, ambient, events, live, snapshot: () => world.snapshot(),
   // deterministic fast-forward for tests (no rendering): advance(seconds) steps the sim in 50 ms ticks
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.05); i++) world.update(0.05); },

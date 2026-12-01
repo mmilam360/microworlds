@@ -109,7 +109,7 @@ export function commonTasks() {
         const p = w.randomPoint(); return p ? [p] : null;
       } },
     // Whole-night sleep inside the home. Wakes when daylight returns (see Brain.update).
-    { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999],
+    { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999], speed: 1.4,   // dark falling: a bit of a hurry to be indoors
       weight: (c) => (c.night && !c.ch.nightOwl ? 60 : 0) },
     // Duck inside out of heavy weather for a while.
     { id: 'inside', spot: 'home', hide: true, dur: [10, 20],

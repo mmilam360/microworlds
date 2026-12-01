@@ -53,7 +53,7 @@ await click('#wxSeg', 'snow'); await sim(10); await snap('s04-snow');
 assert.equal((await state()).env.precipKind, 'snow');
 await click('#wxSeg', 'storm'); await sim(10); await snap('s05-storm');
 
-await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(34); await snap('s06-night');
+await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(50); await snap('s06-night');   // the hamlet is wide; give everyone time to walk home
 const hidden = await hiddenCount(); console.log('asleep indoors at night', hidden);
 assert.ok(hidden >= 3, `expected most characters asleep indoors at night, got ${hidden}`);
 await click('#timeSeg', 'day');

@@ -114,16 +114,17 @@ ok('gust reactions vary, hats blow off and are always recovered', JSON.stringify
 
 // ---- 5. each happening runs and cleans up ---------------------------------------------------------------------
 const evs = await R(() => {
-  const mw = window.__mw, w = mw.world, d = w.director, out = {}; const base = () => w.theme.group.children.filter((o) => o.userData.happening).length;
+  const mw = window.__mw, w = mw.world, d = w.director, out = {}; const base = () => w.theme.group.children.filter((o) => o.userData.happening && !o.userData.persistent).length; // presents are lasting world state (villagers deliver them any time), not a happening's leftovers
   const run = (id, mode, secs, probe) => {
     d.nextEventIn = 1e9;                               // the Director's own random happenings are paused so each one is measured alone
     w.setTimeMode(mode); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 }); mw.advance(12); // settle
+    for (let k = 0; k < 900 && w.theme.happenings.busy?.(); k++) mw.advance(0.1);   // measure each happening alone: let anything still running finish first
     const b0 = base(); let peak = 0, ok = d.trigger(id); let seen = 0;
     for (let t = 0; t < secs; t += 0.1) { mw.advance(0.1); peak = Math.max(peak, base() - b0); if (probe) seen = Math.max(seen, probe()); }
     out[id] = { triggered: ok, peakExtra: peak, leftover: base() - b0, running: w.theme.happenings.playing(id), seen: +seen.toFixed(2) };
   };
-  const aur = () => w.theme.group.children.find((o) => o.material?.blending === 2 && o.geometry?.parameters?.height === 5.2)?.material.opacity ?? 0;
-  run('fox', 'day', 45); run('birds', 'day', 40); run('snowSlide', 'day', 4); run('balloon', 'day', 70); run('shootingStar', 'night', 6);
+  const aur = () => w.theme.group.children.find((o) => o.userData?.aurora)?.material.opacity ?? 0;
+  run('fox', 'day', 45); run('birds', 'day', 40); run('snowSlide', 'day', 4); run('balloon', 'day', 130); run('shootingStar', 'night', 6);
   const gifts0 = d.state.gifts; run('giftDrop', 'day', 3); out.giftDrop.giftsBefore = gifts0; out.giftDrop.giftsAfter = d.state.gifts;
   run('aurora', 'night', 25, aur); w.setTimeMode('day'); mw.advance(60); d.nextEventIn = 30;
   return out;

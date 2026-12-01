@@ -6,8 +6,6 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 await page.goto('http://127.0.0.1:5173', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw?.world?.theme);
-await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-await page.click('#goNoSensors');
 await page.keyboard.press('2');
 await page.click('#timeSeg button[data-v="day"]');
 await page.evaluate(() => { window.__mw.advance(3); const s = window.__mw.world.theme.props.snowman; s.set(1); window.__mw.advance(1); });

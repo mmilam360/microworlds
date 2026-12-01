@@ -20,18 +20,44 @@ test('luma conversion', () => {
   assert.ok(out[0] >= 254 && out[1] === 0);
 });
 
-test('lights: dark room flips off after dwell; hysteresis stops flicker; bright flips on', () => {
+test('lights: a room that is already dark when the camera opens flips off after a dwell; hysteresis; bright flips on', () => {
   const ls = new LightSensor({ offLevel: 38, onLevel: 58, dwellMs: 900 });
-  const ev = [];
-  let t = 0;
-  for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 120); if (e) ev.push(e); }
-  assert.equal(ev.length, 0);
+  const ev = []; let t = 0;
   for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 20); if (e) ev.push(e); }
   assert.deepEqual(ev.map((e) => e.lightsOn), [false]);
   for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 48); if (e) ev.push(e); } // between thresholds: stays off
   assert.deepEqual(ev.map((e) => e.lightsOn), [false]);
   for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 130); if (e) ev.push(e); }
   assert.deepEqual(ev.map((e) => e.lightsOn), [false, true]);
+});
+
+// A webcam with auto-exposure: when the room goes dark the picture drops to almost black, then the camera brightens it
+// back toward a middle value within a couple of seconds. The old absolute threshold never saw this.
+const autoExposure = (t, off, onAt, { from = 120, dark = 6, settled = 58, tau = 1.3, noise = 2 } = {}) => {
+  const n = (Math.random() - 0.5) * 2 * noise;
+  if (t < off) return from + n;
+  if (t < onAt) return dark + (settled - dark) * (1 - Math.exp(-(t - off) / tau)) + n;
+  return from * 1.08 + n;
+};
+const run = (ls, f, t0, t1, step = 55) => { const ev = []; for (let t = t0; t < t1; t += step) { const e = ls.update(t, f(t / 1000)); if (e) ev.push({ ...e, at: t / 1000 }); } return ev; };
+
+test('lights: turning the room lights off is detected even when the webcam auto-exposes back up, and on again later', () => {
+  const ls = new LightSensor(); const f = (s) => autoExposure(s, 10, 24);
+  const ev = run(ls, f, 0, 40000);
+  assert.deepEqual(ev.map((e) => e.lightsOn), [false, true], JSON.stringify(ev));
+  assert.ok(ev[0].at > 10.2 && ev[0].at < 13.5, `off detected at ${ev[0].at}s`);
+  assert.ok(ev[1].at > 24 && ev[1].at < 26, `on detected at ${ev[1].at}s`);
+});
+
+test('lights: works for a dim room too (baseline 55 -> dark 5 -> settles at 24)', () => {
+  const ls = new LightSensor(); const f = (s) => autoExposure(s, 8, 99, { from: 55, dark: 4, settled: 24, noise: 1 });
+  const ev = run(ls, f, 0, 25000); assert.deepEqual(ev.map((e) => e.lightsOn), [false], JSON.stringify(ev));
+});
+
+test('lights: slow natural change (dusk, clouds) never flips; a hand over the lens for a second is ignored', () => {
+  const dusk = new LightSensor(); assert.deepEqual(run(dusk, (s) => 120 - 55 * Math.min(1, s / 300), 0, 320000), []);
+  const hand = new LightSensor(); const f = (s) => (s > 12 && s < 12.7 ? 8 : s > 20 && s < 20.8 ? 14 : 118);
+  assert.deepEqual(run(hand, f, 0, 40000), []);
 });
 
 function spectrum(fn, n = 512) { const a = new Uint8Array(n); for (let i = 0; i < n; i++) a[i] = Math.max(0, Math.min(255, fn(i))); return a; }

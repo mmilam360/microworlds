@@ -18,31 +18,6 @@ export const CAST = [
   { name: 'Bram', kid: false, skin: '#e6b08a', hair: '#6b3d21', hairStyle: 'bun' },
 ];
 
-// ---- speech icons (canvas-drawn, no emoji) --------------------------------------------
-const iconCache = {};
-function iconTexture(kind) {
-  if (iconCache[kind]) return iconCache[kind];
-  const c = document.createElement('canvas'); c.width = c.height = 96;
-  const g = c.getContext('2d');
-  g.fillStyle = 'rgba(255,255,255,0.96)'; g.strokeStyle = 'rgba(40,40,60,0.25)'; g.lineWidth = 3;
-  g.beginPath(); g.arc(48, 44, 36, 0, Math.PI * 2); g.fill(); g.stroke();
-  g.beginPath(); g.moveTo(34, 74); g.lineTo(30, 90); g.lineTo(50, 78); g.closePath(); g.fill();
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 46px system-ui, sans-serif';
-  if (kind === '!') { g.fillStyle = '#ef5b4b'; g.fillText('!', 48, 46); }
-  else if (kind === '?') { g.fillStyle = '#3b82d6'; g.fillText('?', 48, 46); }
-  else if (kind === 'z') { g.fillStyle = '#5b6cc9'; g.font = '800 38px system-ui, sans-serif'; g.fillText('Zz', 48, 46); }
-  else if (kind === 'heart') {
-    g.fillStyle = '#ef5b7b'; g.beginPath(); g.moveTo(48, 62);
-    g.bezierCurveTo(22, 44, 30, 22, 48, 36); g.bezierCurveTo(66, 22, 74, 44, 48, 62); g.fill();
-  } else if (kind === 'star') {
-    g.fillStyle = '#f2b632'; g.beginPath();
-    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 11 : 26; g.lineTo(48 + Math.cos(a) * r, 44 + Math.sin(a) * r); }
-    g.closePath(); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return (iconCache[kind] = t);
-}
-
 export class Character {
   constructor(spec, outfit) {
     this.spec = spec; this.name = spec.name; this.kid = spec.kid; this.outfit = outfit;
@@ -138,10 +113,6 @@ export class Character {
     // selection ring
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 36), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false }));
     this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.02; this.ring.visible = false; this.root.add(this.ring);
-    // speech bubble sprite
-    this.bubble = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
-    this.bubble.scale.set(0.42, 0.42, 1); this.bubble.position.y = 1.3; this.bubble.visible = false; this.bubble.renderOrder = 10; this.root.add(this.bubble);
-
     this.root.scale.setScalar(k); this.baseScale = k;
     head.scale.setScalar(spec.kid ? 1.14 : 1);
   }
@@ -157,10 +128,8 @@ export class Character {
       mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; // taken out of a pocket, not teleported
     }
   }
-  say(kind, dur = 1.8) {
-    this.bubble.material.map = iconTexture(kind); this.bubble.material.needsUpdate = true;
-    this.bubble.visible = true; this._sayT = 0; this._sayDur = dur;
-  }
+  /** No floating speech/emote icons: the world must read as real little people, so feelings show in body language only. */
+  say() {}
   /** Flip-flop comes off: returns the sandal mesh, now parented to the world so it can slide/fly. */
   loseSandal(side = 'B') {
     const s = this.sandals?.[side]; if (!s || s.userData.lost) return null;
@@ -293,14 +262,6 @@ export class Character {
     if (this.squash > 0) { this.squash = Math.max(0, this.squash - dt * 3.5); }
     const sq = Math.sin(this.squash * Math.PI) * 0.18;
     this.root.scale.set(this.baseScale * (1 + sq * 0.6), this.baseScale * (1 - sq), this.baseScale * (1 + sq * 0.6));
-    // speech bubble life
-    if (this.bubble.visible) {
-      this._sayT += dt;
-      const f = this._sayT / this._sayDur;
-      this.bubble.material.opacity = f < 0.1 ? f / 0.1 : f > 0.8 ? Math.max(0, (1 - f) / 0.2) : 1;
-      this.bubble.position.y = 1.32 + Math.sin(this._sayT * 5) * 0.025;
-      if (f >= 1) this.bubble.visible = false;
-    }
     this.shadowBlob.visible = !this.dragged || true;
   }
 }

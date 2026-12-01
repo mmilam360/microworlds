@@ -16,10 +16,9 @@ const page = await ctx.newPage();
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-await page.goto(URL_, { waitUntil: 'load' });
+await page.goto(URL_ + '?dev=1', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 });
-const t0 = Date.now();
-await page.click('#go');
+const t0 = Date.now(); // sensors start on their own now; the dev flag only buys the diagnostic panel
 const sample = () => page.evaluate(() => {
   const s = window.__mw.sensors.state, w = window.__mw.world;
   return { camera: s.camera, mic: s.mic, vision: s.vision, visionError: s.visionError, people: s.people, presence: s.presence, audience: s.audience, head: s.head.valid, brightness: Math.round(s.brightness), lightsOn: s.lightsOn,

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 const PW = process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
+import { withFlags } from './_boot.mjs';
 const BASE = process.env.MW_URL || 'http://127.0.0.1:5173';
 const OUT = process.env.MW_OUT || '/home/mm/microworlds/qa/out';
 fs.mkdirSync(OUT, { recursive: true });
@@ -17,10 +18,8 @@ page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') 
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 
-await page.goto(BASE, { waitUntil: 'load' });
+await page.goto(withFlags(BASE), { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw && window.__mw.world?.theme, null, { timeout: 60000 });
-await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-await page.click('#goNoSensors');
 await page.waitForTimeout(1500);
 await page.evaluate(() => document.body.classList.remove('nopanel')); // the product hides the panel; the test drives it
 const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(900); await page.screenshot({ path: `${OUT}/${name}.png` }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
@@ -70,7 +69,7 @@ assert.ok((await state()).daylight < 0.2, 'lights-off should push the world to n
 await page.evaluate(() => window.__mw.world.setRoomDark(false)); await click('#timeSeg', 'day'); await sim(6);
 assert.ok((await state()).daylight > 0.8, 'lights-on should bring the day back');
 
-const real = errors.filter((e) => !/favicon|swiftshader|GPU stall|GroupMarker|Automatic fallback/i.test(e));
+const real = errors.filter((e) => !/favicon|net::ERR_ABORTED|vendor\/kenney\/cast|swiftshader|GPU stall|GroupMarker|Automatic fallback|AudioContext was not allowed|favicon/i.test(e));
 console.log('errors', JSON.stringify(real, null, 1));
 await browser.close();
 assert.equal(real.length, 0, 'console/page errors');

@@ -45,21 +45,57 @@ export class MotionAnalyzer {
   }
 }
 
+/**
+ * Room lights on/off from the camera's mean brightness.
+ *
+ * Why not a plain threshold: webcams auto-expose. When the room goes dark the picture dips for a moment and then the
+ * camera brightens it right back, so "brightness < 38" never fires in a real room. Instead this watches for a SUDDEN
+ * drop relative to a slow baseline of the lit room and latches "lights off" even if auto-exposure recovers part of
+ * the picture. A hand briefly covering the lens recovers fully and is ignored. A cold start in an already-dark room
+ * still works through the absolute threshold. Lights-on is a clear rise back toward (or past) the lit baseline.
+ */
 export class LightSensor {
   constructor({ offLevel = 38, onLevel = 58, dwellMs = 900 } = {}) {
     this.offLevel = offLevel; this.onLevel = onLevel; this.dwellMs = dwellMs;
     this.lightsOn = true; this._since = null; this.smooth = null;
+    this.base = null; this.recent = null; this.dipAt = null; this.upSince = null;
+    this.offAt = -1e9; this.offBase = null; this.offByAbs = false; this.t0 = null;
+  }
+  _flip(t, on) {
+    this.lightsOn = on; this._since = null; this.dipAt = null; this.upSince = null;
+    if (!on) { this.offAt = t; this.offBase = this.base; }
+    else this.base = this.recent;
+    return { lightsOn: on, brightness: this.recent };
   }
   update(t, brightness) {
+    if (this.t0 == null) { this.t0 = t; this.base = brightness; }
     this.smooth = this.smooth == null ? brightness : this.smooth * 0.8 + brightness * 0.2;
-    const want = this.lightsOn ? this.smooth < this.offLevel : this.smooth > this.onLevel;
-    if (!want) { this._since = null; return null; }
-    if (this._since == null) this._since = t;
-    if (t - this._since >= this.dwellMs) {
-      this.lightsOn = !this.lightsOn; this._since = null;
-      return { lightsOn: this.lightsOn, brightness: this.smooth };
+    this.recent = this.recent == null ? brightness : this.recent * 0.6 + brightness * 0.4;
+    const warm = t - this.t0 < 3500; // exposure is still settling right after the camera opens
+    if (this.lightsOn) {
+      if (this.recent > this.base * 0.85) this.base += (this.recent - this.base) * 0.004; // the lit room, tracked slowly (never during a dip)
+      if (!warm) {
+        if (this.recent < this.base * 0.55) { if (this.dipAt == null) this.dipAt = t; }
+        else if (this.recent >= this.base * 0.8) this.dipAt = null;
+        if (this.dipAt != null && t - this.dipAt >= 1200 && this.recent < this.base * 0.8) { this.offByAbs = false; return this._flip(t, false); }
+      }
+      if (this.smooth < this.offLevel) {           // absolute rule: a room that was already dark when the camera opened
+        if (this._since == null) this._since = t;
+        if (t - this._since >= this.dwellMs) { this.offByAbs = true; return this._flip(t, false); }
+      } else this._since = null;
+      return null;
     }
-    return null;
+    // lights are off: wait for a clear rise
+    let rising;
+    if (this.offByAbs) rising = this.smooth > this.onLevel;
+    else {
+      const strong = this.recent >= this.offBase * 1.05 || this.smooth > this.onLevel * 1.6;      // back to (or brighter than) the lit room
+      const settled = this.recent >= this.offBase * 0.88 && t - this.offAt > 5000;                    // exposure fully recovered long after the dip
+      rising = strong || settled;
+    }
+    if (!rising) { this.upSince = null; return null; }
+    if (this.upSince == null) this.upSince = t;
+    return t - this.upSince >= 500 ? this._flip(t, true) : null;
   }
 }
 

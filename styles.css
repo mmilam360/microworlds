@@ -79,3 +79,7 @@ body.box3d #glass { border-radius: 0; box-shadow: none; }
 #start .hint { display: none; color: #e1d6c6; font-size: 13px; margin: 6px 0 0; }
 #start .foot { color: #a9afbc; font-size: 13px; line-height: 1.45; }
 @media (orientation: portrait) and (max-width: 700px) { #start .hint { display: block; } }
+
+/* product: nothing to point at or select (the world has no controls) */
+body:not(.dev) { cursor: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+body:not(.dev) * { cursor: none; }

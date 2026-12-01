@@ -44,27 +44,43 @@ test('repeated fast passes are rate-limited by the cooldown', () => {
   assert.ok(ev.length >= 1 && ev.length <= 2, `got ${ev.length}`);
 });
 
-const audio = (m, levels, dtMs = 50, low = 0) => { const ev = []; levels.forEach((l, i) => ev.push(...m.pushAudio(i * dtMs, { level: l, low }))); return ev; };
+// realistic microphone levels (linear RMS): quiet room ~0.003-0.006, a clap/door slam ~0.08-0.2, a heavy thump ~0.25+, music ~0.03-0.08
+const audio = (m, levels, dtMs = 50, low = 0, t0 = 0) => { const ev = []; levels.forEach((l, i) => ev.push(...m.pushAudio(t0 + i * dtMs, { level: l, low }))); return ev; };
+const quiet = (n) => Array.from({ length: n }, (_, i) => 0.004 + 0.0008 * Math.sin(i * 0.7));
 
-test('a quiet room never startles, and the floor adapts to a steady hum', () => {
-  const m = new AmbientMapper(); const lv = Array.from({ length: 400 }, () => 0.03); assert.deepEqual(audio(m, lv), []);
-  const hum = Array.from({ length: 800 }, () => 0.14); assert.deepEqual(audio(new AmbientMapper(), hum.map((x, i) => (i < 5 ? 0.02 : x))).filter((e) => e.type === 'noise').length > 1, false);
+test('a quiet room never startles, however long, and digital silence never does either', () => {
+  assert.deepEqual(audio(new AmbientMapper(), quiet(2000)), []);
+  assert.deepEqual(audio(new AmbientMapper(), Array(500).fill(0.00002)), []);
 });
 
-test('a sudden bang is a startle', () => {
-  const lv = [...Array(40).fill(0.03), 0.7, 0.5, 0.2, ...Array(10).fill(0.03)];
-  const ev = audio(new AmbientMapper(), lv); assert.equal(ev.filter((e) => e.type === 'noise').length, 1);
+test('a door slam / clap / bark is a startle, even though it is far quieter than full scale', () => {
+  const lv = [...quiet(120), 0.1, 0.07, 0.03, ...quiet(30)];
+  const ev = audio(new AmbientMapper(), lv); assert.equal(ev.filter((e) => e.type === 'noise').length, 1, JSON.stringify(ev));
   assert.equal(ev.filter((e) => e.type === 'thump').length, 0, 'a bang without a heavy low end is not a tremor');
+  const soft = audio(new AmbientMapper(), [...quiet(120), 0.045, 0.03, ...quiet(30)]); assert.equal(soft.filter((e) => e.type === 'noise').length, 1, 'even a modest clap (about -27 dBFS) counts in a quiet room');
+});
+
+test('talking at a normal volume or a steady hum is NOT a startle', () => {
+  const talk = Array.from({ length: 600 }, (_, i) => 0.012 + 0.007 * Math.abs(Math.sin(i * 0.4)) * (i % 40 < 28 ? 1 : 0.2));
+  assert.deepEqual(audio(new AmbientMapper(), [...quiet(100), ...talk]), []);
+  const hum = Array.from({ length: 4000 }, (_, i) => (i < 5 ? 0.004 : 0.03)); assert.equal(audio(new AmbientMapper(), hum).length, 0);
+});
+
+test('the same bang is judged against the room: a noisy kitchen needs a bigger bang than a silent flat', () => {
+  const noisy = [...Array(300).fill(0.03), 0.05, 0.04, ...Array(30).fill(0.03)];
+  assert.equal(audio(new AmbientMapper(), noisy).length, 0, 'a small bump in a noisy room is not a startle');
+  const loud = [...Array(300).fill(0.03), 0.4, 0.2, ...Array(30).fill(0.03)];
+  assert.equal(audio(new AmbientMapper(), loud).filter((e) => e.type === 'noise').length, 1);
 });
 
 test('only a heavy low thump is a rare tremor, and then not again for minutes', () => {
-  const m = new AmbientMapper(); const lv = [...Array(40).fill(0.03), 0.9, 0.5, ...Array(30).fill(0.03)];
-  const ev = audio(m, lv, 50, 0.9); assert.equal(ev.filter((e) => e.type === 'thump').length, 1);
-  const again = []; lv.forEach((l, i) => again.push(...m.pushAudio(30000 + i * 50, { level: l, low: 0.9 }))); assert.equal(again.filter((e) => e.type === 'thump').length, 0);
+  const m = new AmbientMapper(); const lv = [...quiet(120), 0.3, 0.1, ...quiet(40)];
+  const ev = audio(m, lv, 50, 0.9); assert.equal(ev.filter((e) => e.type === 'thump').length, 1, JSON.stringify(ev));
+  const again = audio(m, lv, 50, 0.9, 30000); assert.equal(again.filter((e) => e.type === 'thump').length, 0);
 });
 
-test('a sustained loud room (music, party) makes the world lively; silence does not', () => {
-  const m = new AmbientMapper(); for (let i = 0; i < 6000; i++) m.pushAudio(i * 50, { level: 0.03 + (i > 400 ? 0.25 + 0.05 * Math.sin(i) : 0) });
-  assert.ok(m.lively > 0.7, `lively ${m.lively}`);
-  const q = new AmbientMapper(); for (let i = 0; i < 6000; i++) q.pushAudio(i * 50, { level: 0.03 }); assert.ok(q.lively < 0.05);
+test('a sustained loud room (music, a party) makes the world lively; silence does not', () => {
+  const m = new AmbientMapper(); audio(m, [...quiet(200), ...Array.from({ length: 3000 }, (_, i) => 0.06 + 0.02 * Math.sin(i))]);
+  assert.ok(m.lively > 0.6, `lively ${m.lively}`);
+  const q = new AmbientMapper(); audio(q, quiet(4000)); assert.ok(q.lively < 0.05);
 });

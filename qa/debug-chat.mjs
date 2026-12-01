@@ -5,8 +5,6 @@ const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 await page.goto('http://127.0.0.1:5173', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw?.world?.theme);
-await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-await page.click('#goNoSensors');
 const out = await page.evaluate(async () => {
   const mw = window.__mw, w = mw.world; w.setTheme('island'); w.setTimeMode('day'); mw.advance(3);
   const npc = await import('/src/npc.js');

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 const PW = process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
+import { withFlags } from './_boot.mjs';
 const URL_ = process.env.MW_URL || 'https://mmilam360.github.io/microworlds/';
 const OUT = process.env.MW_OUT || '/home/mm/microworlds/qa/out';
 fs.mkdirSync(OUT, { recursive: true });
@@ -19,11 +20,9 @@ for (const [name, opts] of devices) {
   const ctx = await browser.newContext({ ...opts, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(URL_, { waitUntil: 'load' });
+  await page.goto(withFlags(URL_), { waitUntil: 'load' });
   await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 });
   if (!only || process.env.START_CARD) { const f = `${OUT}/live-${name}-start.png`; await page.screenshot({ path: f }); files.push(f); }
-  await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-  await page.click('#goNoSensors');
   await page.waitForTimeout(1500); // let the panel finish sliding away (a real browser is not blocked by test-driven sim steps)
   for (const mode of modes) {
     await page.evaluate((mode) => { const mw = window.__mw, w = mw.world; w.setTimeMode(mode); w.setWeather({ precip: mode === 'snow' ? 'snow' : 'none', intensity: mode === 'snow' ? 0.65 : 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); if (mode === 'snow') w.setTimeMode('day'); mw.advance(16); w.render(); }, mode);

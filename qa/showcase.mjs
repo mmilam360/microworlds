@@ -9,8 +9,6 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 await page.goto(process.env.MW_URL || 'http://127.0.0.1:5173', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw?.world?.theme);
-await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-await page.click('#goNoSensors'); // start overlay closes; panel auto-hides (observe mode) so only the frame shows
 const shots = [];
 for (const theme of ['island', 'winter']) {
   for (const [label, mode] of [['day', 'day'], ['dusk', 'dusk'], ['night', 'night']]) {

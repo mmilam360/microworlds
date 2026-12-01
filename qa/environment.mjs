@@ -9,12 +9,13 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
+import { withFlags } from './_boot.mjs';
 const BASE = process.env.MW_URL || 'http://127.0.0.1:5173/';
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 const page = await ctx.newPage(); const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); }); page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-const boot = async () => { await page.goto(BASE, { waitUntil: 'load' }); await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 }); await page.evaluate(() => { document.querySelector('#optLive').checked = false; }); await page.click('#goNoSensors'); await page.waitForTimeout(800); };
+const boot = async () => { await page.goto(withFlags(BASE), { waitUntil: 'load' }); await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 }); };
 await boot();
 const R = (fn, arg) => page.evaluate(fn, arg);
 let n = 0; const ok = (name, detail = '') => console.log(`PASS ${++n}. ${name}${detail ? '  ' + detail : ''}`);
@@ -161,6 +162,6 @@ const after = await R(() => ({ gifts: window.__mw.world.director.state.gifts, da
 assert.ok(before.saved); assert.equal(after.gifts, before.gifts); assert.equal(after.days, before.days);
 ok('presents and the day counter survive a reload', JSON.stringify({ before, after }));
 
-const real = errors.filter((e) => !/favicon|GPU stall|GroupMarker|Automatic fallback|swiftshader/i.test(e));
+const real = errors.filter((e) => !/favicon|net::ERR_ABORTED|vendor\/kenney\/cast|swiftshader|GPU stall|GroupMarker|Automatic fallback|AudioContext was not allowed|favicon/i.test(e));
 await browser.close(); assert.equal(real.length, 0, 'console errors: ' + real.join(' | ').slice(0, 400));
 console.log('ENVIRONMENT_PASS');

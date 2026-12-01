@@ -70,7 +70,7 @@ export class Brain {
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
     ch.pose = task.travelPose || 'idle';
-    ch.speed = (task.speed || 1) * (ch.kid ? 1.15 : 0.95);
+    ch.speed = (task.speed || 1) * (ch.kid ? 3.2 : 2.9); // this matches the measured stride of the walk clip -> feet plant instead of skating // a natural walking pace for their body size (the walk clip is measured to match)
     ch.lookAtYaw(null);
     if (task.item) ch.holdItem(task.item(ch), task.hand || 'A');
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0; this.cmd = false;
@@ -85,7 +85,7 @@ export class Brain {
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
-    ch.pose = 'idle'; ch.speed = ch.kid ? 1.15 : 0.95; ch.lookAtYaw(null);
+    ch.pose = 'idle'; ch.speed = ch.kid ? 3.2 : 2.9; ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;
   }
@@ -94,7 +94,7 @@ export class Brain {
     const ch = this.ch, t = this.task;
     if (t?.exit) t.exit(ch, this.w, this);
     ch.holdItem(null); ch.moving = false; ch.pose = 'idle'; ch.lookAtYaw(null);
-    ch.speed = ch.kid ? 1.15 : 0.95;
+    ch.speed = ch.kid ? 3.2 : 2.9;
     this.w.release(ch);
     this.task = null; this.partner = null; this.state = 'idle'; this.timer = rnd(0.4, 1.6); this.faceTo = null;
   }
@@ -200,7 +200,7 @@ export class Brain {
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.task = null; this.react = null; this.partner = null;
     this.wps = [{ x, z }]; this.wpi = 0; this.state = 'travel'; this.cmd = true; this.travelT = 0; this.stuckT = 0; this.stuckRef = 1e9; this.detours = 0;
-    ch.pose = 'idle'; ch.speed = ch.kid ? 1.5 : 1.3;
+    ch.pose = 'idle'; ch.speed = ch.kid ? 3.6 : 3.3;
   }
 
   afterDrop() {

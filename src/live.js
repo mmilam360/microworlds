@@ -55,13 +55,26 @@ export function fallbackSun(date = new Date()) {
   return { sunrise: rise, sunset: d.getTime() };
 }
 
+/**
+ * Where the frame is. The browser's own location (asks the viewer once) first; if that is declined, unavailable or too
+ * slow, approximate by IP address (no prompt, city-level, good enough for weather and sunrise); last resort the default.
+ */
 export async function getLocation(timeoutMs = 6000) {
-  if (!('geolocation' in navigator)) return { ...DEFAULT_LOCATION };
+  const ipGuess = async () => {
+    try {
+      const r = await fetch('https://get.geojs.io/v1/ip/geo.json', { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
+      const d = await r.json(); const lat = Number(d.latitude), lon = Number(d.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon, label: d.city || 'Your area' };
+    } catch { /* offline or blocked */ }
+    return { ...DEFAULT_LOCATION };
+  };
+  if (!('geolocation' in navigator)) return ipGuess();
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ ...DEFAULT_LOCATION }), timeoutMs);
+    let done = false; const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const timer = setTimeout(() => ipGuess().then(finish), timeoutMs);
     navigator.geolocation.getCurrentPosition(
-      (p) => { clearTimeout(timer); resolve({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'Your location' }); },
-      () => { clearTimeout(timer); resolve({ ...DEFAULT_LOCATION }); },
+      (p) => { clearTimeout(timer); finish({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'Your location' }); },
+      () => { clearTimeout(timer); ipGuess().then(finish); },
       { timeout: timeoutMs - 500, maximumAge: 600000 },
     );
   });

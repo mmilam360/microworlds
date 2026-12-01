@@ -21,18 +21,20 @@ export class AmbientMapper {
       gustCooldownMs: 2400,
       noiseCooldownMs: 3200,
       thumpCooldownMs: 120000,
-      noiseRise: 0.2,         // absolute level jump over the adaptive floor
-      thumpRise: 0.5,
+      noiseOverDb: 18,        // a bang must be at least this many dB above the room's own noise floor...
+      noiseRiseDb: 14,        // ...and have risen at least this fast (dB within ~300 ms)
+      thumpOverDb: 24,        // a heavy thump: much louder AND mostly low-frequency
+      minDb: -52,             // never trigger on digital silence (anything quieter than this is mic hiss)
       ...opts,
     };
     this.hist = [];           // {t, cx, e}
     this.lastGust = -1e9; this.lastNoise = -1e9; this.lastThump = -1e9;
     this.energy = 0;          // smoothed motion energy
     this.breeze = 0;          // 0..0.5, continuous
-    this.floor = 0.02;        // adaptive noise floor of the room
-    this.level = 0;           // smoothed sound level
-    this.prevLevel = 0; this.prevAudioT = null;
-    this.avg = 0;             // slow average above the floor -> lively
+    this.floorDb = null;      // the room's own noise floor, in dBFS (adaptive: falls fast, rises very slowly)
+    this.level = 0;           // current loudness above the floor, 0..1 (for display / debugging)
+    this.hist = []; this.prevAudioT = null;
+    this.avgOver = 0;         // slow average of "how far above the floor the room is" -> lively
     this.lively = 0;          // 0..1
   }
 
@@ -62,26 +64,32 @@ export class AmbientMapper {
     return out;
   }
 
-  /** a = { level } overall loudness 0..1 (RMS), low = optional low-band loudness 0..1; returns [{type:'noise'|'thump', level}] */
+  /**
+   * a = { level: linear RMS 0..1 of the waveform, low: share (0..1) of the energy below ~180 Hz }.
+   * Everything is judged in dB relative to the room's own noise floor, so it works the same in a silent flat and a noisy
+   * kitchen, and does not depend on how loud the microphone happens to be.
+   * Returns [{type:'noise'|'thump', level}].
+   */
   pushAudio(t, a) {
     const o = this.o, out = [];
-    const L = a.level;
-    this.level += (L - this.level) * 0.5;
-    const dt = this.prevAudioT == null ? 0.05 : Math.max(0.01, (t - this.prevAudioT) / 1000);
-    const rise = (L - this.prevLevel) / dt;                                          // level units per second
-    this.prevLevel = L; this.prevAudioT = t;
-    const over = L - this.floor;
-    // adaptive floor: tracks the room's ambient loudness, ignores spikes
-    // fast down (the room got quieter), very slow up (~20 min), so a party stays a party instead of becoming the new normal
-    if (L < this.floor) this.floor += (L - this.floor) * 0.01; else this.floor += (L - this.floor) * 0.00005;
-    this.floor = clamp(this.floor, 0.005, 0.4);
-    // sustained loudness over the floor = a lively room
-    this.avg += (clamp(L - this.floor, 0, 1) - this.avg) * 0.0035;
-    this.lively = clamp((this.avg - 0.03) / 0.16, 0, 1);
+    const db = 20 * Math.log10(Math.max(a.level, 1e-5));
+    const dt = this.prevAudioT == null ? 0.05 : clamp((t - this.prevAudioT) / 1000, 0.005, 1); this.prevAudioT = t;
+    if (this.floorDb == null) this.floorDb = db;
+    const tau = db < this.floorDb ? 1.5 : 400;                       // seconds: follows a quieter room quickly, a louder one very slowly
+    this.floorDb = clamp(this.floorDb + (db - this.floorDb) * (1 - Math.exp(-dt / tau)), -78, -34);
+    const over = db - this.floorDb;
+    this.level = clamp(over / 30, 0, 1);
+    // how far this moment rose above the previous ~300 ms
+    this.hist.push({ t, db }); while (this.hist.length && t - this.hist[0].t > 420) this.hist.shift();
+    let prevMin = db; for (const h of this.hist) if (t - h.t >= 60) prevMin = Math.min(prevMin, h.db);
+    const rise = db - prevMin;
+    // sustained loudness over the floor = a lively room (music, a party, company)
+    this.avgOver += (clamp(over, 0, 30) / 30 - this.avgOver) * (1 - Math.exp(-dt / 25));
+    this.lively = clamp((this.avgOver - 0.2) / 0.4, 0, 1);
 
-    if (over > o.noiseRise && rise > 1.2 && t - this.lastNoise > o.noiseCooldownMs) {
-      this.lastNoise = t; out.push({ type: 'noise', level: clamp(over * 1.6, 0.3, 1) });
-      if ((a.low ?? 0) > 0.45 && over > o.thumpRise && t - this.lastThump > o.thumpCooldownMs) { this.lastThump = t; out.push({ type: 'thump', level: clamp(over, 0.4, 1) }); }
+    if (over >= o.noiseOverDb && rise >= o.noiseRiseDb && db > o.minDb && t - this.lastNoise > o.noiseCooldownMs) {
+      this.lastNoise = t; out.push({ type: 'noise', level: clamp((over - o.noiseOverDb) / 24 + 0.35, 0.3, 1) });
+      if ((a.low ?? 0) > 0.45 && over >= o.thumpOverDb && t - this.lastThump > o.thumpCooldownMs) { this.lastThump = t; out.push({ type: 'thump', level: clamp((over - o.thumpOverDb) / 20 + 0.45, 0.45, 1) }); }
     }
     return out;
   }

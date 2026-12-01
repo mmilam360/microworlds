@@ -104,7 +104,7 @@ export class SensorHub {
         const rms = Math.sqrt(sum / this._td.length);
         const binHz = this.audioCtx.sampleRate / (this._freq.length * 2); let low = 0, all = 0;
         for (let i = 1; i < this._freq.length; i++) { const e = this._freq[i] * this._freq[i]; all += e; if (i * binHz < 180) low += e; }
-        s.level = rms; this.emit('audio', { t: now, level: Math.min(1, rms * 2.2), low: all > 0 ? low / all : 0 });
+        s.level = rms; this.emit('audio', { t: now, level: rms, low: all > 0 ? low / all : 0 }); // raw linear RMS: ambient.js judges it in dB vs the room's noise floor
       }
     }
   }

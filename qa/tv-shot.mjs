@@ -2,6 +2,7 @@
 // Usage: node qa/tv-shot.mjs   (MW_URL, SIZES="1920x1080,1440x900", MODES="day,night")
 import fs from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
+import { withFlags } from './_boot.mjs';
 const BASE = process.env.MW_URL || 'http://127.0.0.1:5173/', OUT = '/home/mm/microworlds/qa/out'; fs.mkdirSync(OUT, { recursive: true });
 const sizes = (process.env.SIZES || '1920x1080,1440x900').split(',').map((s) => s.split('x').map(Number));
 const modes = (process.env.MODES || 'day,night').split(',');
@@ -9,8 +10,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 for (const [w, h] of sizes) {
   const page = await browser.newPage({ viewport: { width: w, height: h } }); const errs = [];
   page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-  await page.goto(BASE, { waitUntil: 'load' }); await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 });
-  await page.evaluate(() => { document.querySelector('#optLive').checked = false; }); await page.click('#goNoSensors'); await page.waitForTimeout(1200);
+  await page.goto(withFlags(BASE), { waitUntil: 'load' }); await page.waitForFunction(() => window.__mw?.world?.theme, null, { timeout: 60000 });
   await page.waitForTimeout(4200); // let the settings button fade, as it does for a real viewer
   for (const m of modes) {
     await page.evaluate((m) => { document.body.classList.add('nopanel'); const b = document.querySelector(`#timeSeg button[data-v="${m}"]`); b.click(); window.__mw.advance(14); window.__mw.world.render(); }, m);

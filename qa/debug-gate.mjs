@@ -5,8 +5,6 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 await page.goto('http://127.0.0.1:5173', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw?.world?.theme);
-await page.evaluate(() => { document.querySelector('#optLive').checked = false; });
-await page.click('#goNoSensors');
 const out = await page.evaluate(() => {
   const mw = window.__mw, w = mw.world; w.setTheme('island'); w.setTimeMode('day'); mw.advance(2);
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.state = 'idle'; c.brain.timer = 1e9; c.brain.frozen = true; w.release(c); }

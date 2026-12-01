@@ -111,7 +111,7 @@ export class Brain {
     }
     // Someone carrying out a committed job (an errand, a trip out, a log in their arms) only glances at a soft distraction:
     // a passing balloon or a wave does not make them drop what they are doing. Physical things (gust, tremor, a snowball) still do.
-    const t0 = this.task, soft = type === 'notice' || type === 'wave' || type === 'waveBack' || type === 'cheer' || type === 'bow';
+    const t0 = this.task, soft = type === 'notice' || type === 'wave' || type === 'waveBack' || type === 'cheer' || type === 'bow' || (t0?.stormProof && type === 'gust');   // a gust does not stop the rebuild crew
     if (soft && t0 && (t0.noAbort || t0.errand || t0.offstage)) {
       const at = opts.toward?.root?.position || opts.toward;
       if (at && at.x != null) { ch.lookAtYaw(Math.atan2(at.x - ch.root.position.x, at.z - ch.root.position.z)); this.w.later(1.6, () => { if (this.task === t0) ch.lookAtYaw(null); }); }
@@ -119,6 +119,8 @@ export class Brain {
     }
     this.cancelMicro();
     if (this.task) { this.task.exit?.(ch, this.w, this); }
+    // a hard interruption drops whatever the villager was carrying, but the load still gets where it was headed
+    if (this.cargo) { ch.holdItem(null); this.cargo.done?.(ch, this.w); this.cargo = null; }
     ch.holdItem(null); ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
     let spec = null;
     if (type === 'gust') spec = this._gustReaction(opts); else if (type === 'notice') spec = this._noticeReaction(opts);

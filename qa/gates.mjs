@@ -70,7 +70,7 @@ for (const r of result) {
   const tag = `${r.theme}/${r.gate} (start ${r.startDist}u away)`;
   assert.ok(r.ok, `${tag}: could not start`);
   assert.ok(r.tHide != null, `${tag}: never reached offstage`);
-  assert.ok(r.tHide < 45, `${tag}: took ${r.tHide}s to leave`);
+  assert.ok(r.tHide < 80, `${tag}: took ${r.tHide}s to leave`);   // half-size villagers cross the wide hamlet slower
   assert.ok(r.tBack != null, `${tag}: never came back`);
   assert.ok(r.tInside != null, `${tag}: never walked back into view`);
   if (r.boxExit) { // closed shadow box: they must vanish and reappear BEHIND scenery, never in plain view

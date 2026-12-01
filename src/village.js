@@ -49,6 +49,21 @@ export function makeVillage(o) {
   obstacles.push({ type: 'circle', x: depot.x, z: depot.z, r: 1.0 });
   const refreshDepot = () => { st.parcels = clamp(st.parcels, 0, 4); stack.forEach((p, i) => { p.visible = i < st.parcels; }); };
 
+  const restock = {
+    id: 'restock', errand: true, noAbort: true, pose: 'crouch', travelPose: 'carry', dur: [1.2, 1.6], outdoor: true, micro: false,
+    weight: () => 0,                                                                  // only ever queued after chopping
+    waypoints: (c, w, ch) => [{ x: woodpile.approach.x, z: woodpile.approach.z, tol: 0.5 }],
+    onReach(i, ch, w, br) {
+      if (i === 0) { ch.pose = 'crouch'; const g = br.st?.load; if (g) { const kid = g; void kid; } }
+    },
+    enter(ch, w, br) {
+      ch.holdItem(null); vg.logs = Math.min(14, vg.logs + 1); dir.dirty = true; refreshLogs();
+      world.fx.puff(woodpile.x, 0.6, woodpile.z, { color: '#f4f8fc', size: 0.18, grow: 1.2, life: 0.9, vy: 0.5, opacity: 0.7 });
+      br.timer = Math.min(br.timer ?? 9, 1.2);
+    },
+    exit() {},
+  };
+
   const logBundle = () => { const g = new THREE.Group(); for (let i = 0; i < 3; i++) { const l = cyl(0.045, 0.045, 0.34, i % 2 ? '#8a5a36' : '#a2703f', 8); l.rotation.z = Math.PI / 2; l.position.set(0, i * 0.075 - 0.03, 0); g.add(l); } g.position.set(0, -0.04, 0.2); g.rotation.y = 0.2; return g; };
   const parcelBox = () => { const [c1, c2] = pick(PARCEL_COLORS); const g = makePresent(c1, c2, 0.8); g.position.set(0, -0.05, 0.2); return g; };
 
@@ -160,31 +175,45 @@ export function makeVillage(o) {
   const looks = (ch, at) => ch.lookAtYaw(faceYaw(ch.root.position, at));
 
   const stokeFire = {
-    id: 'stokeFire', errand: true, pose: 'idle', dur: [2.6, 3.2], outdoor: true,
+    id: 'stokeFire', errand: true, noAbort: true, pose: 'idle', dur: [4.0, 4.8], outdoor: true, micro: false,
     weight: () => {
       if (vg.logs <= 0) return 0;
       if (world.characters.some((c) => c.brain.task?.id === 'stokeFire')) return 0;              // one person tends the fire at a time
       if (st.fuel <= 0.1) return 9;                                                              // it went out for want of wood
-      const need = 1 - st.fuel; return need > 0.5 ? need * 7 : 0;
+      const need = 1 - st.fuel; return need > 0.45 ? need * 7 : 0;
     },
-    waypoints: (c, w, ch) => {                                   // the fire stand nearest the woodpile that nobody is using
-      const free = (spots.fireStand || []).filter((x) => !x.by && w.spotClear(x, ch)).sort((a, b) => Math.hypot(a.x - woodpile.approach.x, a.z - woodpile.approach.z) - Math.hypot(b.x - woodpile.approach.x, b.z - woodpile.approach.z));
+    waypoints: (c, w, ch) => {                                   // the stand nearest the woodpile that nobody is using
+      const free = (spots.fireStand || []).filter((x) => !x.by && w.spotClear(x, ch));
       const sp = free[0]; if (!sp) return null; sp.by = ch;
-      return [{ x: woodpile.approach.x, z: woodpile.approach.z, yaw: woodpile.approach.yaw }, sp];
+      return [{ x: woodpile.approach.x, z: woodpile.approach.z, tol: 0.5 }, sp];
     },
-    onReach(i, ch) { if (i !== 0) return; if (vg.logs <= 0) { ch.brain.endTask(); return; } vg.logs--; dir.dirty = true; refreshLogs(); ch.holdItem(logBundle(), 'A'); },
-    enter(ch, w, br) { br.st.t = 0; ch.pose = 'idle'; },
+    onReach(i, ch, w, br) {
+      if (i !== 0) return;
+      if (vg.logs <= 0) { ch.brain.endTask(); return; }
+      const n = Math.min(2, vg.logs); vg.logs -= n; dir.dirty = true; refreshLogs();
+      ch.pose = 'crouch'; br.st.armful = n;
+      w.later(0.8, () => { if (ch.brain.task?.id !== 'stokeFire') return; ch.pose = 'carry'; const g = new THREE.Group(); for (let k = 0; k < n; k++) { const l = cyl(0.045, 0.045, 0.34, k % 2 ? '#8a5a36' : '#a2703f', 8); l.rotation.z = Math.PI / 2; l.position.y = k * 0.08 - 0.02; g.add(l); } g.position.set(0, -0.02, 0.18); ch.holdItem(g, 'both'); br.st.bundle = g; ch.speed = ch.pace() * 0.85; });
+      br.st.feeds = 0;
+    },
+    enter(ch, w, br) {
+      br.st.t = 0; br.st.phase = 0; ch.pose = 'crouch'; looks(ch, fireAt);
+    },
     update(dt, ch, w, br) {
       br.st.t += dt; looks(ch, fireAt);
-      if (br.st.phase === undefined && br.st.t > 0.7) {
-        br.st.phase = 1; ch.pose = 'toss'; ch.holdItem(null);
-        const from = ch.j.handA.getWorldPosition(new THREE.Vector3()), to = new THREE.Vector3(fireAt.x, 0.5, fireAt.z);
-        w.launch(logBundle(), from, to, 0.7, { arc: 1.0, onLand: () => {
-          st.stoked++; st.fuel = Math.min(1, st.fuel + 0.6); if (!fire.lit || fire.fuel < 0.1) fire.relight(0.6);
-          for (let i = 0; i < 7; i++) world.fx.puff(fireAt.x + rnd(-0.4, 0.4), 0.8, fireAt.z + rnd(-0.4, 0.4), { color: '#ffb347', size: 0.1, grow: 0.5, life: 0.9, vy: 1.6, opacity: 0.9, gravity: -0.4 });
+      const feed = () => {
+        const g = br.st.bundle; if (g) { const kid = g.children.pop(); if (kid) g.remove(kid); }
+        st.fuel = Math.min(1, st.fuel + 0.3); if (!fire.lit || fire.fuel < 0.1) fire.relight(0.55);
+        const arm = ch.j.handA.getWorldPosition(new THREE.Vector3());
+        w.launch(cyl(0.045, 0.045, 0.34, '#a2703f', 8), arm, new THREE.Vector3(fireAt.x, 0.5, fireAt.z), 0.5, { arc: 0.55, onLand: () => {
+          for (let i = 0; i < 5; i++) world.fx.puff(fireAt.x + rnd(-0.35, 0.35), 0.75, fireAt.z + rnd(-0.35, 0.35), { color: '#ffb347', size: 0.09, grow: 0.6, life: 0.8, vy: 1.5, opacity: 0.9, gravity: -0.4 });
         } });
-      }
+        br.st.feeds++; st.stoked++;
+      };
+      if (br.st.phase === 0 && br.st.t > 0.8 && br.st.armful >= 1) { br.st.phase = 1; feed(); }
+      if (br.st.phase === 1 && br.st.t > 2.2 && (br.st.armful >= 2 || br.st.feeds === 0)) { br.st.phase = 2; feed(); }
+      if (br.st.phase >= (br.st.armful >= 2 ? 2 : 1) && br.st.t > (br.st.armful >= 2 ? 3.4 : 2.4)) { if (br.st.bundle) ch.holdItem(null); ch.pose = 'idle'; br.timer = Math.min(br.timer ?? 9, 0.8); }
     },
+    exit(ch, w, br) { if (br.st?.bundle) ch.holdItem(null); ch.pose = 'idle'; },
   };
 
   const gatherWood = {
@@ -323,6 +352,7 @@ export function makeVillage(o) {
       return null;
     },
   };
+    const chopLoad = () => { const g = cyl(0.06, 0.06, 0.42, '#8a5a36', 8); g.rotation.z = Math.PI / 2; g.position.set(0, -0.03, 0.16); return g; };
   const cargo = {
     logs: () => ({ item: () => logBundle(), dest: () => ({ x: woodpile.approach.x, z: woodpile.approach.z }), done: () => { vg.logs = Math.min(14, vg.logs + 4); dir.dirty = true; refreshLogs(); } }),
     parcel: () => ({ item: () => parcelBox(), dest: () => ({ x: depot.approach.x, z: depot.approach.z }), done: () => { st.parcels = Math.min(4, st.parcels + 1); refreshDepot(); } }),
@@ -348,7 +378,7 @@ export function makeVillage(o) {
   refreshLogs(); refreshDepot();
   return {
     state: st, ledger: vg, update, hooks, commitFolk, retargetSite, refreshLogs, refreshDepot, trail, layout: { woodpile, depot, fireAt, tend },
-    tasks: [stokeFire, gatherWood, deliverParcel, deliverCarried, rollSnowball, visitHome],
+    tasks: [stokeFire, gatherWood, deliverParcel, deliverCarried, rollSnowball, visitHome, restock],
     stamp,
   };
 }

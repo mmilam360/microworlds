@@ -108,9 +108,9 @@ export function commonTasks() {
         if (pois.length) { const q = pick(pois); return [{ x: q.x, z: q.z, yaw: q.yaw }]; }
         const p = w.randomPoint(); return p ? [p] : null;
       } },
-    // Whole-night sleep inside the home. Wakes when daylight returns (see Brain.update).
+    // Whole-night sleep inside the home — but never the whole village: past a cap, the rest keep the night shift going.
     { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999], speed: 1.4,   // dark falling: a bit of a hurry to be indoors
-      weight: (c) => (c.night && !c.ch.nightOwl ? 60 : 0) },
+      weight: (c, w) => (c.night && !c.ch.nightOwl && w.characters.filter((o) => o.hidden && o.brain.hiddenKind === 'home').length < 8 ? 60 : 0) },
     // Duck inside out of heavy weather for a while.
     { id: 'inside', spot: 'home', hide: true, dur: [10, 20],
       weight: (c) => (c.heavy && !c.night ? (c.kid ? 2 : 9) : 0) },

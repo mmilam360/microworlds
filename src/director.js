@@ -128,7 +128,8 @@ export class Director {
       const n = this.needsOf(ch), st = ch.brain?.state, id = ch.brain?.task?.id;
       const cold = 1 + (ctx.night ?? 0) * 0.8 + (ctx.precip && ctx.precip !== 'none' ? 0.6 : 0) + (ctx.cold ? 0.3 : 0);
       n.warm -= dt * 0.0045 * cold; n.fun -= dt * 0.0035; n.social -= dt * 0.0035; n.rest -= dt * (st === 'travel' ? 0.0045 : 0.0018);
-      if ((st === 'perform' || st === 'hidden') && id && GIVES[id]) for (const k in GIVES[id]) n[k] += GIVES[id][k] * dt;
+      const gv = GIVES[id] || ch.brain?.task?.givesNeeds;
+      if ((st === 'perform' || st === 'hidden') && id && gv) for (const k in gv) if (k in n) n[k] += gv[k] * dt;
       for (const k in n) n[k] = clamp(n[k], 0, 1);
     }
   }

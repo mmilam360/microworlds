@@ -139,7 +139,7 @@ export function makeSetPieces(o) {
   };
 
   const rebuild = {
-    id: 'rebuild', errand: true, noAbort: true, pose: 'crouch', travelPose: 'carry', dur: [1.0, 1.4], outdoor: true, micro: false,
+    id: 'rebuild', errand: true, noAbort: true, stormProof: true, pose: 'crouch', travelPose: 'carry', dur: [1.0, 1.4], outdoor: true, micro: false,
     weight: (c) => (!shedState.standing && !shedState.anim && shedState.logs.some((l) => l.userData.ob && !l.userData.by) && c.daylight > 0.15 && !c.ch.skatesOn ? 11 : 0),
     waypoints(c, w, ch, br) {
       const free = shedState.logs.filter((l) => l.userData.ob && !l.userData.by).sort((p, q) => Math.hypot(p.position.x - ch.x, p.position.z - ch.z) - Math.hypot(q.position.x - ch.x, q.position.z - ch.z));

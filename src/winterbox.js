@@ -12,6 +12,8 @@ import { makeVillage } from './village.js';
 import { makeEvolution, computeSites } from './evolve.js';
 import { makeWinterEvents } from './winterevents.js';
 import { makeSetPieces } from './setpieces.js';
+import LIBRARY from './activities-data.js';
+import { compileActivity } from './activities.js';
 
 const OPEN_W = 44, OPEN_H = 17, FRONT_Z = 9, BACK_Z = -34;
 const DEG = Math.PI / 180;
@@ -305,6 +307,25 @@ export function buildWinterBox(world) {
   const depot = { x: 13.6, z: -3.6, approach: { x: 13.6, z: -2.2, yaw: Math.PI } };
   const SLOTS = [{ x: SMX, z: SMZ }, { x: 0.5, z: -4.5 }, { x: -14.5, z: 6.9 }, { x: 17.2, z: 1.0 }, { x: -18.9, z: -4.2 }, { x: 7.2, z: 6.4 }];
   for (const sl of SLOTS.slice(1)) ao(sl.x, sl.z, 2.6, 2.2);
+  // a splitting block beside the woodpile: firewood comes from here, one log at a time
+  for (const [bp, br] of [[-13.5, -3.6, 0.35], [-13.9, -4.8, -0.2]]) {
+    const stump = cyl(0.34, 0.4, 0.4, '#8a5a36', 14); stump.position.set(bp, 0.2, br); group.add(stump);
+    const top = cyl(0.3, 0.3, 0.04, '#d8b183', 14); top.position.set(bp, 0.41, br); group.add(top);
+    const axe = rbox(0.08, 0.5, 0.05, '#8b5e3c', { r: 0.02 }); axe.position.set(bp + 0.32, 0.55, br + 0.16); axe.rotation.z = -0.5; group.add(axe);
+    const head = rbox(0.16, 0.16, 0.05, '#9aa1ad', { r: 0.02 }); head.position.set(bp + 0.48, 0.75, br + 0.16); head.rotation.z = -0.5; group.add(head);
+    obstacles.push({ type: 'circle', x: bp, z: br, r: 0.5 });
+  }
+  spots.chop = [{ x: -12.4, z: -3.2, yaw: Math.PI + 0.5 }, { x: -14.9, z: -4.8, yaw: Math.PI - 0.4 }];   // beside the stumps, facing them
+  // the bird feeder by the cabin is permanent (the bird-feeding library activity needs it)
+  { const bf = new THREE.Group(); bf.position.set(-17.5, 0, 6.1); bf.rotation.y = faceYaw({ x: -17.5, z: 6.1 }, { x: CX, z: CZ + 2 }); group.add(bf);
+    const p = cyl(0.05, 0.06, 1.5, '#7a5233', 8); p.position.y = 0.75; bf.add(p);
+    const house = rbox(0.5, 0.34, 0.4, '#c8553d', { r: 0.04 }); house.position.y = 1.62; bf.add(house);
+    const roof = cone(0.42, 0.28, '#7a5a3a', 4); roof.position.y = 1.92; roof.rotation.y = Math.PI / 4; bf.add(roof);
+    const cap = ball(0.2, SNOW_BRIGHT, { ws: 12, hs: 8 }); cap.scale.set(1.6, 0.4, 1.3); cap.position.y = 2.06; bf.add(cap);
+    obstacles.push({ type: 'circle', x: -17.5, z: 6.1, r: 0.45 }); }
+  spots.birdFeeder = [{ x: -16.7, z: 5.3, yaw: faceYaw({ x: -16.7, z: 5.3 }, { x: -17.5, z: 6.1 }) }];
+  // ice-fishing spots out on the pond (the library activity sits them down on the ice)
+  spots.iceFish = [[-11.9, 1.6], [-10.2, 2.6], [-12.8, 3.1]].map(([x, z]) => ({ x, z, yaw: faceYaw({ x, z }, { x: PX + 1.2, z: PZ - 1.2 }) }));
   const tendDir = Math.atan2(woodpile.approach.z - FZ, woodpile.approach.x - FX), tend = { x: FX + Math.cos(tendDir) * 1.9, z: FZ + Math.sin(tendDir) * 1.9 };
   tend.yaw = faceYaw(tend, { x: FX, z: FZ });
   const onIce = (x, z) => ((x - PX) / (P_RX + 0.15)) ** 2 + ((z - PZ) / (P_RZ + 0.15)) ** 2 < 1;
@@ -365,10 +386,56 @@ export function buildWinterBox(world) {
     },
   });
 
+  // ---- watching the sky at night (clear nights only): someone is always out enjoying the world
+  const stargaze = {
+    id: 'stargaze', pose: 'idle', dur: [8, 15], outdoor: true, micro: false,
+    weight: (c) => (c.nightness > 0.75 && c.pI < 0.6 ? 1.1 : 0),
+    waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; },
+    enter(ch) { ch.lookAtYaw(ch.root.rotation.y + (Math.random() - 0.5)); },
+    update(dt, ch, w, br) { ch.lookAtYaw(ch.root.rotation.y + Math.sin(ch.t * 0.4) * 0.5); if (Math.random() < 0.06) ch.pose = 'look'; },
+  };
+
+  // ---- a chopping block by the woodpile: someone splits logs and shares them out
+  let stamP = undefined;
+  const greetViewer = {
+    id: 'greetViewer', pose: 'wave', dur: [2.4, 3.2], micro: false, travelPose: 'idle', speed: 1.5,
+    weight: () => 0,                                                                 // invitation-only (world.viewerArrived)
+    waypoints: (c, w, ch) => { const k = (w.characters.indexOf(ch) % 3) - 1; return [{ x: home.x + k * 1.6, z: home.z + 1.2, yaw: Math.PI }]; },
+    enter(ch) { ch.pose = 'wave'; },
+    update(dt, ch, w) { ch.lookAtYaw(w.camYaw); },
+    exit(ch) { ch.pose = 'idle'; },
+  };
+  const chopWood = {
+    id: 'chopWood', spot: 'chop', pose: 'chop', dur: [9, 15], outdoor: true, micro: false,
+    weight: (c) => (c.daylight > 0.25 && c.pI < 0.85 && !c.ch.skatesOn ? 1.6 + (c.ch.kid ? 1.4 : 0) : 0),
+    enter(ch, w, br) { br.st.n = Math.floor(rnd(3, 6)); ch.holdItem(axeItem(), 'A'); },
+    update(dt, ch, w, br) {
+      ch.lookAtYaw(faceYaw(ch.root.position, { x: ch.root.position.x, z: ch.root.position.z - 1 }));
+      br.st.hit = (br.st.hit || 0) + dt;
+      if (br.st.hit > 1.6 && br.st.n > 0) {
+        br.st.hit = 0; br.st.n--;
+        for (let i = 0; i < 4; i++) world.fx.puff(ch.x + rnd(-0.3, 0.3), 0.5, ch.z + rnd(-0.3, 0.3), { color: '#d8b183', size: 0.07, grow: 0.9, life: 0.7, vy: 1.2, vx: rnd(-0.8, 0.8), opacity: 0.85, gravity: 1.5 });
+      }
+      if (br.st.n <= 0) { ch.pose = 'crouch'; br.timer = Math.min(br.timer ?? 9, 1.1); }
+    },
+    exit(ch, w, br) { ch.holdItem(null); ch.pose = 'idle'; if (Math.random() < 0.7) { ch.holdItem(chopLoad(), 'both'); ch.brain.forceNext = 'restock'; } },
+  };
+  // needs an axe and the split log props (placed near the stump so their world size is right)
+  const chopLoad = () => { const g = cyl(0.06, 0.06, 0.42, '#8a5a36', 8); g.rotation.z = Math.PI / 2; g.position.set(0, -0.03, 0.16); return g; };
+  const axeItem = () => { const g = new THREE.Group(); const h = cyl(0.03, 0.03, 0.6, '#8b5e3c', 8); g.add(h); const hd = rbox(0.14, 0.2, 0.05, '#9aa1ad', { r: 0.02 }); hd.position.y = 0.28; g.add(hd); g.rotation.z = 0.25; g.position.set(0, 0.1, 0.12); return g; };
+
+  // the community activity library: data compiled into tasks (the recursive agent adds more over time)
+  const libTasks = [];
+  for (const def of LIBRARY) { try { libTasks.push(compileActivity(def, { THREE, shapes: { cyl, rbox }, spots, fxPuff: (x, y, z, n, color) => { for (let i = 0; i < n; i++) world.fx.puff(x + rnd(-0.3, 0.3), y, z + rnd(-0.3, 0.3), { color, size: 0.08, grow: 1.1, life: 1.0, vy: 0.8, opacity: 0.8 }); } })); } catch (e) { console.warn('[activities] skipped:', e.message); } }
+
   const tasks = [
     ...commonTasks(),
     ...village.tasks,
     ...evo.tasks,
+    ...libTasks,
+    greetViewer,
+    chopWood,
+    stargaze,
     { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.8 + c.nightness * 2 + (c.ch.nightOwl ? 12 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => (2.4 + c.nightness * 2 + (c.ch.nightOwl ? 12 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'snowman', spot: 'snowman', pose: 'crouch', dur: [14, 24], outdoor: true,
@@ -428,7 +495,7 @@ export function buildWinterBox(world) {
     },
     // ---- camera: flatter than before, so we see the PEOPLE (their fronts and sides), not the tops of their heads ----
     view: { pos: [0, 40.0, 80.0], target: [0, 5.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, parallax: [2.8, 1.5], cover: true },
-    charScale: 1.3, toneMapping: 'neutral',
+    charScale: 0.68, toneMapping: 'neutral',   // the world doubles around them: same frame, half-size villagers
     fxVolume: { x0: -21.5, x1: 21.5, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
     noClouds: true, wallBg: '#1a2138',
     sunPos: () => [-26, 42, 30], sunTarget: [0, 1, -2], shadowExtent: 40,

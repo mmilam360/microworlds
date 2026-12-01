@@ -191,7 +191,25 @@ export class World {
   }
 
   // ---------------------------------------------------------------- external controls
-  setViewer(v) { Object.assign(this.env.viewer, v); }
+  setViewer(v) {
+    const was = this.env.viewer.present;
+    Object.assign(this.env.viewer, v);
+    if (!was && v.present) this.viewerArrived(); else if (was && !v.present) this.viewerLeft();
+  }
+  /** Someone walked up to the frame: a few villagers pop out to greet, kids first, and everyone nearby turns. */
+  viewerArrived() {
+    if (this._greetT && this.t - this._greetT < 25) return;                        // not every footstep in the room
+    this._greetT = this.t;
+    const porch = this.theme.spots.home?.[0]; if (!porch) return;
+    const inside = this.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home');
+    const kids = inside.filter((c) => c.kid), grown = inside.filter((c) => !c.kid);
+    const picks = [...kids, ...grown].slice(0, 3);
+    picks.forEach((c, k) => this.later(0.4 + k * 0.9, () => { if (c.hidden) c.brain.exitHome(); }));
+    this.later(1.0, () => { for (const c of picks) if (!c.hidden && c.brain.state === 'idle') c.brain.begin(this.theme.tasks.find?.((t) => t.id === 'greetViewer') || this.theme.tasks[0]); });
+    const door = { x: porch.x + 0.1, z: porch.z + 1.6 };
+    for (const c of this.characters) if (!c.hidden && Math.random() < 0.5) this.later(0.3 + Math.random(), () => c.brain.reactTo('wave', { toward: door }));
+  }
+  viewerLeft() { /* they drift back to their day on their own */ }
   setViewerHead(x, y, valid) { this.view.tx = valid ? clamp((x - 0.5) * 2, -1, 1) : 0; this.view.ty = valid ? clamp((y - 0.5) * 2, -1, 1) : 0; }
   setRoomDark(dark) { this.time.roomDark = dark; this.emit('lights', { on: !dark }); }
   setTimeMode(mode) { this.time.mode = mode; }

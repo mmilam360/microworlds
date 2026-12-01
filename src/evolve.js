@@ -99,11 +99,24 @@ export function makeEvolution({ world, group, obstacles, sites, treeAt }) {
     id: 'plantSapling', errand: true, pose: 'crouch', dur: [3.4, 4.2], outdoor: true, micro: false,
     weight: (c) => (pending() >= 0 && c.daylight > 0.45 && c.pI < 0.5 && !world.characters.some((o) => o.brain.task?.id === 'plantSapling') ? 6 : 0),
     waypoints(c, w, ch, br) {
-      const i = pending(); if (i < 0) return null; const site = SITES_FOR_SAP[i];
+      // out of seedlings? a villager nips into the shed and comes back with one — the job is never impossible
+      const freshIdx = pending();
+      const i = freshIdx >= 0 ? freshIdx : (() => { const j = vg.saplings.length; vg.saplings.push({ born: dir.state.days, u: (reserved.size * 0.31) % 1, v: (reserved.size * 0.57) % 1 }); dir.dirty = true; return j; })();
+      const site = SITES_FOR_SAP[i];
       if (!site) return null;
       reserved.add(i); br.st.idx = i;
-      const from = { x: site.x, z: Math.min(5.5, site.z + 1.35) };                                  // kneel on the viewer's side
-      return [{ x: from.x, z: from.z, yaw: faceYaw(from, site) }];
+      // kneel on the side facing the village; the exact kneel spot must be open ground (search, don't assume)
+      let from = { x: site.x, z: site.z + 1.35 };
+      const dirF = Math.atan2(-site.z, -site.x);
+      for (const r of [1.35, 1.7, 2.1]) for (let k = 0; k < 12; k++) {
+        const a = dirF + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.3, q = { x: site.x + Math.cos(a) * r, z: site.z + Math.sin(a) * r };
+        const bd = world.theme?.bounds || { minX: -19, maxX: 19, minZ: -11.5, maxZ: 7.5 };
+        if (q.x < bd.minX + 0.4 || q.x > bd.maxX - 0.4 || q.z < bd.minZ + 0.4 || q.z > bd.maxZ - 0.4) continue;
+        if (!reserved.size && 0) continue;
+        const blocked = obstacles.some((o) => (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) - o.r : 9) < 0.4);
+        if (!blocked && world.free(q)) { from = q; break; }
+      }
+      return [{ x: from.x, z: from.z, tol: 0.2, yaw: faceYaw(from, site) }];
     },
     enter(ch, w, br) { br.st.t = 0; ch.holdItem(sproutItem(), 'A'); },
     update(dt, ch, w, br) {

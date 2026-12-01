@@ -13,7 +13,7 @@ import { faceYaw } from './brain.js';
 import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from './npc.js';
 import { makeWinterEvents } from './winterevents.js';
 
-const OPEN_W = 18, OPEN_H = 10, FRONT_Z = 6, BACK_Z = -14;
+const OPEN_W = 30, OPEN_H = 15, FRONT_Z = 6, BACK_Z = -22;
 const DEG = Math.PI / 180;
 const ring = (cx, cz, r, aDeg) => ({ x: cx + Math.cos(aDeg * DEG) * r, z: cz + Math.sin(aDeg * DEG) * r });
 const freeRingPoint = (w, cx, cz, r0, r1) => { for (let i = 0; i < 16; i++) { const p = ring(cx, cz, rnd(r0, r1), rnd(0, 360)); if (w.free(p)) return p; } return null; };
@@ -75,11 +75,11 @@ export function buildWinterBox(world) {
 
   // celestial bodies on the back wall
   const moonMat = new THREE.MeshBasicMaterial({ color: '#fff6df', transparent: true, opacity: 0, fog: false, toneMapped: false });
-  const moon = new THREE.Mesh(new THREE.CircleGeometry(0.62, 32), moonMat); moon.position.set(0.9, 6.1, BACK_Z + 0.03); group.add(moon);
-  const moonHalo = glowSprite('#cfd8ff', 4.2); moonHalo.position.set(0.9, 6.1, BACK_Z + 0.04); group.add(moonHalo);
-  const sunGlow = glowSprite('#ffb27a', 8); sunGlow.position.set(-3.2, 3.4, BACK_Z + 0.05); group.add(sunGlow);
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), moonMat); moon.position.set(-2.4, 9.2, BACK_Z + 0.03); group.add(moon);
+  const moonHalo = glowSprite('#cfd8ff', 6.2); moonHalo.position.set(-2.4, 9.2, BACK_Z + 0.04); group.add(moonHalo);
+  const sunGlow = glowSprite('#ffb27a', 12); sunGlow.position.set(-5.0, 5.0, BACK_Z + 0.05); group.add(sunGlow);
   const starPos = new Float32Array(90 * 3);
-  for (let i = 0; i < 90; i++) { starPos[i * 3] = rnd(-8.6, 8.6); starPos[i * 3 + 1] = rnd(3.6, 9.4); starPos[i * 3 + 2] = BACK_Z + 0.02; }
+  for (let i = 0; i < 130; i++) { starPos[i * 3] = rnd(-14.2, 14.2); starPos[i * 3 + 1] = rnd(3.8, 14.2); starPos[i * 3 + 2] = BACK_Z + 0.02; }
   const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   const starMat = new THREE.PointsMaterial({ color: '#fff7e6', size: 0.085, transparent: true, opacity: 0, depthWrite: false, fog: false, toneMapped: false });
   group.add(new THREE.Points(starGeo, starMat));
@@ -88,26 +88,28 @@ export function buildWinterBox(world) {
   // ---- layered hills: far (A), mid (B), near wings (C) ----
   const hillMat = (color, haze) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }); hazeMats.push({ m, haze }); return m; };
   const mkHill = (h, material) => { const b = ball(1, '#fff', { ws: 28, hs: 14, material }); b.scale.set(h.rx, h.ry, h.rz); b.position.set(h.x, 0, h.z); group.add(b); return b; };
+  const hillTints = ['#cdd8ee', '#c2cfe9', '#d6def4', '#c8d4ec'];
   const hillsA = [
-    { x: -8.2, z: -10.5, rx: 5.6, ry: 3.3, rz: 1.3 }, { x: -4.2, z: -10.5, rx: 2.3, ry: 2.2, rz: 1.2 }, { x: 0.8, z: -10.5, rx: 2.0, ry: 2.5, rz: 1.2 }, { x: 6.8, z: -10.5, rx: 2.7, ry: 3.1, rz: 1.3 },
+    { x: -12.5, z: -19.0, rx: 5.6, ry: 3.8, rz: 1.3 }, { x: -6.8, z: -19.0, rx: 2.0, ry: 2.2, rz: 1.2 }, { x: 1.0, z: -19.0, rx: 2.4, ry: 2.6, rz: 1.2 },
+    { x: 8.6, z: -19.0, rx: 2.2, ry: 3.2, rz: 1.3 }, { x: 13.4, z: -19.0, rx: 4.6, ry: 3.2, rz: 1.3 }, { x: 5.4, z: -19.7, rx: 1.6, ry: 3.4, rz: 1.0 }, { x: -3.4, z: -19.7, rx: 1.6, ry: 3.3, rz: 1.0 },
   ];
-  const matA = hillMat('#b9c6e0', 0.3); hillsA.forEach((h) => mkHill(h, matA));
+  hillsA.forEach((h, i) => mkHill(h, hillMat(hillTints[i % hillTints.length], 0.3)));
   const hillsB = [
-    { x: -6.3, z: -9.7, rx: 3.0, ry: 1.7, rz: 1.0 }, { x: -2.4, z: -9.7, rx: 1.5, ry: 1.5, rz: 1.0 },
-    { x: 1.6, z: -9.7, rx: 2.2, ry: 1.8, rz: 1.0 }, { x: 5.2, z: -9.7, rx: 2.4, ry: 1.6, rz: 1.0 },
+    { x: -13.0, z: -18.2, rx: 3.4, ry: 1.9, rz: 1.0 }, { x: -7.4, z: -18.2, rx: 3.2, ry: 1.9, rz: 1.0 }, { x: -0.6, z: -18.2, rx: 1.3, ry: 1.4, rz: 1.0 },
+    { x: 2.6, z: -18.2, rx: 1.5, ry: 1.6, rz: 1.0 }, { x: 7.6, z: -18.2, rx: 3.0, ry: 1.8, rz: 1.0 }, { x: 12.6, z: -18.2, rx: 3.0, ry: 1.7, rz: 1.0 },
   ];
-  const matB = hillMat('#dfe6f3', 0.18); hillsB.forEach((h) => mkHill(h, matB));
+  hillsB.forEach((h, i) => mkHill(h, hillMat(['#dbe3f4', '#d0d9f0', '#dfe6f5'][i % 3], 0.18)));
   // tiny pines + a village on the far hills (the world beyond the frame)
   const tinyPineMat = [new THREE.MeshStandardMaterial({ color: '#3f7f78', roughness: 1 }), new THREE.MeshStandardMaterial({ color: '#35706b', roughness: 1 })];
   tinyPineMat.forEach((m) => hazeMats.push({ m, haze: 0.18 }));
-  for (let i = 0; i < 72; i++) {
+  for (let i = 0; i < 110; i++) {
     const hs = pick([...hillsA, ...hillsB]); const x = hs.x + rnd(-hs.rx * 0.85, hs.rx * 0.85), z = hs.z + rnd(-0.2, 0.55); const y = hillY(hs, x, z) - 0.05;
     if (y < 0.5) continue;
     const t = cone(0.3 + rnd(0, 0.14), 1.0 + rnd(0, 0.6), '#3f7f78', 10, pick(tinyPineMat)); t.position.set(x, y + 0.3, z); t.castShadow = false; group.add(t);
   }
   const houseCols = ['#e8c9a8', '#d9a7a0', '#b9c6d9', '#eadba6', '#c9b8a0'], roofCols = ['#a4563f', '#6b7a99', '#8a4f3a', '#9a5a4a'];
   const villageGlow = [];
-  [[2.0, -10.2, 0.6], [4.6, -10.25, 0.7], [6.9, -10.2, 0.6], [-6.4, -10.15, 0.55], [-4.3, -10.2, 0.5], [-8.3, -10.2, 0.55], [0.9, -10.2, 0.5], [5.2, -10.3, 0.5], [-0.3, -10.2, 0.45], [-1.9, -9.6, 0.4], [3.4, -9.6, 0.42]].forEach(([x, z, s], i) => {
+  [[2.0, -18.5, 0.6], [5.2, -18.6, 0.7], [8.0, -18.5, 0.6], [11.2, -18.55, 0.65], [-6.8, -18.5, 0.55], [-9.8, -18.55, 0.5], [-12.6, -18.5, 0.6], [0.8, -18.4, 0.5], [12.9, -18.6, 0.5], [-3.4, -17.9, 0.42], [5.4, -18.0, 0.44], [-11.0, -18.4, 0.45], [9.6, -18.5, 0.48]].forEach(([x, z, s], i) => {
     const hs = [...hillsB, ...hillsA].filter((h) => hillY(h, x, z) > 0.4).sort((a, b) => hillY(b, x, z) - hillY(a, x, z))[0]; if (!hs) return;
     const y = hillY(hs, x, z) - 0.05;
     const hse = new THREE.Group(); hse.position.set(x, y, z); hse.scale.setScalar(s * 1.35); group.add(hse);
@@ -117,11 +119,11 @@ export function buildWinterBox(world) {
   });
 
   // ================================================================ placement constants
-  const CX = -5.8, CZ = -1.0, CS = 1.6;                 // cabin
-  const TX = 6.4, TZ = -1.0, TS = 1.5;                  // christmas tree
-  const FX = 0.4, FZ = 2.2;                             // fire pit
-  const PX = -3.0, PZ = 4.2;                            // pond centre
-  const SMX = 3.2, SMZ = 3.4;                           // snowman
+  const CX = -9.6, CZ = -1.6, CS = 1.6;                 // cabin
+  const TX = 10.4, TZ = -1.6, TS = 1.5;                 // christmas tree
+  const FX = 0.0, FZ = 2.6;                             // fire pit
+  const PX = -5.0, PZ = 4.4;                            // pond centre
+  const SMX = 5.4, SMZ = 3.8;                           // snowman
 
   // ================================================================ frozen pond (ellipse)
   const iceMat = new THREE.MeshStandardMaterial({ color: '#4fc0ea', roughness: 0.22, metalness: 0.05, emissive: '#1b86b8', emissiveIntensity: 0.38 });
@@ -187,7 +189,7 @@ export function buildWinterBox(world) {
 
   // ================================================================ pines (dark bases so the snow caps pop)
   const pines = [];
-  for (const [x, z, h] of [[-8.1, -5.6, 5.4], [7.9, -5.0, 5.0], [7.9, 3.6, 2.9], [-8.0, 4.3, 2.6], [0.6, -6.2, 2.9], [1.3, -6.4, 3.4], [5.2, -6.0, 4.4], [-3.4, -6.1, 3.2], [-6.3, -7.6, 4.0], [3.6, -7.9, 3.6]]) {
+  for (const [x, z, h] of [[-13.9, -6.4, 5.4], [13.7, -6.0, 5.0], [13.7, 3.9, 2.9], [-13.8, 4.6, 2.6], [0.9, -7.0, 2.9], [1.7, -7.2, 3.4], [6.9, -6.8, 4.4], [-4.6, -6.9, 3.2], [-9.0, -8.4, 4.0], [4.9, -8.7, 3.6], [-11.2, -4.0, 3.0], [11.0, -4.2, 3.4], [-3.0, -10.0, 2.6], [9.0, -9.9, 2.8], [-12.9, -10.0, 3.4], [12.9, -10.2, 3.1], [-6.4, -4.2, 2.4], [6.6, -4.0, 2.5], [-8.4, -9.6, 3.0], [-5.4, -9.9, 2.6], [-7.1, -11.6, 3.4], [-9.3, -12.0, 2.9], [-1.4, -11.4, 2.7], [3.2, -11.8, 3.1], [7.3, -12.0, 2.8], [9.8, -14.2, 3.3], [-10.9, -14.4, 3.2], [-2.6, -14.0, 2.9], [1.9, -14.5, 3.0], [-6.9, -14.6, 3.2], [4.7, -14.4, 2.7], [11.6, -13.0, 2.9], [-12.1, -13.2, 3.0], [14.0, -10.9, 2.7], [-14.1, -10.8, 2.8], [0.2, -4.0, 2.4], [-1.9, -2.9, 2.1], [2.9, -3.2, 2.0]]) {
     const p = makePine(h, { snow: true, color: '#2f7a58', topColor: '#3a8a66' }); p.group.position.set(x, 0, z); p.group.rotation.y = rnd(0, 6); group.add(p.group); updaters.push(p.update); pines.push(p);
     obstacles.push({ type: 'circle', x, z, r: 0.42 });
   }
@@ -196,28 +198,28 @@ export function buildWinterBox(world) {
   const fire = makeFire(); fire.group.position.set(FX, 0, FZ); fire.group.scale.setScalar(1.9); group.add(fire.group); updaters.push(fire.update);
   obstacles.push({ type: 'circle', x: FX, z: FZ, r: 0.95 });
   const seats = [];
-  [45, 115, 185, 255, 325].forEach((a) => { const p = ring(FX, FZ, 2.1, a), lg = makeLogSeat(0.95); lg.position.set(p.x, 0, p.z); lg.rotation.y = -(a * DEG) - Math.PI / 2; group.add(lg); const sp = ring(FX, FZ, 1.95, a); seats.push({ x: sp.x, z: sp.z, y: 0.2, yaw: faceYaw(sp, { x: FX, z: FZ }) }); });
-  const stands = [20, 80, 140, 200, 260, 320].map((a) => { const p = ring(FX, FZ, 3.1, a); return { x: p.x, z: p.z, yaw: faceYaw(p, { x: FX, z: FZ }) }; });
+  [45, 100, 155, 210, 265, 320].forEach((a) => { const p = ring(FX, FZ, 2.1, a), lg = makeLogSeat(0.95); lg.position.set(p.x, 0, p.z); lg.rotation.y = -(a * DEG) - Math.PI / 2; group.add(lg); const sp = ring(FX, FZ, 1.95, a); seats.push({ x: sp.x, z: sp.z, y: 0.2, yaw: faceYaw(sp, { x: FX, z: FZ }) }); });
+  const stands = [10, 55, 100, 150, 200, 250, 300, 345].map((a) => { const p = ring(FX, FZ, 3.1, a); return { x: p.x, z: p.z, yaw: faceYaw(p, { x: FX, z: FZ }) }; });
 
   const snowman = makeSnowman(); snowman.group.position.set(SMX, 0, SMZ); snowman.group.rotation.y = -0.45; snowman.group.scale.setScalar(1.6); group.add(snowman.group); updaters.push(snowman.update);
   obstacles.push({ type: 'circle', x: SMX, z: SMZ, r: 0.85 });
-  for (const [lx, lz] of [[-8.0, 2.6], [8.0, 2.0]]) { const lamp = makeLamp('#ffd27a'); lamp.group.position.set(lx, 0, lz); group.add(lamp.group); updaters.push(lamp.update); obstacles.push({ type: 'circle', x: lx, z: lz, r: 0.2 }); }
-  const sled = new THREE.Group(); sled.position.set(-0.6, 0.05, 0.7); sled.rotation.y = 0.6; sled.scale.setScalar(1.3); group.add(sled);
+  for (const [lx, lz] of [[-12.6, 2.6], [12.7, 2.0], [-6.8, 4.6]]) { const lamp = makeLamp('#ffd27a'); lamp.group.position.set(lx, 0, lz); group.add(lamp.group); updaters.push(lamp.update); obstacles.push({ type: 'circle', x: lx, z: lz, r: 0.2 }); }
+  const sled = new THREE.Group(); sled.position.set(-1.4, 0.05, 0.9); sled.rotation.y = 0.6; sled.scale.setScalar(1.3); group.add(sled);
   const sb = rbox(0.9, 0.07, 0.42, '#c8553d', { r: 0.03 }); sb.position.y = 0.16; sled.add(sb);
   for (const s of [-1, 1]) { const r = rbox(1.08, 0.04, 0.04, '#6f6a73', { r: 0.015 }); r.position.set(0.04, 0.07, s * 0.17); sled.add(r); const post = rbox(0.04, 0.1, 0.04, '#6f6a73', { r: 0.01 }); post.position.set(-0.25, 0.11, s * 0.17); sled.add(post); const post2 = post.clone(); post2.position.x = 0.25; sled.add(post2); }
   const rope = rbox(0.5, 0.02, 0.02, '#e8dcc2', { r: 0.008 }); rope.position.set(0.7, 0.14, 0); rope.rotation.z = 0.2; sled.add(rope);
   // crates + a snow shovel + a tiny stacked snowman by the cabin: storytelling props
-  for (const [bx, bz, bs, br] of [[-3.5, 1.5, 0.6, 0.3], [-2.9, 1.65, 0.45, -0.2]]) { const crate = rbox(bs, bs, bs, '#b88a5a', { r: 0.05 }); crate.position.set(bx, bs / 2, bz); crate.rotation.y = br; group.add(crate); const strap = rbox(bs + 0.02, 0.05, bs + 0.02, '#8a6238', { r: 0.01 }); strap.position.set(bx, bs / 2, bz); strap.rotation.y = br; group.add(strap); obstacles.push({ type: 'circle', x: bx, z: bz, r: bs * 0.6 }); }
-  const shov = new THREE.Group(); shov.position.set(-4.0, 0, 1.0); shov.rotation.set(0.35, 0.4, 0.1); group.add(shov);
+  for (const [bx, bz, bs, br] of [[-7.3, 1.7, 0.6, 0.3], [-6.7, 1.85, 0.45, -0.2]]) { const crate = rbox(bs, bs, bs, '#b88a5a', { r: 0.05 }); crate.position.set(bx, bs / 2, bz); crate.rotation.y = br; group.add(crate); const strap = rbox(bs + 0.02, 0.05, bs + 0.02, '#8a6238', { r: 0.01 }); strap.position.set(bx, bs / 2, bz); strap.rotation.y = br; group.add(strap); obstacles.push({ type: 'circle', x: bx, z: bz, r: bs * 0.6 }); }
+  const shov = new THREE.Group(); shov.position.set(-7.8, 0, 1.1); shov.rotation.set(0.35, 0.4, 0.1); group.add(shov);
   const shaft = cyl(0.03, 0.03, 1.1, '#8b5e3c', 8); shaft.position.y = 0.55; shov.add(shaft); const blade = rbox(0.28, 0.3, 0.04, '#c0463a', { r: 0.03 }); blade.position.y = 1.15; shov.add(blade);
-  const mini = new THREE.Group(); mini.position.set(-7.7, 0, 1.4); group.add(mini);
+  const mini = new THREE.Group(); mini.position.set(-12.5, 0, 1.2); group.add(mini);
   [[0.17, 0.17], [0.12, 0.42], [0.085, 0.6]].forEach(([r, y]) => { const b = ball(r, SNOW_BRIGHT, { ws: 14, hs: 10 }); b.position.y = y; mini.add(b); });
   const mnose = cone(0.018, 0.09, '#f08a2c', 8); mnose.position.set(0, 0.61, 0.09); mnose.rotation.x = Math.PI / 2; mini.add(mnose); mini.scale.setScalar(1.6);
 
   // ================================================================ drifts + foreground framing
   const drift = (x, z, rx, ry, rz, c = SNOW_BRIGHT) => { const d = ball(1, c, { ws: 24, hs: 12 }); d.scale.set(rx, ry, rz); d.position.set(x, -0.05, z); group.add(d); return d; };
-  [[-7.9, 5.3, 1.8, 0.42, 0.9], [7.9, 5.4, 1.9, 0.45, 0.9], [-7.2, 0.9, 1.1, 0.26, 0.9], [-0.6, 5.2, 1.6, 0.22, 0.9], [7.3, 1.4, 1.0, 0.28, 0.9], [1.2, -1.6, 2.0, 0.3, 0.9], [-8.55, -5.0, 0.9, 0.3, 1.4], [-8.6, 0.4, 0.9, 0.3, 1.6], [-8.5, 4.4, 0.9, 0.3, 1.3], [8.55, -4.6, 0.9, 0.3, 1.4], [8.6, 0.0, 0.9, 0.3, 1.6], [8.5, 4.2, 0.9, 0.3, 1.3]].forEach((a) => drift(a[0], a[1], a[2], a[3], a[4], '#e4edf8'));
-  for (const [x, z, s] of [[-8.1, 5.5, 0.8], [8.1, 5.6, 0.9]]) { const p = makePine(2.2 * s, { snow: true, color: '#2f7a58', topColor: '#3a8a66' }); p.group.position.set(x, 0.5, z); group.add(p.group); updaters.push(p.update); }
+  [[-13.8, 5.5, 1.8, 0.42, 0.9], [13.9, 5.6, 1.9, 0.45, 0.9], [-13.0, 0.9, 1.1, 0.26, 0.9], [-0.8, 5.4, 1.6, 0.22, 0.9], [13.1, 1.6, 1.0, 0.28, 0.9], [1.2, -2.2, 2.4, 0.3, 0.9], [-5.2, 5.4, 1.5, 0.22, 0.9], [6.4, 5.5, 1.4, 0.22, 0.9], [-7.6, -10.9, 1.6, 0.26, 1.1], [5.8, -12.6, 1.5, 0.24, 1.1], [-0.6, -13.4, 1.4, 0.24, 1.0], [-14.55, -9.0, 0.95, 0.3, 1.7], [-14.6, -2.5, 0.95, 0.3, 1.7], [-14.5, 4.0, 0.9, 0.3, 1.4], [14.55, -8.4, 0.95, 0.3, 1.7], [14.6, -2.0, 0.95, 0.3, 1.7], [14.5, 3.8, 0.9, 0.3, 1.3], [-14.4, -13.0, 0.95, 0.32, 1.8], [14.4, -12.6, 0.95, 0.32, 1.8]].forEach((a) => drift(a[0], a[1], a[2], a[3], a[4], '#e4edf8'));
+  for (const [x, z, s] of [[-14.0, 5.6, 0.9], [14.1, 5.7, 1.0]]) { const p = makePine(2.2 * s, { snow: true, color: '#2f7a58', topColor: '#3a8a66' }); p.group.position.set(x, 0.5, z); group.add(p.group); updaters.push(p.update); }
 
   // soft contact shadows (cheap ambient occlusion) so heavy props sit in the snow instead of hovering
   const aoTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'); const gr = g.createRadialGradient(48, 48, 4, 48, 48, 46); gr.addColorStop(0, 'rgba(40,50,90,0.6)'); gr.addColorStop(1, 'rgba(40,50,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 96, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
@@ -226,7 +228,7 @@ export function buildWinterBox(world) {
   for (const p of pines) ao(p.group.position.x, p.group.position.z, 2.6, 2.2, 0.55);
   // layered hills get a soft dark base where they meet the floor
   ao(0, BACK_Z + 1.4, OPEN_W - 1, 2.8, 0.3);
-  ao(0, -8.2, OPEN_W - 1.4, 3.4, 0.22);
+  ao(0, -12.6, OPEN_W - 1.4, 4.2, 0.2);
 
   // ================================================================ smoke + sky animation
   let smokeT = 0;
@@ -251,14 +253,14 @@ export function buildWinterBox(world) {
   // ================================================================ tasks (same behaviours as the iso winter world)
   const spots = {
     home: [home], fireSeat: seats, fireStand: stands,
-    tree: [[-1.6, 2.9], [0.5, 3.0], [1.7, 2.4], [-2.6, 1.6]].map(([dx, dz]) => ({ x: TX + dx, z: TZ + dz, yaw: faceYaw({ x: TX + dx, z: TZ + dz }, { x: TX, z: TZ }) })),
+    tree: [[-2.4, 3.2], [0.4, 3.5], [1.9, 2.7], [-3.9, 1.8], [3.2, 1.2]].map(([dx, dz]) => ({ x: TX + dx, z: TZ + dz, yaw: faceYaw({ x: TX + dx, z: TZ + dz }, { x: TX, z: TZ }) })),
     snowman: [[-1.5, 0.6], [0.7, 1.2], [-0.3, 1.9]].map(([dx, dz]) => ({ x: SMX + dx, z: SMZ + dz, yaw: faceYaw({ x: SMX + dx, z: SMZ + dz }, { x: SMX, z: SMZ }) })),
   };
   const gates = [
-    { id: 'path',  approach: { x: 3.4, z: 1.1 },  edge: { x: 3.4, z: -8.6 },  far: { x: 3.4, z: -10.3 } },
-    { id: 'woods', approach: { x: -2.1, z: 0.5 }, edge: { x: -2.1, z: -8.6 }, far: { x: -2.1, z: -10.3 } },
+    { id: 'path',  approach: { x: 5.4, z: 1.4 },  edge: { x: 5.4, z: -17.2 },  far: { x: 5.4, z: -19.4 } },
+    { id: 'woods', approach: { x: -3.4, z: 0.8 }, edge: { x: -3.4, z: -17.2 }, far: { x: -3.4, z: -19.4 } },
   ];
-  const walkways = [{ axis: 'z', x0: 2.8, x1: 4.0, z0: -11.0, z1: -0.4 }, { axis: 'z', x0: -2.7, x1: -1.5, z0: -11.0, z1: -0.4 }];
+  const walkways = [{ axis: 'z', x0: 4.85, x1: 5.95, z0: -20.4, z1: -0.5 }, { axis: 'z', x0: -3.95, x1: -2.85, z0: -20.4, z1: -0.5 }];
 
   const mug = () => { const g = new THREE.Group(); const c = cyl(0.055, 0.05, 0.1, '#fffaf0', 12); const t = cyl(0.045, 0.045, 0.01, '#6b3a2a', 12); t.position.y = 0.051; g.add(c, t); g.position.set(0, -0.02, 0.07); return g; };
   const giftBox = () => { const g = makePresent('#d9453f', '#fff6df', 0.75); g.position.set(0, -0.03, 0.2); return g; };
@@ -322,7 +324,7 @@ export function buildWinterBox(world) {
       { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
         enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } },
     ],
-    bounds: { minX: -7.9, maxX: 7.9, minZ: -3.4, maxZ: 5.6 },
+    bounds: { minX: -12.3, maxX: 12.3, minZ: -7.2, maxZ: 5.7 },
     precipMap: { rain: 'snow', snow: 'snow' },
     sky: { day: ['#9cc3dc', '#ffe2c0'], dusk: ['#c99aa4', '#ffc59a'], night: ['#141c44', '#34497e'] },
     lightMul: { hemi: 0.72, sun: 1.2, env: 0.45, ground: '#d9b89a' },
@@ -338,13 +340,17 @@ export function buildWinterBox(world) {
       Suki: { top: '#5aa7cf', coat: '#4a93b8', bottom: '#39485e', shoe: '#c9553d', scarf: '#ffe08a', hat: { type: 'beanie', color: '#f2c14e', cuff: '#fff6e0' } },
       Rudi: { top: '#a04f3f', coat: '#8a4335', bottom: '#31404f', shoe: '#4b3a2e', scarf: '#fff0d6', hat: { type: 'beanie', color: '#2f6f57', cuff: '#ffe08a' } },
       Bram: { top: '#d9a13f', coat: '#b9852f', bottom: '#413427', shoe: '#3a2d22', scarf: '#7bc4a4', hat: { type: 'beanie', color: '#b06fd0', cuff: '#fff6e0' } },
+      Otto: { top: '#8a9a5b', coat: '#75854c', bottom: '#40342a', shoe: '#4b3a2e', scarf: '#fff0d6', hat: { type: 'beanie', color: '#d9453f', cuff: '#fff6e0' } },
+      Vera: { top: '#b06fd0', coat: '#9a5cba', bottom: '#3a4a6b', shoe: '#c8553d', scarf: '#ffe08a', hat: { type: 'beanie', color: '#4b5d73', cuff: '#fff6e0' } },
+      Milo: { top: '#4aa3df', coat: '#3d8fc9', bottom: '#39454e', shoe: '#5a3a2a', scarf: '#fd8', hat: { type: 'beanie', color: '#fff4d6', cuff: '#f2c14e' } },
+      Ivy:  { top: '#f2b632', coat: '#d9a13f', bottom: '#33565e', shoe: '#c8553d', scarf: '#e8736a', hat: { type: 'beanie', color: '#7bc4a4', cuff: '#fff6e0' } },
     },
     // ---- shadow-box camera + environment hooks read by World ----
-    view: { pos: [0, 30.0, 44.0], target: [0, 1.5, 1.0], frameW: 37, frameH: 21, parallax: [2.2, 1.2], cover: true }, // macro: high and far, ~4x the world in frame, looking down into the box
+    view: { pos: [0, 46.0, 66.0], target: [0, 4.5, 2.0], frameW: OPEN_W, frameH: OPEN_H, parallax: [2.8, 1.5], cover: true }, // macro: high and far, the whole expanded world end to end
     charScale: 1.3, toneMapping: 'neutral',
-    fxVolume: { x0: -8.6, x1: 8.6, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
+    fxVolume: { x0: -14.4, x1: 14.4, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
     noClouds: true, wallBg: '#1a2138',
-    sunPos: () => [-9, 24, 16], sunTarget: [0, 1, 1], shadowExtent: 22,
+    sunPos: () => [-14, 30, 18], sunTarget: [0, 1, 1], shadowExtent: 30,
     fogRange: { n0: 60, f0: 200, n1: 26, f1: 70 },
     update(dt, env) {
       for (const u of updaters) u(dt, env);

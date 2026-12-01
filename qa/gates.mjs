@@ -18,9 +18,14 @@ const result = await page.evaluate(async (THEMES) => {
   const mw = window.__mw, w = mw.world, out = [];
   const occluded = (p) => { // is a character standing here hidden from the camera by scenery?
     const w2 = window.__mw.world, head = new THREE.Vector3(p.x, 0.7, p.z), cam = w2.camera.position.clone(), dir = head.clone().sub(cam), dist = dir.length(); dir.normalize();
+    w2.theme.group.updateMatrixWorld(true); // the walk may have left stale matrices behind
     const meshes = []; w2.theme.group.traverse((o) => { if (o.isMesh && o.visible && o.material && o.material.visible !== false && !o.userData.character) meshes.push(o); });
-    const hits = new THREE.Raycaster(cam, dir, 0, dist - 0.15).intersectObjects(meshes, false);
-    return hits.length > 0;
+    if (new THREE.Raycaster(cam, dir, 0, dist - 0.15).intersectObjects(meshes, false).length > 0) return true;
+    for (const dx of [-0.6, 0.6]) for (const dz of [-0.6, 0.6]) { // sample around the exact hide point
+      const h2 = new THREE.Vector3(p.x + dx, 0.7, p.z + dz), d2 = h2.clone().sub(cam), L = d2.length(); d2.normalize();
+      if (new THREE.Raycaster(cam, d2, 0, L - 0.15).intersectObjects(meshes, false).length > 0) return true;
+    }
+    return false;
   };
   const ndc = (ch) => { const v = ch.root.position.clone(); v.y += 0.5; v.project(w.camera); return { x: v.x, y: v.y }; };
   for (const themeId of (window.__THEMES || ['winterbox'])) {

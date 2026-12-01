@@ -11,7 +11,7 @@ import { blobShadow, ball, cyl, cone, clamp } from './shapes.js';
 
 // which mini plays which villager (kids are the same models, scaled down)
 export const KENNEY_CAST = {
-  Mara: 'female-a', Kai: 'male-b', Nana: 'female-e', Pip: 'female-b', Juno: 'male-c', Suki: 'female-c', Rudi: 'male-f', Bram: 'male-e',
+  Mara: 'female-a', Kai: 'male-b', Nana: 'female-e', Pip: 'female-b', Juno: 'male-c', Suki: 'female-c', Rudi: 'male-f', Bram: 'male-e', Otto: 'male-a', Vera: 'female-d', Milo: 'male-d', Ivy: 'female-f',
 };
 
 const REGISTRY = new Map(); // cast name -> { scene, clips, height, stride: { walk, sprint } }

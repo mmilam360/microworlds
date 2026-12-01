@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { rnd, clamp, lerp } from './shapes.js';
 import { makeCloud } from './props.js';
 
-const RAIN_N = 1400, SNOW_N = 860, SPLASH_N = 70, PUFF_N = 70, CLOUD_N = 6;
+const RAIN_N = 2200, SNOW_N = 1500, SPLASH_N = 70, PUFF_N = 70, CLOUD_N = 6;
 const _o = new THREE.Object3D();
 const CLOUD_SHADE = new THREE.Color('#cfd9e6'); // cool blue-gray for shaded cloud undersides (day only)
 
@@ -24,7 +24,7 @@ export class WeatherFX {
     this.rainMat = new THREE.MeshBasicMaterial({ color: '#d4e8ff', transparent: true, opacity: 0.5, depthWrite: false });
     this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_N);
     this.rain.frustumCulled = false; this.group.add(this.rain);
-    this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
+    this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-14, 14), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
     // snow
     this.snowMat = new THREE.MeshBasicMaterial({ color: '#e6f0fc', transparent: true, opacity: 1, depthWrite: false });
     this.snow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 7, 6), this.snowMat, SNOW_N);

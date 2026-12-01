@@ -16,6 +16,10 @@ export const CAST = [
   { name: 'Suki', kid: true,  skin: '#f2cfae', hair: '#26201f', hairStyle: 'long' },
   { name: 'Rudi', kid: false, skin: '#7c4a2d', hair: '#171210', hairStyle: 'short' },
   { name: 'Bram', kid: false, skin: '#e6b08a', hair: '#6b3d21', hairStyle: 'bun' },
+  { name: 'Otto', kid: false, skin: '#d9a06b', hair: '#3a2a1a', hairStyle: 'short' },
+  { name: 'Vera', kid: false, skin: '#f4cba2', hair: '#5b3a1f', hairStyle: 'long' },
+  { name: 'Milo', kid: true,  skin: '#c98850', hair: '#221712', hairStyle: 'short' },
+  { name: 'Ivy',  kid: true,  skin: '#f0c096', hair: '#7a4522', hairStyle: 'long' },
 ];
 
 export class Character {

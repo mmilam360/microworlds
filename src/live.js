@@ -89,12 +89,15 @@ export function mapWWO(code, { cloudCover = 0, windKmh = 0 } = {}) {
   return mapWeather(-1, { cloudCover, windKmh });
 }
 
-/** Sunrise/sunset in epoch ms for a place and day, computed on-device (NOAA solar equations). null near the poles in polar day/night. */
+/**
+ * Sunrise/sunset in epoch ms for the solar day whose noon is nearest to `date` (NOAA solar equations, on-device).
+ * Picking the nearest solar noon keeps the pair on the right calendar day at any longitude. null in polar day/night.
+ */
 export function sunTimes(lat, lon, date = new Date()) {
   const rad = Math.PI / 180;
-  const day = Math.floor(date.getTime() / 86400000) + 2440587.5;          // julian day at 00:00 UTC of this UTC date
-  const n = Math.floor(day - 2451545.0 + 0.0008);
-  const jStar = n - lon / 360;                                           // mean solar noon (days)
+  const jdNow = date.getTime() / 86400000 + 2440587.5;
+  const n = Math.round(jdNow - 2451545.0 + 0.0008 + lon / 360);          // solar-day index whose transit is closest to now
+  const jStar = n - lon / 360;
   const M = (357.5291 + 0.98560028 * jStar) % 360;
   const C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
   const lam = (M + C + 180 + 102.9372) % 360;

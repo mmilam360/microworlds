@@ -154,11 +154,29 @@ test('daylight factor: night, noon, and dusk blend', () => {
   assert.ok(dusk > 0.3 && dusk < 0.7, String(dusk));
 });
 
-test('on-device sun times match a known reference (Cleveland, 1 Dec 2026: sunrise ~07:33, sunset ~16:58 EST)', () => {
-  const s = sunTimes(41.4993, -81.6944, new Date('2026-12-01T12:00:00Z'));
+test('on-device sun times: right day, right hour (Cleveland, 1 Dec 2026: sunrise ~07:33 EST, sunset ~16:58 EST)', () => {
+  const noon = Date.parse('2026-12-01T17:00:00Z'); // 12:00 EST
+  const s = sunTimes(41.4993, -81.6944, new Date(noon));
+  assert.ok(s.sunrise < noon && noon < s.sunset, 'noon must fall between sunrise and sunset');
+  assert.ok(noon - s.sunrise < 8 * 3600000 && s.sunset - noon < 8 * 3600000, 'the pair must be the same solar day as noon, not a neighbouring day');
   const est = (ms) => { const d = new Date(ms - 5 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
   assert.ok(Math.abs(est(s.sunrise) - (7 * 60 + 33)) <= 4, `sunrise ${est(s.sunrise)}`);
   assert.ok(Math.abs(est(s.sunset) - (16 * 60 + 58)) <= 4, `sunset ${est(s.sunset)}`);
+});
+
+test('the day/night factor is right at every hour for a west and an east longitude (the off-by-one-day regression)', () => {
+  const check = (name, lat, lon, localOffsetH, expectDay, expectNight) => {
+    for (let h = 0; h < 24; h++) {
+      const base = Date.parse('2026-12-01T00:00:00Z') + (h - localOffsetH) * 3600000; // h = local hour
+      const sun = sunTimes(lat, lon, new Date(base));
+      const f = daylightFactor(base, sun.sunrise, sun.sunset);
+      if (expectDay.includes(h)) assert.ok(f > 0.97, `${name} ${h}:00 local should be day, got ${f.toFixed(2)}`);
+      if (expectNight.includes(h)) assert.ok(f < 0.03, `${name} ${h}:00 local should be night, got ${f.toFixed(2)}`);
+    }
+  };
+  check('Cleveland', 41.4993, -81.6944, -5, [10, 12, 14, 15], [0, 2, 4, 18, 20, 23]);
+  check('Sydney (Dec = summer)', -33.87, 151.2, 11, [8, 10, 12, 15, 18], [0, 2, 4, 22]);
+  check('Tokyo', 35.68, 139.69, 9, [9, 12, 14], [0, 3, 19, 22]);
 });
 
 test('sun times: longer days in summer, polar night returns null', () => {

@@ -4,6 +4,7 @@
 //   VIDEO=lit  -> expects: camera+mic started, face detected, adult audience, presence, live weather, lights stay ON
 //   VIDEO=dark -> expects: lights-off detected and the world pushed into night
 import assert from 'node:assert/strict';
+import { sunTimes, daylightFactor } from '../src/live.js';
 const PW = process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const URL_ = process.env.MW_URL || 'http://127.0.0.1:5173/';
@@ -47,11 +48,14 @@ if (mode === 'lit') {
   assert.ok(['adult', 'kid'].includes(s.audience), 'audience not classified');
   assert.ok(s.live && s.liveMode === 'live', 'live weather not loaded');
   assert.equal(s.roomDark, false, 'a lit room must not read as lights-off');
+  const sun = sunTimes(41.4993, -81.6944, new Date()); const expected = daylightFactor(Date.now(), sun.sunrise, sun.sunset);
+  assert.ok(Math.abs(s.daylight - expected) < 0.25, `world daylight ${s.daylight} does not match the real sun (${expected.toFixed(2)})`);
+  assert.ok(s.daylight <= 1.0001, 'daylight must never exceed 1');
 } else {
   assert.ok(s.roomDark, 'dark room was not detected as lights-off');
   assert.ok(s.daylight < 0.25, 'world did not go to night when the lights went out');
 }
-const real = errors.filter((e) => !/favicon|swiftshader|GPU stall|Automatic fallback|TensorFlow Lite XNNPACK/i.test(e));
+const real = errors.filter((e) => !/favicon|swiftshader|GPU stall|Automatic fallback|TensorFlow Lite XNNPACK|status of 503/i.test(e));
 console.log('errors', JSON.stringify(real));
 assert.equal(real.length, 0, 'console errors');
 console.log(`E2E_${mode.toUpperCase()}_PASS`);

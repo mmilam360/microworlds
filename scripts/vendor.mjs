@@ -7,7 +7,7 @@ const nm = path.join(root, 'node_modules');
 const cp = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(from, to, { recursive: true }); };
 const T = path.join(nm, 'three'), V = path.join(root, 'vendor');
 for (const f of ['three.module.js', 'three.core.js']) cp(path.join(T, 'build', f), path.join(V, 'three/build', f));
-for (const f of ['geometries/RoundedBoxGeometry.js', 'environments/RoomEnvironment.js']) cp(path.join(T, 'examples/jsm', f), path.join(V, 'three/examples/jsm', f));
+for (const f of ['geometries/RoundedBoxGeometry.js', 'environments/RoomEnvironment.js', 'loaders/GLTFLoader.js', 'utils/SkeletonUtils.js', 'utils/BufferGeometryUtils.js']) cp(path.join(T, 'examples/jsm', f), path.join(V, 'three/examples/jsm', f));
 const M = path.join(nm, '@mediapipe/tasks-vision');
 cp(path.join(M, 'vision_bundle.mjs'), path.join(V, 'mediapipe/vision_bundle.mjs'));
 cp(path.join(M, 'wasm'), path.join(V, 'mediapipe/wasm'));

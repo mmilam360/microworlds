@@ -8,6 +8,7 @@ import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
 import { Brain, faceYaw } from './brain.js';
+import { KenneyCharacter, rigReady } from './kenneyrig.js';
 import { Director } from './director.js';
 import { fallbackSun, daylightFactor } from './live.js';
 import { clamp, lerp, damp, rnd, pick, smoothstep } from './shapes.js';
@@ -122,7 +123,9 @@ export class World {
     this.resize();
     const owl = pick(CAST.filter((c) => !c.kid)).name;
     for (const spec of CAST) {
-      const ch = new Character(spec, this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]));
+      const ch = (this.rigMode === 'kenney' && rigReady(spec.name))
+        ? new KenneyCharacter(spec, this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]))
+        : new Character(spec, this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]));
       ch.nightOwl = spec.name === owl;
       if (this.theme.charScale) ch.baseScale *= this.theme.charScale;
       const p = this.randomPoint() || { x: 0, z: 0 };

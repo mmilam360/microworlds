@@ -196,10 +196,10 @@ export function buildWinterBox(world) {
 
   // ================================================================ fire pit, lamps, snowman, sled
   const fire = makeFire(); fire.group.position.set(FX, 0, FZ); fire.group.scale.setScalar(1.9); group.add(fire.group); updaters.push(fire.update);
-  obstacles.push({ type: 'circle', x: FX, z: FZ, r: 0.65 });
+  obstacles.push({ type: 'circle', x: FX, z: FZ, r: 0.95 });
   const seats = [];
-  [45, 115, 185, 255, 325].forEach((a) => { const p = ring(FX, FZ, 1.4, a), lg = makeLogSeat(0.95); lg.position.set(p.x, 0, p.z); lg.rotation.y = -(a * DEG) - Math.PI / 2; group.add(lg); const sp = ring(FX, FZ, 1.32, a); seats.push({ x: sp.x, z: sp.z, y: 0.2, yaw: faceYaw(sp, { x: FX, z: FZ }) }); });
-  const stands = [20, 80, 140, 200, 260, 320].map((a) => { const p = ring(FX, FZ, 2.1, a); return { x: p.x, z: p.z, yaw: faceYaw(p, { x: FX, z: FZ }) }; });
+  [45, 115, 185, 255, 325].forEach((a) => { const p = ring(FX, FZ, 2.1, a), lg = makeLogSeat(0.95); lg.position.set(p.x, 0, p.z); lg.rotation.y = -(a * DEG) - Math.PI / 2; group.add(lg); const sp = ring(FX, FZ, 1.95, a); seats.push({ x: sp.x, z: sp.z, y: 0.2, yaw: faceYaw(sp, { x: FX, z: FZ }) }); });
+  const stands = [20, 80, 140, 200, 260, 320].map((a) => { const p = ring(FX, FZ, 3.1, a); return { x: p.x, z: p.z, yaw: faceYaw(p, { x: FX, z: FZ }) }; });
 
   const snowman = makeSnowman(); snowman.group.position.set(SMX, 0, SMZ); snowman.group.rotation.y = -0.45; snowman.group.scale.setScalar(1.6); group.add(snowman.group); updaters.push(snowman.update);
   obstacles.push({ type: 'circle', x: SMX, z: SMZ, r: 0.85 });
@@ -303,7 +303,7 @@ export function buildWinterBox(world) {
       waypoints: (c, w, ch) => { const s = w.claim('tree', ch); return s ? [{ x: home.x, z: home.z + 0.2 }, s] : null; } },
     { id: 'dance', pose: 'dance', dur: [4, 8], outdoor: true,
       weight: (c) => (c.kid ? 2.2 : 0.5) + (c.audience === 'kid' ? 2 : 0) + c.lively * 6, // a noisy room (music, a party) gets everyone dancing
-      waypoints: (c, w) => { const p = freeRingPoint(w, FX, FZ, 2.4, 3.4); return p ? [p] : null; } },
+      waypoints: (c, w) => { const p = freeRingPoint(w, FX, FZ, 3.4, 4.6); return p ? [p] : null; } },
     snowball.leader,
     { id: 'snowAngel', pose: 'angel', dur: [6, 10], micro: false, outdoor: true,
       weight: (c) => (c.daylight > 0.35 && c.pI < 0.85 ? (c.kid ? 1.8 : 0.9) : 0),

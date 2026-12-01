@@ -10,8 +10,13 @@ const glass = $('#glass');
 
 // ------------------------------------------------------------------ world
 const world = new World(glass);
+const RIG = new URLSearchParams(location.search).get('rig') === 'kenney';
+document.body.classList.toggle('box3d', false); // set properly once the theme lands (the rig may need a preload first)
+if (RIG) { world.rigMode = 'kenney'; await worldPreload(); }
 world.setTheme('winterbox');
 document.body.classList.toggle('box3d', !!world.theme.view); // the first theme event fires before onEvent is attached, so set page mode explicitly
+
+async function worldPreload() { const { preloadRigs } = await import('./kenneyrig.js'); await preloadRigs(); }
 // no pointer controls: the little people cannot be clicked, dragged or sent anywhere. They only respond to the environment.
 const sensors = new SensorHub();
 

@@ -121,8 +121,8 @@ export function buildWinterBox(world) {
   // ================================================================ placement constants
   const CX = -16.5, CZ = 0.0, CS = 1.75;                  // the home cabin (its door works)
   const TX = 14.2, TZ = -0.6, TS = 1.6;                   // christmas tree
-  const FX = -3.2, FZ = 4.0;                              // fire pit
-  const PX = -11.5, PZ = 3.4, P_RX = 3.3, P_RZ = 2.2;     // frozen pond (the skating section)
+  const FX = -3.2, FZ = 2.6;                              // fire pit
+  const PX = -11.5, PZ = 2.2, P_RX = 3.3, P_RZ = 2.2;     // frozen pond (the skating section)
   const SMX = 1.2, SMZ = 6.6;                             // current snow-person site
   const SHX = 17.5, SHZ = -8.2;                           // the old shed (it gets blown down and rebuilt)
 
@@ -228,7 +228,7 @@ export function buildWinterBox(world) {
   }
   const driftList = [];
   const drift = (x, z, rx, ry, rz, c = SNOW_BRIGHT) => { const d = ball(1, c, { ws: 24, hs: 12 }); d.scale.set(rx, ry, rz); d.position.set(x, -0.05, z); group.add(d); return d; };
-  [[-18.6, 8.2, 2.0, 0.44, 1.0], [19.4, 8.4, 2.1, 0.47, 1.0], [-19.4, -1.2, 1.2, 0.28, 1.0], [19.2, 2.4, 1.2, 0.3, 1.0], [-6.4, 8.3, 1.5, 0.24, 1.0], [8.6, 8.4, 1.4, 0.24, 1.0], [-1.2, -3.4, 2.4, 0.3, 1.0], [-11.0, 7.2, 1.3, 0.24, 0.9], [-6.8, -10.6, 1.6, 0.26, 1.1], [12.2, -11.4, 1.5, 0.24, 1.1], [-2.4, -13.8, 1.5, 0.25, 1.1], [11.0, -14.2, 1.5, 0.25, 1.1], [-16.6, -13.4, 1.3, 0.3, 1.9], [-17.0, 3.2, 1.1, 0.3, 1.6], [17.6, -13.0, 1.1, 0.3, 1.8], [17.8, -1.4, 1.0, 0.28, 1.6], [-17.4, -17.6, 1.2, 0.32, 1.9], [17.2, -17.8, 1.2, 0.32, 1.9]].forEach((a) => { drift(a[0], a[1], a[2], a[3], a[4], '#e4edf8'); driftList.push(a); });
+  [[-18.6, 8.2, 2.0, 0.44, 1.0], [19.4, 8.4, 2.1, 0.47, 1.0], [-19.4, -1.2, 1.2, 0.28, 1.0], [19.2, 2.4, 1.2, 0.3, 1.0], [-6.4, 8.3, 1.5, 0.24, 1.0], [8.6, 8.4, 1.4, 0.24, 1.0], [-1.6, -3.4, 2.2, 0.36, 1.0], [-11.0, 7.2, 1.3, 0.24, 0.9], [-6.8, -10.6, 1.6, 0.26, 1.1], [12.2, -11.4, 1.5, 0.24, 1.1], [-2.4, -13.8, 1.5, 0.25, 1.1], [11.0, -14.2, 1.5, 0.25, 1.1], [-16.6, -13.4, 1.3, 0.3, 1.9], [-17.0, 3.2, 1.1, 0.3, 1.6], [17.6, -13.0, 1.1, 0.3, 1.8], [17.8, -1.4, 1.0, 0.28, 1.6], [-17.4, -17.6, 1.2, 0.32, 1.9], [17.2, -17.8, 1.2, 0.32, 1.9]].forEach((a) => { drift(a[0], a[1], a[2], a[3], a[4], '#e4edf8'); driftList.push(a); });
 
   // ================================================================ fire pit, seats, lamps, snowman, props
   const fire = makeFire(); fire.group.position.set(FX, 0, FZ); fire.group.scale.setScalar(2.1); group.add(fire.group); updaters.push(fire.update);
@@ -391,7 +391,7 @@ export function buildWinterBox(world) {
   ];
 
   // where sky happenings are actually visible to this camera: on the back wall above the hills, or flying in front of the hills
-  const SKY = { wallY: [1.9, 3.4], flyZ: -20.5, flyY: [6.6, 7.6], auroraY: 2.9, auroraH: 3.0 };
+  const SKY = { wallY: [1.9, 3.4], flyZ: -20.5, flyY: [4.4, 5.2], auroraY: 2.9, auroraH: 3.0 };
   const happenings = makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W, OPEN_H, gates, SKY });
 
   return {

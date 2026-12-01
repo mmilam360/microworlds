@@ -144,7 +144,7 @@ export function makeSetPieces(o) {
     waypoints(c, w, ch, br) {
       const free = shedState.logs.filter((l) => l.userData.ob && !l.userData.by).sort((p, q) => Math.hypot(p.position.x - ch.x, p.position.z - ch.z) - Math.hypot(q.position.x - ch.x, q.position.z - ch.z));
       const lg = free[0]; if (!lg) return null;
-      lg.userData.by = ch; br.st.log = lg; br.st.holding = false;
+      lg.userData.by = ch; lg.userData.at = world.t; br.st.log = lg; br.st.holding = false;
       // walk to the log itself (loose logs are stepped over, not walls), then the drop-off in front of the shed
       const at = { x: lg.position.x, z: lg.position.z };
       return [{ ...at, tol: 0.5 }, dropOffAt(ch)];
@@ -175,6 +175,11 @@ export function makeSetPieces(o) {
   };
 
   const update = (dt, env) => {
+    // a claim that stalls (a log wedged against a tree, a walker who never arrives) is released so somebody else can take it
+    for (const lg of shedState.logs) if (lg.userData.by && lg.userData.ob && world.t - (lg.userData.at || 0) > 45) {
+      lg.userData.by = null; lg.userData.fails = (lg.userData.fails || 0) + 1;
+      if (lg.userData.fails >= 2) for (let k = 0; k < 24; k++) { const q = { x: shed.x + rnd(-2.2, 2.2), z: shed.z + 2.6 + rnd(0, 1.6) }; if (world.free(q)) { lg.position.set(q.x, 0.13, q.z); lg.userData.ob = { x: q.x, z: q.z }; lg.userData.fails = 0; break; } }
+    }
     if (shedState.anim === 'fall') { shedState.t += dt; const k = Math.min(1, shedState.t / 1.1), e = k * k * (3 - 2 * k) * (k < 0.85 ? 1 : 1); setTip(-1.22 * e); if (k >= 1) { shedState.anim = null; world.fx.puff(shed.x + 1.6, 0.3, shed.z, { color: '#ffffff', size: 0.4, grow: 2.4, life: 1.4, vy: 0.5, opacity: 0.8 }); } }
     else if (shedState.anim === 'rise') { shedState.t += dt; const k = Math.min(1, shedState.t / 1.8), e = 1 - (1 - k) ** 3; setTip(-1.22 * (1 - e)); if (k >= 1) { setTip(0); shedState.standing = true; shedState.nextBlow = world.t + 520 + rnd(0, 500); shedState.anim = null; } }
     else if (shedState.standing && world.t >= shedState.nextBlow) collapse();       // the wind takes it on a slow clock too, so a visitor sees it happen

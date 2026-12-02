@@ -1,6 +1,7 @@
 // World = renderer + isometric camera + lighting + time-of-day + weather + theme + cast.
 // It owns no sensors: main.js feeds it events (quake/gust/wave/lights/viewer) so the same world
 // runs from a webcam, from keyboard/UI triggers, or from real device sensors.
+import { MiniaturePost } from './post.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { THEMES } from './themes.js';
@@ -41,7 +42,7 @@ const SKY_OVERRIDES = {
 const BOOT_GRACE = 45;   // seconds of world time after opening during which a change of hour is taken at once, not walked into
 
 export class World {
-  constructor(container) {
+  constructor(container, opts = {}) {
     this.container = container;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -49,6 +50,8 @@ export class World {
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(r.domElement);
     r.domElement.style.display = 'block';
+    this.post = new MiniaturePost(r); if (opts.post != null) this.post.setLevel(+opts.post, true);         // ?post=0 plain, 1 blur only, 2 full
+    this._lastRender = performance.now();
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog('#dfe9f4', 400, 800);
@@ -254,7 +257,7 @@ export class World {
       let n = this.characters.filter(inBed).length;
       for (const c of pool) { if (n >= cap) break; if (!inBed(c) && c.brain.tuckIn()) n++; }
       for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask();      // bound for bed past the cap: carries on with the night
-    } else if (this.env.night < 0.4) for (const c of this.characters) if (inBed(c)) c.brain.exitHome();
+    } else if (this.env.night < 0.4) this.characters.filter(inBed).forEach((c, k) => this.later(k * 1.5 + Math.random() * 0.6, () => { if (inBed(c)) c.brain.exitHome(); }));   // staggered: one after another through the door
   }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
 
@@ -305,7 +308,7 @@ export class World {
   // ---------------------------------------------------------------- frame
   resize() {
     const w = this.container.clientWidth || 800, h = this.container.clientHeight || 600;
-    this.renderer.setSize(w, h, true);
+    this.renderer.setSize(w, h, true); this.post?.resize();
     const aspect = w / h;
     if (this.theme?.view) { // fit the whole bezel + a little wall into the canvas, whatever its aspect
       const v = this.theme.view, D = v.pos[2] - v.target[2];
@@ -461,7 +464,11 @@ export class World {
     fg.color.copy(bot); fg.near = lerp(fr.n0, fr.n1, fk); fg.far = lerp(fr.f0, fr.f1, fk);
   }
 
-  render() { this.renderer.render(this.scene, this.camera); }
+  render() {
+    const now = performance.now(), gap = now - this._lastRender; this._lastRender = now;
+    if (this.theme?.view && this.post && this.post.level > 0) { this.post.adapt(gap); this.post.render(this.scene, this.camera, this.theme, this.env.night, Math.min(0.1, gap / 1000)); }
+    else this.renderer.render(this.scene, this.camera);
+  }
 
   snapshot() {
     return {

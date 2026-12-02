@@ -3,6 +3,16 @@
 import * as THREE from 'three';
 import { rbox, ball, cyl, cone, pivot, mat, glowMat, glowSprite, rnd, clamp, lerp, damp } from './shapes.js';
 
+let _poolTex = null;
+/** A radial falloff with no visible rim: smooth-stepped stops so the edge is invisible, not a ring. */
+function firePoolTex() {
+  if (_poolTex) return _poolTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), grd = g.createRadialGradient(128, 128, 0, 128, 128, 126);
+  for (let i = 0; i <= 12; i++) { const u = i / 12, e = Math.pow(1 - u, 2.2) * (1 - u * u * u * 0.0); const edge = u > 0.7 ? Math.pow(1 - (u - 0.7) / 0.3, 2) : 1; grd.addColorStop(u, `rgba(255,255,255,${(e * edge).toFixed(4)})`); }
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  _poolTex = new THREE.CanvasTexture(c); _poolTex.colorSpace = THREE.SRGBColorSpace; return _poolTex;
+}
+
 export function makeFire() {
   const group = new THREE.Group();
   for (let i = 0; i < 9; i++) {
@@ -23,7 +33,12 @@ export function makeFire() {
   for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2 + 1; addTongue(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0.58 + i * 0.1, 0.13, 1, 0.1); }  // middle orange
   addTongue(0, 0, 0.5, 0.1, 2, 0.05);                                                                                                                  // inner yellow core
   const light = new THREE.PointLight('#ff9a4a', 0, 11, 1.4); light.position.y = 0.8; group.add(light);
-  const halo = glowSprite('#ff8a3a', 4.6); halo.position.y = 0.6; group.add(halo);
+  // The glow is two things, never one big sprite: a BILLBOARD sprite whose lower half sinks below the snow is cut off by the
+  // ground and draws a dead-straight line across the light. So: a pool of light lying ON the snow (flat, can never be cut)
+  // plus a small halo around the flames that stays entirely above the ground.
+  const halo = glowSprite('#ff8a3a', 1.7); halo.position.y = 0.98; group.add(halo);
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 7.6), new THREE.MeshBasicMaterial({ map: firePoolTex(), color: '#ff9a4a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  pool.rotation.x = -Math.PI / 2; pool.position.y = 0.058; pool.renderOrder = 3; pool.castShadow = false; group.add(pool);
   let level = 1, blown = 0, t = Math.random() * 10;
   const api = {
     group, light,
@@ -45,7 +60,9 @@ export function makeFire() {
         f.visible = level > 0.02;
       });
       const fl = 0.88 + Math.sin(t * 23) * 0.06 + Math.sin(t * 11) * 0.06;
-      light.intensity = level * size * (6 + env.night * 20) * fl; halo.material.opacity = level * size * (0.16 + env.night * 0.8) * fl; // a faint warm bloom by day, a real glow at night
+      light.intensity = level * size * (6 + env.night * 20) * fl;
+      halo.material.opacity = level * size * (0.22 + env.night * 0.7) * fl;                    // the flame's own halo
+      pool.material.opacity = level * size * (0.12 + env.night * 0.62) * fl; pool.scale.setScalar(0.8 + 0.2 * clamp(api.fuel, 0, 1)); // firelight on the snow: faint by day, a real pool at night
     },
   };
   return api;

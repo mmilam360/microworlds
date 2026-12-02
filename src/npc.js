@@ -14,6 +14,7 @@ const wp = (ch) => ({ x: ch.root.position.x, z: ch.root.position.z });
 export function available(ch) {
   const b = ch.brain;
   if (ch.hidden || ch.dragged || b.state === 'react' || b.state === 'hidden' || b.partner) return false;
+  if (b.task?.errand || b.task?.noAbort || b.cargo || ch.item) return false;                 // someone mid-errand, or with their hands full, is never drafted into a game
   if (b.state === 'idle') return true;
   if (b.state === 'travel' && b.task && (b.task.id === 'wander' || b.task.id === 'arrive') && !b.cmd) return true;
   return false;

@@ -125,7 +125,7 @@ export function makeSetPieces(o) {
 
   const collapse = () => {
     if (!shedState.standing || shedState.anim) return;
-    shedState.standing = false; shedState.placed = 0; shedState.t = 0; shedState.anim = 'fall';
+    shedState.standing = false; shedState.placed = 0; shedState.t = 0; shedState.anim = 'fall'; shedState.downAt = world.t;
     scatterLogs();
     for (let i = 0; i < 14; i++) world.fx.puff(shed.x + rnd(-1.6, 1.6), rnd(0.2, 1.6), shed.z + rnd(-1, 1.8), { color: '#f4f8fc', size: 0.32, grow: 2.3, life: 1.7, vy: 0.5, opacity: 0.85, gravity: 0.4 });
     for (const c of world.characters.filter((x) => !x.hidden).sort((p, q) => Math.hypot(p.x - shed.x, p.z - shed.z) - Math.hypot(q.x - shed.x, q.z - shed.z)).slice(0, 3)) c.brain.reactTo('notice', { toward: { x: shed.x, z: shed.z } });
@@ -140,7 +140,8 @@ export function makeSetPieces(o) {
 
   const rebuild = {
     id: 'rebuild', errand: true, noAbort: true, stormProof: true, pose: 'crouch', travelPose: 'carry', dur: [1.0, 1.4], outdoor: true, micro: false,
-    weight: (c) => (!shedState.standing && !shedState.anim && shedState.logs.some((l) => l.userData.ob && !l.userData.by) && c.daylight > 0.15 && !c.ch.skatesOn ? 11 : 0),
+    // a shed lying in the snow gets harder to ignore the longer it stays there: a snowball fight or a long chat can delay the job, never starve it
+    weight: (c) => (!shedState.standing && !shedState.anim && shedState.logs.some((l) => l.userData.ob && !l.userData.by) && c.daylight > 0.15 && !c.ch.skatesOn ? 11 + Math.min(60, Math.max(0, world.t - (shedState.downAt ?? world.t) - 40) * 0.35) : 0),
     waypoints(c, w, ch, br) {
       const free = shedState.logs.filter((l) => l.userData.ob && !l.userData.by).sort((p, q) => Math.hypot(p.position.x - ch.x, p.position.z - ch.z) - Math.hypot(q.position.x - ch.x, q.position.z - ch.z));
       const lg = free[0]; if (!lg) return null;

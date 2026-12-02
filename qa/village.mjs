@@ -67,7 +67,7 @@ report.soak = await page.evaluate(() => {
       if (d < need * 0.85) { nowOver.add(a.name + '|' + c.name); overlapTicks++; if (d < need * 0.55 && worst.length < 10) worst.push(`WORST ${a.name}(${a.brain.state}/${a.brain.task?.id}) x ${c.name}(${c.brain.state}/${c.brain.task?.id}) d=${d.toFixed(2)} need=${need.toFixed(2)} at ${a.root.position.x.toFixed(1)},${a.root.position.z.toFixed(1)} t=${t.toFixed(0)}`); if (overlaps.length < 6) overlaps.push(`${a.name}(${a.brain.state}/${a.brain.task?.id}) x ${c.name}(${c.brain.state}/${c.brain.task?.id}) d=${d.toFixed(2)} need=${need.toFixed(2)} at ${a.root.position.x.toFixed(1)},${a.root.position.z.toFixed(1)}`); }
     }
     for (const k of nowOver) { const n = (runs.get(k) || 0) + 1; runs.set(k, n); if (n > maxRun) { maxRun = n; maxRunWho = k; }
-      if (n === 20 && worst.length < 14) { const [A, B] = k.split('|').map((nm) => w.characters.find((c) => c.name === nm)); const f = (c) => `${c.name}(${c.brain.state}/${c.brain.task?.id}/wpi${c.brain.wpi}/${c.brain.wps?.length}/stuck${(c.brain.stuckT || 0).toFixed(1)} ${c.root.position.x.toFixed(1)},${c.root.position.z.toFixed(1)} -> ${c.brain.wps?.[c.brain.wpi] ? c.brain.wps[c.brain.wpi].x.toFixed(1) + ',' + c.brain.wps[c.brain.wpi].z.toFixed(1) : '-'} hid${c.hidden ? 1 : 0})`; worst.push('STACKED2s ' + f(A) + ' x ' + f(B)); } }
+      if (n === 14 && worst.length < 14) { const [A, B] = k.split('|').map((nm) => w.characters.find((c) => c.name === nm)); const f = (c) => `${c.name}(${c.brain.state}/${c.brain.task?.id}/wpi${c.brain.wpi}/${c.brain.wps?.length}/stuck${(c.brain.stuckT || 0).toFixed(1)} ${c.root.position.x.toFixed(1)},${c.root.position.z.toFixed(1)} -> ${c.brain.wps?.[c.brain.wpi] ? c.brain.wps[c.brain.wpi].x.toFixed(1) + ',' + c.brain.wps[c.brain.wpi].z.toFixed(1) : '-'} hid${c.hidden ? 1 : 0})`; worst.push('STACKED2s ' + f(A) + ' x ' + f(B)); } }
     for (const k of [...runs.keys()]) if (!nowOver.has(k)) runs.delete(k);
     const dead = S.fuel <= 0.1; if (dead && !wasDead) fireDied++; if (!dead && wasDead) fireRelit++; wasDead = dead;
     maxLogs = Math.max(maxLogs, V.logs); minLogs = Math.min(minLogs, V.logs);
@@ -121,6 +121,7 @@ assert.ok(report.gather.logsAfter >= 3, `the pile did not grow (${report.gather.
 report.deliver = await page.evaluate(() => {
   const mw = window.__mw, w = mw.world, vil = w.theme.props.village, S = vil.state, cabin = w.theme.props.cabin;
   const out = [];
+  w.director.nextEventIn = 1e9;                                     // a random gust mid-walk would end the errand and read as a broken pickup
   for (const roll of [0.55, 0.2, 0.9]) {                            // dest roll: <0.4 cabin, <0.75 tree, else person
     const ch = w.characters[0], other = w.characters[5]; window.__iso([ch, other]);
     other.brain.begin(w.theme.tasks.find((t) => t.id === 'decorate'));
@@ -200,6 +201,8 @@ report.shed = await page.evaluate(() => {
   const mw = window.__mw, w = mw.world, sp = w.theme.props.setpieces, st = sp.state;
   w.director.nextEventIn = 1e9; w.setTimeMode('day');
   for (const o of w.characters) { o.brain.endTask?.(); o.hidden = false; o.root.visible = true; o.brain.frozen = false; o.brain.state = 'idle'; o.brain.timer = 0.3; o.brain.hiddenKind = null; }
+  st.nextBlow = 1e9;                                                         // no natural blow-down while the fixture is being set up
+  for (let t0 = 0; t0 < 600 && (!st.standing || st.anim); t0 += 0.5) mw.advance(0.5);   // a long soak may have left a rebuild half done: let it finish, THEN knock it down ourselves
   mw.advance(2); const carried0 = st.carried;
   sp.poke.collapse(); mw.advance(0.6); const tiltMid = Math.abs(st.tip); mw.advance(1.5);
   const down = !st.standing && Math.abs(st.tip) > 1.0; let twoHand = 0, helpers = new Set(), t = 0;
@@ -256,7 +259,7 @@ report.evolve = await page.evaluate(() => {
   for (let attempt = 0; attempt < 3 && !planted; attempt++) {               // half-size villagers take a while; retries allowed
     ch.brain.endTask?.(); ch.brain.state = 'idle'; ch.brain.timer = 0.2; mw.advance(1);
     ok = ch.brain.begin(w.theme.tasks.find((t) => t.id === 'plantSapling')) || ok;
-    for (let t = 0; t < 130; t += 0.05) { mw.advance(0.05); if (ch.item) carried = true; if (V.saplings[idx]?.planted && !planted) planted = true; if (!ch.brain.task && ch.brain.state === 'idle' && t > 3) break; }
+    for (let t = 0; t < 130; t += 0.05) { mw.advance(0.05); if (ch.item) carried = true; if (evo.plantedCount() > before && !planted) planted = true;   /* a tree really stands where there was none (which ledger slot the errand picked is its own business) */ if (!ch.brain.task && ch.brain.state === 'idle' && t > 3) break; }
   }
   mw.advance(4);
   const afterPlanted = evo.plantedCount();

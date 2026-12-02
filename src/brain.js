@@ -39,7 +39,8 @@ export class Brain {
   // ---- decisions ----------------------------------------------------------------------
   choose() {
     const w = this.w, c = this.ctx(), pool = [];
-    if (this.revenge && this.revenge.until > w.t) {
+    const shed = w.theme.props?.setpieces?.state, shedUrgent = !!shed && !shed.standing && w.t - (shed.downAt ?? w.t) > 90;   // a long-fallen shed outranks settling a snowball score
+    if (this.revenge && this.revenge.until > w.t && !shedUrgent) {
       const t = w.theme.tasks.find((x) => x.id === 'snowball');
       if (t && this.revenge.who && !this.revenge.who.hidden) { this.forceTarget = this.revenge.who; this.revenge = null; return t; }
     }
@@ -212,8 +213,10 @@ export class Brain {
   exitHome() {
     const ch = this.ch, h = this.w.theme.spots.home[0];
     ch.hidden = false; ch.root.visible = true;
-    const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1]];
-    const o = offs.find(([ox, oz]) => !this.w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - (h.x + ox), c.root.position.z - (h.z + oz)) < 0.95)) || offs[0];
+    // the first free spot on the porch, then a ring around it: however many come out at once, nobody appears inside anyone
+    const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1], [0.8, 1.9], [-0.8, 1.9], [2.2, 0.4], [-2.2, 0.4], [1.9, 1.9], [-1.9, 1.9], [0, 2.6]];
+    const clear = ([ox, oz], r) => !this.w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - (h.x + ox), c.root.position.z - (h.z + oz)) < r) && this.w.free({ x: h.x + ox, z: h.z + oz });
+    const o = offs.find((q) => clear(q, 0.95)) || offs.find((q) => clear(q, 0.6)) || offs[0];
     ch.root.position.set(h.x + o[0], 0, h.z + o[1]); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
     this.task = null; this.w.release(ch); this.state = 'idle'; this.timer = rnd(0.5, 3); this.hiddenKind = null;
     this.w.theme.onExitHome?.(ch);
@@ -378,10 +381,17 @@ export class Brain {
     const myR = this.radius(); let px = 0, pz = 0;
     for (const c of w.characters) {
       if (c === ch || c.hidden || c.dragged) continue;
-      if (c.moving && c.brain.state === 'travel') continue;               // a walker passing is the one who steers around me (and the hard floor keeps bodies apart): never shove a standing person along ahead of them
-      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.95;
+      const walking = c.moving && c.brain.state === 'travel';
+      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * (walking ? 1.5 : 0.95);   // someone walking at me: I make room a little earlier
       if (d >= min) continue;
       const k = (min - d) / min;
+      if (walking) {                                                      // step ASIDE across their path - never along it (a walker used to herd a standing person ahead of them for a minute)
+        const fx = Math.sin(c.root.rotation.y), fz = Math.cos(c.root.rotation.y), along = ox * fx + oz * fz;
+        if (along < -0.25) continue;                                      // they have already passed me
+        let sx = ox - along * fx, sz = oz - along * fz, sl = Math.hypot(sx, sz);
+        if (sl < 0.05) { const side = (this.sepSide ??= Math.random() < 0.5 ? -1 : 1); sx = -fz * side; sz = fx * side; sl = 1; }
+        px += (sx / sl) * k * 1.6; pz += (sz / sl) * k * 1.6; continue;
+      }
       if (d < 1e-4) { this.sepA = this.sepA ?? Math.random() * 6.28; px += Math.cos(this.sepA); pz += Math.sin(this.sepA); } else { px += (ox / d) * k; pz += (oz / d) * k; }
     }
     if (px || pz) { p.x += px * dt * 1.6; p.z += pz * dt * 1.6; w.resolve(p, 0.2); this.overlapT = (this.overlapT || 0) + dt; } else this.overlapT = 0;
@@ -414,7 +424,9 @@ export class Brain {
       const t = this.task;
       this.timer -= dt;
       if (this.hiddenKind === 'offstage') { if (this.timer <= 0 || w.env.night > 0.7) this.comeBack(); return; }
-      if (t?.sleep ? w.env.night < 0.4 : this.timer <= 0) this.exitHome();
+      if (t?.sleep) {                                                          // morning is not a stampede: each sleeper gets up in their own time
+        if (w.env.night < 0.4) { this.wakeAt ??= w.t + rnd(0, 22); if (w.t >= this.wakeAt) { this.wakeAt = null; this.exitHome(); } } else this.wakeAt = null;
+      } else if (this.timer <= 0) this.exitHome();
       return;
     }
 

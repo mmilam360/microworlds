@@ -176,6 +176,16 @@ export function makeSetPieces(o) {
   };
 
   const update = (dt, env) => {
+    // a claim whose owner is gone (went indoors for the night with it, was drafted away, was pulled offstage) is released and the
+    // log is put back down where the shed's village side is open - a rebuild must never stall on one orphaned log
+    for (const lg of shedState.logs) {
+      const by = lg.userData.by; if (!by || world.t - (lg.userData.at || 0) < 4) continue;
+      const gone = by.hidden || (by.brain.task?.id !== 'rebuild' && by.item !== lg);
+      if (!gone) continue;
+      if (by.item === lg) by.holdItem(null);
+      lg.userData.by = null;
+      if (!lg.userData.ob) for (let k = 0; k < 24; k++) { const q = { x: shed.x + rnd(-2.2, 2.2), z: shed.z + 2.6 + rnd(0, 1.6) }; if (world.free(q)) { putDown(lg, q.x, q.z); break; } }
+    }
     // a claim that stalls (a log wedged against a tree, a walker who never arrives) is released so somebody else can take it
     for (const lg of shedState.logs) if (lg.userData.by && lg.userData.ob && world.t - (lg.userData.at || 0) > 45) {
       lg.userData.by = null; lg.userData.fails = (lg.userData.fails || 0) + 1;

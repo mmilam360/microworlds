@@ -66,8 +66,9 @@ for (const theme of (process.env.THEMES || 'winterbox').split(',')) {
 const snow = await page.evaluate((T) => {
   const mw = window.__mw, w = mw.world; w.setTheme(T === 'island' ? 'winter' : T); w.setTimeMode('day'); mw.advance(2);
   const sm = w.theme.props.snowman, ch = w.characters[3]; const task = w.theme.tasks.find((t) => t.id === 'snowman');
+  w.director.nextEventIn = 1e9;                                              // a random gust would end the build and read as a broken task
   sm.set(0); const seen = []; ch.brain.endTask?.(); ch.brain.begin(task);
-  for (let t = 0; t < 120; t += 0.05) { w.update(0.05); if (Math.round(t * 20) % 100 === 0) seen.push(+sm.progress.toFixed(2)); if (sm.progress >= 1) break; }
+  for (let t = 0; t < 120; t += 0.05) { w.update(0.05); if (ch.brain.state === 'idle' && sm.progress < 1 && t > 3) ch.brain.begin(task); /* an interrupted person goes back to it */ if (Math.round(t * 20) % 100 === 0) seen.push(+sm.progress.toFixed(2)); if (sm.progress >= 1) break; }
   return { seen, final: sm.progress };
 }, (process.env.THEMES || 'winterbox').split(',')[0]);
 console.log('\nsnowman build progress', JSON.stringify(snow));

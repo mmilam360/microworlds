@@ -23,7 +23,7 @@ export function makeSetPieces(o) {
 
   const skateGear = {
     id: 'skateGear', spot: 'skateBench', pose: 'sit', dur: [3.2, 4.2], indoor: false, micro: false,
-    weight: (c) => (c.daylight > 0.3 && c.pI < 0.65 && !c.ch.skatesOn && skatePairs.free > 0 && skating() < 3 ? 2.4 + (c.kid ? 1.2 : 0) : 0),
+    weight: (c) => (c.pI < 0.65 && !c.ch.skatesOn && skatePairs.free > 0 && skating() < 3 ? (c.daylight > 0.3 ? 2.4 : 1.4) + (c.kid ? 1.2 : 0) : 0),   // the lit rink is open after dark
     enter(ch, w, br) { br.st.t = 0; ch.holdItem(skateItem(), 'both'); },
     update(dt, ch, w, br) {
       br.st.t += dt;

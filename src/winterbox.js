@@ -442,7 +442,7 @@ export function buildWinterBox(world) {
     greetViewer,
     chopWood,
     stargaze,
-    { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.8 + c.nightness * 2 + (c.ch.nightOwl ? 12 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
+    { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.8 + c.nightness * 3.4 + (c.ch.nightOwl ? 12 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => (2.4 + c.nightness * 2 + (c.ch.nightOwl ? 12 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'snowman', spot: 'snowman', pose: 'crouch', dur: [14, 24], outdoor: true,
       weight: (c) => (c.daylight > 0.4 && snowman.progress > 0.05 && snowman.progress < 1 && c.pI < 0.85 && !c.ch.skatesOn ? (c.kid ? 4.5 : 1.6) : 0), // only once somebody has rolled a base

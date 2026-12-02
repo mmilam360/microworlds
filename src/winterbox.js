@@ -284,6 +284,29 @@ export function buildWinterBox(world) {
   for (const p of pines) ao(p.group.position.x, p.group.position.z, 2.4, 2.0, 0.5);
   for (const d of driftList) ao(d[0], d[1] + d[4] * 0.25, d[2] * 2.3, d[4] * 2.1, 0.32);   // drifts read as mounds: a soft shadow on their lee side
 
+  // ================================================================ light on the snow: cloud shadows drifting over it, and sparkle
+  {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
+    for (let i = 0; i < 16; i++) { const x = rnd(0, 256), y = rnd(14, 114), r = rnd(22, 44), gr = g.createRadialGradient(x, y, 2, x, y, r); gr.addColorStop(0, 'rgba(0,0,0,0.85)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr;
+      for (const dx of [-256, 0, 256]) { g.save(); g.translate(dx, 0); g.fillRect(x - r, y - r, r * 2, r * 2); g.restore(); } }    // wraps, so it can scroll forever
+    const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(1, 1);
+    const cs = new THREE.Mesh(new THREE.PlaneGeometry(76, 38), new THREE.MeshBasicMaterial({ map: tex, color: '#1d2744', transparent: true, depthWrite: false, fog: false, opacity: 0 }));
+    cs.rotation.x = -Math.PI / 2; cs.position.set(0, 0.054, -7); cs.renderOrder = 2; cs.userData.cloudShadow = true; group.add(cs);
+    updaters.push((dt, env) => { tex.offset.x = (tex.offset.x + dt * 0.0035 * (0.35 + env.wind) * (env.windDir ?? 1) + 1) % 1; cs.material.opacity = clamp(env.clouds, 0, 1) * (1 - env.night) * (1 - 0.6 * (env.precipI || 0)) * 0.26; });
+    // sparkle: a few hundred points of snow catching the sun (or the moon), each on its own twinkle
+    const N = 160, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), ph = new Float32Array(N);
+    for (let i = 0; i < N; i++) { pos[i * 3] = rnd(-20.5, 20.5); pos[i * 3 + 1] = 0.07 + rnd(0, 0.02); pos[i * 3 + 2] = rnd(-10.5, 8.2); ph[i] = rnd(0, 6.28); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const sc = document.createElement('canvas'); sc.width = sc.height = 32; const sg = sc.getContext('2d'), sgr = sg.createRadialGradient(16, 16, 0, 16, 16, 15); sgr.addColorStop(0, 'rgba(255,255,255,1)'); sgr.addColorStop(0.3, 'rgba(255,255,255,0.5)'); sgr.addColorStop(1, 'rgba(255,255,255,0)'); sg.fillStyle = sgr; sg.fillRect(0, 0, 32, 32);
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.11, map: new THREE.CanvasTexture(sc), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    pts.renderOrder = 4; pts.userData.sparkle = true; group.add(pts); let st = 0;
+    updaters.push((dt, env) => {
+      st += dt; const night = env.night, k = (1 - night) * (1 - clamp(env.clouds, 0, 1) * 0.65) * (1 - (env.precipI || 0)) * 0.95 + night * 0.28;      // a bright low sun makes it glitter; overcast and snowfall do not
+      for (let i = 0; i < N; i++) { const tw = Math.pow(Math.max(0, Math.sin(st * (1.1 + (i % 7) * 0.22) + ph[i])), 14) * k; col[i * 3] = tw * (1 - night * 0.45); col[i * 3 + 1] = tw * (1 - night * 0.25); col[i * 3 + 2] = tw; }
+      geo.attributes.color.needsUpdate = true;
+    });
+  }
+
   // ================================================================ smoke + sky animation
   let smokeT = 0;
   updaters.push((dt, env) => {
@@ -520,6 +543,7 @@ export function buildWinterBox(world) {
     },
     // ---- camera: flatter than before, so we see the PEOPLE (their fronts and sides), not the tops of their heads ----
     view: { pos: [0, 40.0, 80.0], target: [0, 4.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, fit: 'width', minAspect: 1.25 },
+    stageZone: { x0: -17, x1: 17, z0: -3.5, z1: 7 },   // where villagers are biggest and sharpest: the scene director keeps moments going here
     sleepCap: 6,           // at most this many are ever in bed (or heading there): the rest keep the night shift going
     charScale: 0.68, toneMapping: 'neutral',   // the world doubles around them: same frame, half-size villagers
     fxVolume: { x0: -WORLD_W / 2 + 1, x1: WORLD_W / 2 - 1, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },

@@ -5,7 +5,7 @@ import { rbox, ball, cyl, cone, pivot, mat, glowMat, glowSprite, rnd, clamp, ler
 
 let _poolTex = null;
 /** A radial falloff with no visible rim: smooth-stepped stops so the edge is invisible, not a ring. */
-function firePoolTex() {
+export function firePoolTex() {
   if (_poolTex) return _poolTex;
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), grd = g.createRadialGradient(128, 128, 0, 128, 128, 126);
   for (let i = 0; i <= 12; i++) { const u = i / 12, e = Math.pow(1 - u, 2.2) * (1 - u * u * u * 0.0); const edge = u > 0.7 ? Math.pow(1 - (u - 0.7) / 0.3, 2) : 1; grd.addColorStop(u, `rgba(255,255,255,${(e * edge).toFixed(4)})`); }
@@ -229,6 +229,9 @@ export function makeLamp(color = '#ffd27a') {
   const bulb = ball(0.13, color, { material: bulbMat }); bulb.position.y = 1.7; bulb.castShadow = false; g.add(bulb);
   const cap = cone(0.19, 0.12, '#3a3d46', 10); cap.position.y = 1.88; g.add(cap);
   const light = new THREE.PointLight(color, 0, 8, 1.4); light.position.y = 1.65; g.add(light);
-  const halo = glowSprite(color, 2.4); halo.position.y = 1.7; g.add(halo);
-  return { group: g, update(dt, env) { const n = env.night; bulbMat.emissiveIntensity = 0.2 + n * 3; light.intensity = n * 10; halo.material.opacity = n * 0.8; } };
+  const halo = glowSprite(color, 1.1); halo.position.y = 1.7; g.add(halo);
+  // the light it throws on the snow: a flat pool lying ON the ground (a sprite there would be cut off by the floor in a straight line)
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.MeshBasicMaterial({ map: firePoolTex(), color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  pool.rotation.x = -Math.PI / 2; pool.position.y = 0.056; pool.renderOrder = 3; pool.castShadow = false; pool.userData.lampPool = true; g.add(pool);
+  return { group: g, update(dt, env) { const n = env.night; bulbMat.emissiveIntensity = 0.2 + n * 3; light.intensity = n * 10; halo.material.opacity = n * 0.8; pool.material.opacity = Math.max(0, n - 0.1) * 0.62; } };
 }

@@ -2,6 +2,7 @@
 // It owns no sensors: main.js feeds it events (quake/gust/wave/lights/viewer) so the same world
 // runs from a webcam, from keyboard/UI triggers, or from real device sensors.
 import { MiniaturePost } from './post.js';
+import { Stage } from './stage.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { THEMES } from './themes.js';
@@ -52,6 +53,7 @@ export class World {
     r.domElement.style.display = 'block';
     this.post = new MiniaturePost(r); if (opts.post != null) this.post.setLevel(+opts.post, true);         // ?post=0 plain, 1 blur only, 2 full
     this._lastRender = performance.now();
+    this.stage = new Stage(this, { on: opts.stage !== '0' && opts.stage !== 0 });                       // ?stage=0 switches the scene director off (QA baseline)
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog('#dfe9f4', 400, 800);
@@ -352,6 +354,19 @@ export class World {
     w.fog = damp(w.fog, tg.fog, 1.4, dt); w.clouds = damp(w.clouds, tg.clouds, 1.6, dt); w.wind = damp(w.wind, tg.wind, 1.2, dt); w.thunder = tg.thunder;
     if (this._later?.length) { for (let i = this._later.length - 1; i >= 0; i--) { const j = this._later[i]; j.t -= dt; if (j.t <= 0) { this._later.splice(i, 1); j.fn(); } } }
     this.gustVal = Math.max(0, this.gustVal - dt * 0.38);
+    this.stage.update(dt);
+    // breath: in the cold a standing or strolling villager breathes out a little cloud now and then
+    this._breathT = (this._breathT ?? 0) - dt;
+    if (this._breathT <= 0) {
+      this._breathT = 0.3 + Math.random() * 0.4;
+      const cold = this.tempC != null ? this.tempC < 6 : (this.theme?.id === 'winterbox');
+      const c = cold ? this.characters[(Math.random() * this.characters.length) | 0] : null;
+      if (c && !c.hidden && !c.hatFlying && c.j?.head && c.brain.state !== 'react') {
+        const v = c.j.head.getWorldPosition(this._bp || (this._bp = new THREE.Vector3())), yaw = c.root.rotation.y;
+        this.fx.puff(v.x + Math.sin(yaw) * 0.16, v.y - 0.02, v.z + Math.cos(yaw) * 0.16, { color: '#ffffff', size: 0.075, grow: 1.1, life: 1.1, vx: Math.sin(yaw) * 0.12, vz: Math.cos(yaw) * 0.12, vy: 0.2, opacity: 0.3, gravity: -0.05 });
+        this.breaths = (this.breaths || 0) + 1;
+      }
+    }
     this.director.update(dt, { night: env.night, daylight: 1 - env.night, cold: this.tempC != null ? this.tempC < 3 : true, precip: env.precipKind, lively: env.lively, overcast: env.overcast });
     const pmap = this.theme.precipMap;
     env.precipKind = w.intensity < 0.03 ? 'none' : (pmap[w.precip] || w.precip); env.precipI = w.intensity;

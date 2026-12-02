@@ -14,7 +14,7 @@ const DEV = params.has('dev'), SENSORS = params.get('sensors') !== '0', LIVE = p
 const glass = document.querySelector('#glass');
 
 // ------------------------------------------------------------------ world
-const world = new World(glass, { post: params.get('post') });
+const world = new World(glass, { post: params.get('post'), stage: params.get('stage') });
 if (RIG === 'kaykit') {
   try { const { preloadKaykit } = await import('./kaykitrig.js'); await preloadKaykit(); world.rigMode = 'kaykit'; }
   catch (e) { console.warn('[microworlds] kaykit rig unavailable:', e); }

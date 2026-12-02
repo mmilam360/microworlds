@@ -8,6 +8,18 @@ import { clone as skeletonClone } from '../vendor/three/examples/jsm/utils/Skele
 import { Character } from './characters.js';
 import { blobShadow, ball, cyl, cone, rbox, clamp, wrapAngle } from './shapes.js';
 
+// A thin dark shell around every body (inverted hull, pushed out along the normals BEFORE skinning so it follows every pose):
+// at 20-40 px tall a villager otherwise melts into pale snow. ?outline=0 turns it off (QA baseline).
+const OUTLINE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('outline') !== '0';
+let _outlineMat = null;
+function outlineMaterial() {
+  if (_outlineMat) return _outlineMat;
+  const m = new THREE.MeshBasicMaterial({ color: '#232b45', side: THREE.BackSide, transparent: true, opacity: 0.88, fog: true });
+  m.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(normal) * 0.065;'); };
+  return (_outlineMat = m);
+}
+
+const OUT_DAY = new THREE.Color('#232b45'), OUT_NIGHT = new THREE.Color('#aebfee');   // dark line against snow by day; a pale moonlit rim against dark snow at night
 export const KAYKIT_MODELS = ['Barbarian', 'Knight', 'Mage', 'Rogue', 'Rogue_Hooded'];
 
 // which hero plays which villager (tint keeps them readable as different people)
@@ -125,9 +137,19 @@ export class KayKitCharacter extends Character {
     const BODY = /_(Arm|Body|Head|Leg|Cape)/, HEADGEAR = /_(Hat|Helmet)$/;
     const ownHat = !!this.outfit?.hat?.type;
     this.model.traverse((o) => { if (o.isMesh && !(BODY.test(o.name || '') || (!ownHat && HEADGEAR.test(o.name || '')))) o.visible = false; });
+    if (OUTLINE_ON) {
+      const shells = [];
+      this.model.traverse((o) => { if (o.isSkinnedMesh && o.visible && !o.userData.outline) shells.push(o); });
+      for (const o of shells) {
+        const h = new THREE.SkinnedMesh(o.geometry, outlineMaterial()); h.bind(o.skeleton, o.bindMatrix);
+        h.position.copy(o.position); h.quaternion.copy(o.quaternion); h.scale.copy(o.scale);
+        h.castShadow = false; h.receiveShadow = false; h.frustumCulled = false; h.userData.outline = true; h.renderOrder = -1;
+        o.parent.add(h);
+      }
+    }
     // tint the hero toward their winter outfit (kept close to white so shading stays)
     const tint = new THREE.Color(cast.tint).lerp(new THREE.Color('#ffffff'), 0.55);
-    this.model.traverse((o) => { if (o.isMesh && o.material) { o.material = o.material.clone(); o.material.color = tint; } });
+    this.model.traverse((o) => { if (o.isMesh && o.material && !o.userData.outline) { o.material = o.material.clone(); o.material.color = tint; } });
     this.stride = src.stride;
     this.bones = {
       head: this.model.getObjectByName('head'), chest: this.model.getObjectByName('chest'),
@@ -263,6 +285,7 @@ export class KayKitCharacter extends Character {
     if (this._last && dt > 0) { const inst = Math.hypot(p.x - this._last.x, p.z - this._last.z) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
     this._last = { x: p.x, z: p.z };
 
+    if (_outlineMat && this.brain?.w) { const n = this.brain.w.env.night; _outlineMat.color.lerpColors(OUT_DAY, OUT_NIGHT, Math.min(1, Math.max(0, (n - 0.25) / 0.5))); _outlineMat.opacity = 0.88 - 0.2 * n; }
     const reacting = this.brain?.state === 'react';
     const walking = this.vel > 0.12 && !this.hidden && !reacting;          // a reaction wins over being shoved along
     const scaleW = this.model.scale.x * this.baseScale;
@@ -320,7 +343,7 @@ function headBox(model, headBone) {
   model.updateWorldMatrix(true, true);
   const box = new THREE.Box3(), v = new THREE.Vector3();
   model.traverse((o) => {
-    if (!o.isSkinnedMesh || !o.visible) return;                         // a hidden helmet must not size the hat
+    if (!o.isSkinnedMesh || !o.visible || o.userData.outline) return;   // a hidden helmet (or an outline shell) must not size the hat
     const idx = o.skeleton.bones.indexOf(headBone); if (idx < 0) return;
     const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
     for (let i = 0; i < si.count; i++) {

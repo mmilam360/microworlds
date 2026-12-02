@@ -67,7 +67,7 @@ void main() {
 
 export class MiniaturePost {
   constructor(renderer, opts = {}) {
-    this.r = renderer; this.level = 2; this.forced = false; this.cfg = { focusPad: 0.02, falloff: 0.2, maxBlur: 6.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts };
+    this.r = renderer; this.level = 2; this.forced = false; this.cfg = { focusPad: 0.02, falloff: 0.24, maxBlur: 5.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts };
     this.ok = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
     this.focus = [0.2, 0.7]; this.dirty = true; this.slow = 0; this.t = 0;
     if (!this.ok) { this.level = 0; return; }

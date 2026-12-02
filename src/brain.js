@@ -50,6 +50,7 @@ export class Brain {
       let wt = t.weight(c, w);
       if (wt <= 0) continue;
       if (w.director && !t.sleep && !t.hide) wt *= w.director.weightFactor(this.ch, t);
+      if (w.stage) wt *= w.stage.factor(this.ch, t);
       if (t.id === this.lastTask) wt *= 0.25;
       if (t.spot && !w.hasFree(t.spot)) continue;
       pool.push([t, wt]);

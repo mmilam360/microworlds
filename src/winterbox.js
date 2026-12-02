@@ -16,6 +16,9 @@ import LIBRARY from './activities-data.js';
 import { compileActivity } from './activities.js';
 
 const OPEN_W = 44, OPEN_H = 17, FRONT_Z = 9, BACK_Z = -34;
+// Scenery apron outside the walkable box: the camera fits the full width, so perspective reveals a wedge of land beside
+// the far half of the box and a strip of snow in front. It is dressed like the rest of the world and nobody walks there.
+const APRON = 12, FRONT_APRON = 12, WORLD_W = OPEN_W + 2 * APRON;
 const DEG = Math.PI / 180;
 const ring = (cx, cz, r, aDeg) => ({ x: cx + Math.cos(aDeg * DEG) * r, z: cz + Math.sin(aDeg * DEG) * r });
 const freeRingPoint = (w, cx, cz, r0, r1) => { for (let i = 0; i < 16; i++) { const p = ring(cx, cz, rnd(r0, r1), rnd(0, 360)); if (w.free(p)) return p; } return null; };
@@ -67,15 +70,15 @@ export function buildWinterBox(world) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const innerMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: wallTex, emissiveMap: wallTex, roughness: 1, metalness: 0 }); hazeMats.push({ m: innerMat, haze: 1.2 });
   sky.tex.repeat.set(1, backH / 6);                // the gradient maps onto the visible strip (the camera only ever sees ~7 units of wall above the hills)
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(OPEN_W + 0.2, backH), skyMat); back.position.set(0, backH / 2 - 0.45, BACK_Z); group.add(back);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W + 0.2, backH), skyMat); back.position.set(0, backH / 2 - 0.45, BACK_Z); group.add(back);
   paintSky(sky, new THREE.Color('#9cc3dc'), new THREE.Color('#ffe2c0'));   // painted before the first frame; the updater re-paints with the live clock // spans y -0.45 .. backH-0.45
   for (const sx of [-1, 1]) {
     let wallSide = innerMat; if (sx > 0) { const t = wallTex.clone(); t.repeat.x = -1; t.offset.x = 1; t.needsUpdate = true; wallSide = innerMat.clone(); wallSide.map = wallSide.emissiveMap = t; hazeMats.push({ m: wallSide, haze: 1.2 }); }
-    const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, backH), wallSide); side.position.set(sx * (OPEN_W / 2 + 0.01), backH / 2 - 0.45, midZ); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; group.add(side);
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, backH), wallSide); side.position.set(sx * (WORLD_W / 2 + 0.01), backH / 2 - 0.45, midZ); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; group.add(side);
   }
   const ceilMat = new THREE.MeshStandardMaterial({ color: '#f7efe2', roughness: 1, metalness: 0 }); hazeMats.push({ m: ceilMat, haze: 1.6 });
 
-  const floor = rbox(OPEN_W + 0.2, 1.0, depth + 0.2, SNOW, { r: 0.3, shadow: false }); floor.position.set(0, -0.5, midZ); group.add(floor);
+  const floor = rbox(WORLD_W + 0.2, 1.0, depth + FRONT_APRON, SNOW, { r: 0.3, shadow: false }); floor.position.set(0, -0.5, midZ + FRONT_APRON / 2); group.add(floor);
 
   const moonMat = new THREE.MeshBasicMaterial({ color: '#fff6df', transparent: true, opacity: 0, fog: false, toneMapped: false });
   // the flatter camera sees the back wall only from the hilltops (~y 1.5) to y ~3.6: sky bodies live in that band
@@ -83,7 +86,7 @@ export function buildWinterBox(world) {
   const moonHalo = glowSprite('#cfd8ff', 3.4); moonHalo.position.set(-7.5, 3.0, BACK_Z + 0.04); group.add(moonHalo);
   const sunGlow = glowSprite('#ffb27a', 9); sunGlow.position.set(-9.5, 2.2, BACK_Z + 0.05); group.add(sunGlow);
   const starPos = new Float32Array(140 * 3);
-  for (let i = 0; i < 200; i++) { starPos[i * 3] = rnd(-22, 22); starPos[i * 3 + 1] = rnd(1.3, 4.2); starPos[i * 3 + 2] = BACK_Z + 0.02; }
+  for (let i = 0; i < 200; i++) { starPos[i * 3] = rnd(-WORLD_W / 2, WORLD_W / 2); starPos[i * 3 + 1] = rnd(1.3, 4.2); starPos[i * 3 + 2] = BACK_Z + 0.02; }
   const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   const starMat = new THREE.PointsMaterial({ color: '#fff7e6', size: 0.085, transparent: true, opacity: 0, depthWrite: false, fog: false, toneMapped: false });
   group.add(new THREE.Points(starGeo, starMat));
@@ -96,22 +99,22 @@ export function buildWinterBox(world) {
   const freeOfLanes = (x) => !LANE_X.some((lx) => Math.abs(x - lx) < 3.4);
   const hillTints = ['#b6c6e8', '#a9bce6', '#bcc9ec', '#b0c0e8'];
   const hillsA = [];
-  for (const [x, rx, ry] of [[-18.5, 7.0, 3.9], [-12.5, 5.2, 3.3], [-2.2, 4.8, 3.6], [2.4, 3.0, 2.8], [15.8, 5.6, 3.7], [20.2, 6.0, 4.2]]) if (freeOfLanes(x)) hillsA.push({ x, z: -26.3, rx, ry, rz: 1.5 });   // low enough to leave a band of sky over them
+  for (const [x, rx, ry] of [[-31.0, 6.4, 4.6], [-25.2, 5.8, 4.1], [-18.5, 7.0, 3.9], [-12.5, 5.2, 3.3], [-2.2, 4.8, 3.6], [2.4, 3.0, 2.8], [15.8, 5.6, 3.7], [20.2, 6.0, 4.2], [26.0, 5.4, 4.4], [31.4, 6.2, 3.9]]) if (freeOfLanes(x)) hillsA.push({ x, z: -26.3, rx, ry, rz: 1.5 });   // low enough to leave a band of sky over them
   hillsA.push({ x: LANE_X[0], z: -30.0, rx: 1.9, ry: 2.5, rz: 1.2 }, { x: LANE_X[1], z: -30.0, rx: 1.9, ry: 2.5, rz: 1.2 });   // lane mounds: they hide whoever walks out
   hillsA.forEach((h, i) => mkHill(h, hillMat(hillTints[i % hillTints.length], 0.12)));
   const hillsB = [];
-  for (const [x, rx, ry] of [[-16.0, 4.6, 2.6], [-9.4, 3.6, 2.3], [-1.2, 2.6, 2.2], [6.4, 3.4, 2.5], [13.2, 4.2, 2.6], [19.4, 3.6, 2.4]]) if (freeOfLanes(x)) hillsB.push({ x, z: -24.6, rx, ry, rz: 1.2 });
+  for (const [x, rx, ry] of [[-28.4, 4.4, 2.8], [-22.6, 3.8, 2.4], [-16.0, 4.6, 2.6], [-9.4, 3.6, 2.3], [-1.2, 2.6, 2.2], [6.4, 3.4, 2.5], [13.2, 4.2, 2.6], [19.4, 3.6, 2.4], [24.4, 4.0, 2.7], [29.6, 4.6, 2.5]]) if (freeOfLanes(x)) hillsB.push({ x, z: -24.6, rx, ry, rz: 1.2 });
   hillsB.forEach((h, i) => mkHill(h, hillMat(['#c3cfec', '#b6c9ea', '#ccd7f0'][i % 3], 0.08)));
   const tinyPineMat = [new THREE.MeshStandardMaterial({ color: '#3f7f78', roughness: 1 }), new THREE.MeshStandardMaterial({ color: '#35706b', roughness: 1 })];
   tinyPineMat.forEach((m) => hazeMats.push({ m, haze: 0.18 }));
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 230; i++) {
     const hs = pick([...hillsA, ...hillsB]); const x = hs.x + rnd(-hs.rx * 0.85, hs.rx * 0.85), z = hs.z + rnd(-0.2, 0.55); const y = hillY(hs, x, z) - 0.05;
     if (y < 0.5) continue;
     const t = cone(0.3 + rnd(0, 0.16), 1.0 + rnd(0, 0.7), '#3f7f78', 10, pick(tinyPineMat)); t.position.set(x, y + 0.3, z); t.castShadow = false; group.add(t);
   }
   const houseCols = ['#e8c9a8', '#d9a7a0', '#b9c6d9', '#eadba6', '#c9b8a0'], roofCols = ['#a4563f', '#6b7a99', '#8a4f3a', '#9a5a4a'];
   const villageGlow = [];
-  [[-14.0, -25.2, 0.8], [-8.4, -25.3, 0.9], [1.0, -25.2, 0.8], [6.2, -25.4, 0.85], [14.8, -25.3, 0.9], [19.4, -25.2, 0.75], [-18.6, -25.4, 0.7], [-4.2, -23.9, 0.55], [10.0, -23.8, 0.6], [17.0, -23.9, 0.5], [-11.6, -23.8, 0.55]].forEach(([x, z, s], i) => {
+  [[-27.4, -25.3, 0.8], [25.6, -25.2, 0.85], [-23.0, -23.9, 0.55], [29.8, -24.0, 0.6], [-14.0, -25.2, 0.8], [-8.4, -25.3, 0.9], [1.0, -25.2, 0.8], [6.2, -25.4, 0.85], [14.8, -25.3, 0.9], [19.4, -25.2, 0.75], [-18.6, -25.4, 0.7], [-4.2, -23.9, 0.55], [10.0, -23.8, 0.6], [17.0, -23.9, 0.5], [-11.6, -23.8, 0.55]].forEach(([x, z, s], i) => {
     const hs = [...hillsB, ...hillsA].filter((h) => hillY(h, x, z) > 0.4).sort((a, b) => hillY(b, x, z) - hillY(a, x, z))[0]; if (!hs) return;
     const y = hillY(hs, x, z) - 0.05;
     const hse = new THREE.Group(); hse.position.set(x, y, z); hse.scale.setScalar(s * 1.35); group.add(hse);
@@ -170,7 +173,7 @@ export function buildWinterBox(world) {
   }
   makeCabin(-18.6, -7.2, 1.35, 0.3, { roof: '#6b7a99' });
   makeCabin(3.6, 6.4, 1.3, -0.2, { roof: '#9a5a4a' });
-  makeCabin(19.0, 5.6, 1.1, -1.25, { noChimney: true });
+  makeCabin(17.2, 5.5, 1.1, -1.25, { noChimney: true });   // pulled in from x 19: the full-width camera keeps it whole
   const made = makeCabin(CX, CZ, CS, 0, { stringLights: true, firewood: true });
   const cabin = made.group;
   const windowMats = [...made.winMats];
@@ -227,6 +230,17 @@ export function buildWinterBox(world) {
     if (Math.abs(x) <= 19.4) { if (!freeOfLanes(x)) continue; }                       // the lanes stay clear up the middle
     const p = makePine(h, { snow: true, color: '#2f7a58', topColor: '#3a8a66' }); p.group.position.set(x, 0, z); p.group.rotation.y = rnd(0, 6); group.add(p.group); updaters.push(p.update); pines.push(p);
     obstacles.push({ type: 'circle', x, z, r: 0.55 });   // a body-width clear of the foliage, so nobody walks into the branches
+  }
+  // apron woods: dress the wedge of land the full-width camera sees beside the far half of the box (nobody walks here)
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 26; i++) {
+      const z = rnd(-23.4, -6.5), reach = 22 + (-z - 3) * 0.27 + 1.6;   // stay inside what the camera can actually see
+      const x = sx * rnd(OPEN_W / 2 + 0.6, Math.max(OPEN_W / 2 + 1.2, reach));
+      const p = makePine(rnd(2.8, 5.6), { snow: true, color: '#2f7a58', topColor: '#3a8a66' });
+      p.group.position.set(x, 0, z); p.group.rotation.y = rnd(0, 6); group.add(p.group); updaters.push(p.update);
+      p.group.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+    }
+    for (let i = 0; i < 7; i++) { const d = ball(1, SNOW_BRIGHT, { ws: 20, hs: 10 }); d.scale.set(rnd(1.4, 2.6), rnd(0.25, 0.5), rnd(0.9, 1.6)); d.position.set(sx * rnd(OPEN_W / 2 + 0.5, 28), -0.05, rnd(-22, -5)); group.add(d); }
   }
   const driftList = [];
   const drift = (x, z, rx, ry, rz, c = SNOW_BRIGHT) => { const d = ball(1, c, { ws: 24, hs: 12 }); d.scale.set(rx, ry, rz); d.position.set(x, -0.05, z); group.add(d); return d; };
@@ -500,9 +514,9 @@ export function buildWinterBox(world) {
       Ivy:  { top: '#f2b632', coat: '#d9a13f', bottom: '#33565e', shoe: '#c8553d', scarf: '#e8736a', hat: { type: 'beanie', color: '#7bc4a4', cuff: '#fff6e0' } },
     },
     // ---- camera: flatter than before, so we see the PEOPLE (their fronts and sides), not the tops of their heads ----
-    view: { pos: [0, 40.0, 80.0], target: [0, 5.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, parallax: [2.8, 1.5], cover: true },
+    view: { pos: [0, 40.0, 80.0], target: [0, 4.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, parallax: [2.8, 1.5], fit: 'width', minAspect: 1.25 },
     charScale: 0.68, toneMapping: 'neutral',   // the world doubles around them: same frame, half-size villagers
-    fxVolume: { x0: -21.5, x1: 21.5, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
+    fxVolume: { x0: -WORLD_W / 2 + 1, x1: WORLD_W / 2 - 1, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
     noClouds: true, wallBg: '#1a2138',
     sunPos: () => [-26, 42, 30], sunTarget: [0, 1, -2], shadowExtent: 40,
     fogRange: { n0: 70, f0: 240, n1: 28, f1: 92 },

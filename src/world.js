@@ -274,7 +274,10 @@ export class World {
       // 'cover': the box opening IS the screen. Fill the viewport edge to edge and crop whichever dimension overflows,
       // so no wall, bezel or border can ever show, on a 16:9 TV, an ultrawide or a phone.
       const openA = v.frameW / v.frameH;
-      const halfH = v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
+      // 'width': the whole width of the world always fits the screen (16:9 TV, laptop browser, ultrawide); the scenery
+      // apron around the box fills whatever extra height or depth that reveals. Very tall screens crop the sides instead.
+      const halfH = v.fit === 'width' ? v.frameW / 2 / Math.max(aspect, v.minAspect ?? 1.25)
+        : v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
       this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
       return;
     }

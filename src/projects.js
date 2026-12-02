@@ -1,0 +1,134 @@
+// A village that BUILDS things. Over several days the villagers raise a greenhouse and then a gazebo, a little at a time: each
+// afternoon a few of them go out and work on it (a stage of the frame, then the roof, then the glass), the structure grows
+// visibly stage by stage, and once finished it simply stays. The progress is saved, so a frame that was off for a week comes back
+// to a bigger village; if you have been away for hours, whatever was added since glows softly for a while (no text, ever).
+import * as THREE from 'three';
+import { rbox, cyl, cone, ball, glowMat, glowSprite, rnd, clamp } from './shapes.js';
+import { faceYaw } from './brain.js';
+import { firePoolTex } from './props.js';
+
+export const WORK_PER_STAGE = 3, STAGES = 4, MAX_PER_DAY = 3, AWAY_MS = 6 * 3600 * 1000;
+const WORK_TOTAL = WORK_PER_STAGE * STAGES;
+
+function buildGreenhouse(glass) {
+  const W = 3.0, D = 2.0, st = [[], [], [], []];
+  const wood = '#9a7048', dark = '#7a5532';
+  const sill = rbox(W + 0.1, 0.12, D + 0.1, '#d8d2c4', { r: 0.03 }); sill.position.y = 0.06; st[0].push(sill);
+  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const lg = rbox(0.14, 0.14, 0.14, dark, { r: 0.03 }); lg.position.set(x * W / 2, 0.19, z * D / 2); st[0].push(lg); }
+  for (const [x, z] of [[-1, -1], [0, -1], [1, -1], [-1, 1], [0, 1], [1, 1]]) { const p = cyl(0.05, 0.055, 1.15, wood, 8); p.position.set(x * W / 2, 0.7, z * D / 2); st[1].push(p); }
+  for (const z of [-1, 1]) { const b = rbox(W + 0.1, 0.07, 0.08, dark, { r: 0.02 }); b.position.set(0, 1.28, z * D / 2); st[1].push(b); }
+  const ridge = rbox(W + 0.2, 0.07, 0.09, dark, { r: 0.02 }); ridge.position.set(0, 1.78, 0); st[2].push(ridge);
+  for (const s of [-1, 1]) { const len = Math.hypot(D / 2, 0.5), r = rbox(W + 0.1, 0.05, 0.07, wood, { r: 0.015 }); r.position.set(0, 1.53, s * D / 4); r.rotation.x = -s * Math.atan2(0.5, D / 2) * -1; st[2].push(r); }
+  const pane = (w, h, x, y, z, ry = 0, rx = 0) => { const m = rbox(w, h, 0.03, '#cfeff2', { r: 0.01, material: new THREE.MeshStandardMaterial({ color: '#cfeff2', roughness: 0.15, metalness: 0, transparent: true, opacity: 0.5, emissive: '#ffd890', emissiveIntensity: 0 }) }); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.castShadow = false; glass.push(m.material); return m; };
+  for (const z of [-1, 1]) st[3].push(pane(W, 0.95, 0, 0.75, z * D / 2));
+  for (const x of [-1, 1]) st[3].push(pane(D, 0.95, x * W / 2, 0.75, 0, Math.PI / 2));
+  for (const s of [-1, 1]) { const g = pane(W, 0.03, 0, 1.53, s * D / 4); g.geometry = new THREE.BoxGeometry(W, 0.03, Math.hypot(D / 2, 0.5)); g.rotation.set(s * Math.atan2(0.5, D / 2), 0, 0); st[3].push(g); }
+  for (let i = 0; i < 7; i++) { const pl = ball(0.13 + (i % 3) * 0.03, i % 2 ? '#5fae6b' : '#7cc37c', { ws: 10, hs: 8 }); pl.position.set(-1.1 + i * 0.37, 0.3, (i % 2 ? 0.35 : -0.35)); st[3].push(pl); }
+  return { stages: st, r: 1.9, height: 2.0 };
+}
+function buildGazebo(glass) {
+  const R = 1.45, st = [[], [], [], []], wood = '#a8794a', dark = '#7a5532';
+  const floor = cyl(R, R * 1.03, 0.14, '#b89466', 8); floor.position.y = 0.07; st[0].push(floor);
+  const step = cyl(R * 1.18, R * 1.2, 0.07, '#d8d2c4', 8); step.position.y = 0.035; st[0].push(step);
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8, p = cyl(0.055, 0.06, 1.5, wood, 8); p.position.set(Math.cos(a) * R * 0.88, 0.89, Math.sin(a) * R * 0.88); st[1].push(p); }
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8, a2 = ((i + 1) / 8) * Math.PI * 2 + Math.PI / 8, x1 = Math.cos(a) * R * 0.88, z1 = Math.sin(a) * R * 0.88, x2 = Math.cos(a2) * R * 0.88, z2 = Math.sin(a2) * R * 0.88, len = Math.hypot(x2 - x1, z2 - z1);
+    const b = rbox(len, 0.08, 0.08, dark, { r: 0.02 }); b.position.set((x1 + x2) / 2, 1.62, (z1 + z2) / 2); b.rotation.y = -Math.atan2(z2 - z1, x2 - x1); st[2].push(b);
+    if (i % 2 === 0) { const rail = rbox(len, 0.06, 0.05, wood, { r: 0.015 }); rail.position.set((x1 + x2) / 2, 0.62, (z1 + z2) / 2); rail.rotation.y = b.rotation.y; st[2].push(rail); } }
+  const roof = cone(R * 1.38, 0.85, '#a4563f', 8); roof.position.y = 2.05; st[3].push(roof);
+  const knob = ball(0.1, '#e8c26a', { ws: 10, hs: 8 }); knob.position.y = 2.55; st[3].push(knob);
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8, m = glowMat('#ffd27a', 0); m.userData.bulb = true; glass.push(m); const bulb = ball(0.06, '#ffd27a', { material: m, ws: 8, hs: 6 }); bulb.position.set(Math.cos(a) * R * 0.88, 1.5, Math.sin(a) * R * 0.88); bulb.castShadow = false; st[3].push(bulb); }
+  return { stages: st, r: 1.7, height: 2.6 };
+}
+const KINDS = [{ id: 'greenhouse', make: buildGreenhouse }, { id: 'gazebo', make: buildGazebo }];
+
+/** Pick open ground for each project: scan the floor and take the points with the most room around them (clear of obstacles and of every
+ *  place people use). `avoid` = [{x, z, r}], `obstacles` = the world's list. */
+function pickSites(n, avoid, obstacles) {
+  const R = 1.9, scored = [];
+  for (let x = -17.5; x <= 17.5; x += 0.7) for (let z = -10; z <= 6.4; z += 0.7) {
+    let room = 1e9;
+    for (const o of obstacles) room = Math.min(room, (o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) - o.r : Math.hypot(x - Math.min(Math.max(x, o.x0), o.x1), z - Math.min(Math.max(z, o.z0), o.z1))) - R);
+    for (const a of avoid) room = Math.min(room, Math.hypot(x - a.x, z - a.z) - (a.r ?? 1.5) * 0.55 - R);
+    if (room > 0.15) scored.push({ x: +x.toFixed(2), z: +z.toFixed(2), room, back: -z });
+  }
+  scored.sort((p, q) => (q.room + q.back * 0.04) - (p.room + p.back * 0.04));
+  const out = [];
+  for (const c of scored) { if (out.length >= n) break; if (out.every((o) => Math.hypot(o.x - c.x, o.z - c.z) > 7)) out.push({ x: c.x, z: c.z }); }
+  return out;
+}
+
+export function makeProjects({ world, group, obstacles, updaters, avoid }) {
+  const dir = world.director, S = (dir.state.project ||= {});
+  Object.assign(S, { done: S.done || [], work: S.work || 0, day: S.day ?? -1, today: S.today || 0, seenAt: S.seenAt || 0, seenStage: S.seenStage || 0 });
+  const sites = pickSites(KINDS.length, avoid, obstacles);
+  const glass = [];
+  const built = KINDS.slice(0, sites.length).map((k, i) => {
+    const g = new THREE.Group(); g.position.set(sites[i].x, 0, sites[i].z); g.rotation.y = faceYaw(sites[i], { x: 0, z: 4 }); g.visible = false; g.userData.project = k.id; group.add(g);
+    const m = k.make(glass); m.stages.forEach((arr) => arr.forEach((o) => { o.visible = false; g.add(o); }));
+    // the warmth inside: a light, and a pool of it on the snow (flat, so the floor can never slice it); both rise with the dark once the building is finished
+    const lamp = new THREE.PointLight('#ffb866', 0, 7.5, 1.5); lamp.position.set(0, 1.0, 0); g.add(lamp);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.MeshBasicMaterial({ map: firePoolTex(), color: '#ffb866', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+    pool.rotation.x = -Math.PI / 2; pool.position.y = 0.057; pool.renderOrder = 3; pool.castShadow = false; g.add(pool);
+    return { id: k.id, g, ...m, site: sites[i], obs: null, shown: 0, lamp, pool };
+  });
+  const currentIdx = () => built.findIndex((b) => !S.done.includes(b.id));
+  const stageOf = (b) => (S.done.includes(b.id) ? STAGES : (built[currentIdx()] === b ? Math.min(STAGES, Math.floor(S.work / WORK_PER_STAGE)) : 0));
+  const refresh = (pop) => built.forEach((b) => {
+    const st = stageOf(b);
+    if (st > b.shown && !b.obs && st >= 1) { b.obs = { type: 'circle', x: b.site.x, z: b.site.z, r: b.r - 0.15 }; obstacles.push(b.obs); }
+    b.g.visible = st >= 1; b.stages.forEach((arr, k) => arr.forEach((o) => { o.visible = k < st; }));
+    if (pop && st > b.shown) { b.g.userData.pop = 1; for (let i = 0; i < 9; i++) world.fx.puff(b.site.x + rnd(-1.2, 1.2), rnd(0.2, 1.4), b.site.z + rnd(-1, 1), { color: '#ffffff', size: 0.26, grow: 1.7, life: 1.3, vy: 0.45, opacity: 0.7, gravity: 0.2 }); }
+    b.shown = st;
+  });
+  refresh(false);
+  const cur = () => built[currentIdx()] || null;
+  const dayNow = () => dir.state.days;
+  const workToday = () => (S.day === dayNow() ? S.today : 0);
+  const builders = new Set();
+
+  // you were away: whatever grew since you last looked glows softly for a while (no text, ever)
+  const nowStage = () => built.reduce((a, b) => a + stageOf(b), 0);
+  const away = S.seenAt > 0 && Date.now() - S.seenAt > AWAY_MS && nowStage() > S.seenStage;
+  const pulse = glowSprite('#ffe6a8', 4.4); pulse.userData.pulse = true; group.add(pulse); let pulseT = away ? 50 : 0;
+  if (away) { const b = built.find((x) => stageOf(x) > 0 && (stageOf(x) < STAGES || true)) || null; if (b) pulse.position.set(b.site.x, 1.1, b.site.z); else pulseT = 0; }
+  S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true;
+
+  const ring = (b) => { const out = []; for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2, r = b.r + 0.85, q = { x: b.site.x + Math.cos(a) * r, z: b.site.z + Math.sin(a) * r }; out.push(q); } return out; };
+  const task = {
+    id: 'buildProject', errand: true, pose: 'decorate', dur: [7, 10], outdoor: true, micro: false,
+    weight: (c) => (cur() && workToday() < MAX_PER_DAY && builders.size < 2 && c.daylight > 0.45 && c.pI < 0.5 && !c.ch.skatesOn ? 5.5 : 0),
+    waypoints(c, w, ch, br) {
+      const b = cur(); if (!b) return null;
+      const spots = ring(b).filter((q) => w.free(q)).sort((p, q) => Math.hypot(p.x - ch.x, p.z - ch.z) - Math.hypot(q.x - ch.x, q.z - ch.z));
+      const q = spots.find((s) => !w.characters.some((o) => o !== ch && !o.hidden && Math.hypot(o.x - s.x, o.z - s.z) < 1.0)); if (!q) return null;
+      br.st.proj = b; builders.add(ch); return [{ x: q.x, z: q.z, yaw: faceYaw(q, b.site), tol: 0.4 }];
+    },
+    enter(ch, w, br) { br.st.t = 0; br.st.done = false; },
+    update(dt, ch, w, br) {
+      br.st.t += dt; ch.lookAtYaw(faceYaw(ch.root.position, br.st.proj.site));
+      if (!br.st.done && br.st.t > 5) { br.st.done = true; contribute(br.st.proj, ch); }
+      else if (!br.st.done && Math.random() < dt * 1.4) w.fx.puff(br.st.proj.site.x + rnd(-1, 1), rnd(0.5, 1.5), br.st.proj.site.z + rnd(-0.8, 0.8), { color: '#f1e3c4', size: 0.1, grow: 0.9, life: 0.5, vy: 0.3, opacity: 0.55 });   // sawdust
+    },
+    exit(ch) { builders.delete(ch); },
+  };
+  function contribute(b, ch) {
+    if (S.day !== dayNow()) { S.day = dayNow(); S.today = 0; }
+    if (S.today >= MAX_PER_DAY || cur() !== b) return;
+    S.today++; S.work++; dir.dirty = true;
+    if (S.work >= WORK_TOTAL) { S.done.push(b.id); S.work = 0; }
+    refresh(true);
+    if (stageOf(b) === STAGES) for (const o of world.characters) if (!o.hidden && Math.hypot(o.x - b.site.x, o.z - b.site.z) < 9 && o.brain.task?.id !== 'buildProject') o.brain.reactTo('cheer');
+  }
+
+  let acc = 0, t = 0;
+  updaters.push((dt, env) => {
+    t += dt; acc += dt;
+    for (const b of built) { const p = b.g.userData.pop; if (p > 0) { b.g.userData.pop = Math.max(0, p - dt * 2.2); const k = 1 + Math.sin(b.g.userData.pop * Math.PI) * 0.06; b.g.scale.set(k, 1 / k, k); } }
+    for (const m of glass) m.emissiveIntensity = m.userData.bulb ? 0.2 + env.night * 3 : env.night * 2.2;
+    for (const b of built) { const lit = b.shown >= STAGES ? 1 : 0; b.lamp.intensity = lit * env.night * 9; b.pool.material.opacity = lit * Math.max(0, env.night - 0.1) * 0.7; }
+    if (pulseT > 0) { pulseT -= dt; pulse.material.opacity = Math.max(0, Math.min(1, pulseT / 6)) * (0.35 + 0.35 * Math.sin(t * 2.2)); } else pulse.material.opacity = 0;
+    if (acc > 20) { acc = 0; S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true; }
+  });
+
+  return { task, state: S, built, stageOf, cur, sites, workToday, WORK_TOTAL, get pulsing() { return pulseT > 0; }, contribute, refresh };
+}

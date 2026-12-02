@@ -12,6 +12,7 @@ import { makeVillage } from './village.js';
 import { makeEvolution, computeSites } from './evolve.js';
 import { makeWinterEvents } from './winterevents.js';
 import { makeSetPieces } from './setpieces.js';
+import { makeProjects } from './projects.js';
 import LIBRARY from './activities-data.js';
 import { compileActivity } from './activities.js';
 
@@ -403,6 +404,9 @@ export function buildWinterBox(world) {
   for (const q of poisStatic) avoidPts.push({ x: q.x, z: q.z, r: 1.4 });
   for (const g of gates) for (let zz = -11; zz <= g.approach.z; zz += 1) avoidPts.push({ x: g.approach.x, z: zz, r: 1.5 });
   avoidPts.push({ x: woodpile.approach.x, z: woodpile.approach.z, r: 1.7 }, { x: depot.approach.x, z: depot.approach.z, r: 1.7 }, { x: FX, z: FZ, r: 3.4 }, { x: PX, z: PZ, r: 5.2 }, { x: TX, z: TZ + 0.8, r: 3.2 }, { x: SHX, z: SHZ, r: 2.6 });
+  // multi-day building projects (greenhouse, then gazebo): their ground is chosen first and taken out of the pool for everything else
+  const projects = makeProjects({ world, group, obstacles, updaters, avoid: avoidPts });
+  for (const p of projects.sites) avoidPts.push({ x: p.x, z: p.z, r: 3.4 });
   const sites = computeSites({ obstacles, bounds: BOUNDS, avoid: avoidPts, accept: (p) => p.z >= 4.4 || p.z <= -5.0 || Math.abs(p.x) >= 13.4, clear: 0.7, sep: 1.9, count: 44 });
   // what the world may grow later must never cover a place villagers use: task spots, points of interest, and the rolling corridor of every snow-person slot
   const keepClear = [];
@@ -489,6 +493,7 @@ export function buildWinterBox(world) {
     ...village.tasks,
     ...evo.tasks,
     ...libTasks,
+    projects.task,
     greetViewer,
     chopWood,
     stargaze,
@@ -531,7 +536,7 @@ export function buildWinterBox(world) {
     precipMap: { rain: 'snow', snow: 'snow' },
     sky: { day: ['#9cc3dc', '#ffe2c0'], dusk: ['#c99aa4', '#ffc59a'], night: ['#141c44', '#34497e'] },
     lightMul: { hemi: 0.72, sun: 1.2, env: 0.45, ground: '#d9b89a' },
-    props: { fire, snowman, pines, village, evo, cabin: cabinApi, setpieces }, tasks, get pois() { return [...poisStatic, ...evo.pois(), ...SLOTS.slice(0, Math.min(SLOTS.length, village.ledger.folk + 1)).map((sl) => poi(sl.x + 0.4, sl.z + 2.4, sl.x, sl.z)).filter((q) => Math.abs(q.x) <= BOUNDS.maxX - 0.4 && q.z <= BOUNDS.maxZ - 0.4)]; },
+    props: { fire, snowman, pines, village, evo, cabin: cabinApi, setpieces, projects }, tasks, get pois() { return [...poisStatic, ...evo.pois(), ...SLOTS.slice(0, Math.min(SLOTS.length, village.ledger.folk + 1)).map((sl) => poi(sl.x + 0.4, sl.z + 2.4, sl.x, sl.z)).filter((q) => Math.abs(q.x) <= BOUNDS.maxX - 0.4 && q.z <= BOUNDS.maxZ - 0.4)]; },
     onEnterHome: (ch, sleep) => village.hooks.onEnterHome(ch, sleep), onExitHome: (ch) => village.hooks.onExitHome(ch), pickCargo: (ch) => village.hooks.pickCargo(ch), events: happenings.events, onDirector: happenings.onDirector, happenings,
     groundY() { return 0; },
     cloudColor: '#fffdf8',

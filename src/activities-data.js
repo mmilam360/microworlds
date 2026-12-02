@@ -171,5 +171,93 @@ export default [
    "rest": 0.015
   },
   "author": "agent-mutate"
+ },
+ {
+  "id": "skate-decorate-jufj",
+  "title": "A quiet moment: decorate at the skateBench",
+  "kind": "spot",
+  "spot": "skateBench",
+  "pose": "decorate",
+  "dur": [
+   9,
+   16
+  ],
+  "weight": 0.95,
+  "nightOk": false,
+  "outdoor": true,
+  "fx": [
+   {
+    "at": 5,
+    "type": "spark",
+    "color": "#ffd27a",
+    "n": 3
+   },
+   {
+    "at": 10,
+    "type": "puff",
+    "color": "#f4f8fc",
+    "n": 2
+   }
+  ],
+  "gives": {
+   "fun": 0.02,
+   "rest": 0.015
+  },
+  "author": "agent-mutate"
+ },
+ {
+  "id": "tree-decorate-o83x",
+  "title": "A quiet moment: decorate at the tree",
+  "kind": "spot",
+  "spot": "tree",
+  "pose": "decorate",
+  "item": "storyBook",
+  "dur": [
+   13,
+   17
+  ],
+  "weight": 1.72,
+  "nightOk": false,
+  "outdoor": true,
+  "fx": [],
+  "gives": {
+   "fun": 0.02,
+   "rest": 0.015
+  },
+  "author": "agent-mutate"
+ },
+ {
+  "id": "fire-crouch-xw38",
+  "title": "A quiet moment: crouch at the fireStand",
+  "kind": "spot",
+  "spot": "fireStand",
+  "pose": "crouch",
+  "item": "fishingRod",
+  "dur": [
+   9,
+   25
+  ],
+  "weight": 1.97,
+  "nightOk": false,
+  "outdoor": true,
+  "fx": [
+   {
+    "at": 5,
+    "type": "spark",
+    "color": "#ffd27a",
+    "n": 3
+   },
+   {
+    "at": 10,
+    "type": "puff",
+    "color": "#f4f8fc",
+    "n": 2
+   }
+  ],
+  "gives": {
+   "fun": 0.02,
+   "rest": 0.015
+  },
+  "author": "agent-mutate"
  }
 ];

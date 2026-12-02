@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import url from 'node:url';
+import { screen } from './agent-rules.mjs';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '..');
 const LIB = path.join(ROOT, 'src', 'activities-data.js');
@@ -33,7 +34,7 @@ const appendCandidates = (defs) => writeArr([...readArr(), ...defs]);
 
 // ---- proposals --------------------------------------------------------------
 const SPOTS = ['fireSeat', 'iceFish', 'birdFeeder', 'tree', 'chop', 'skateBench', 'fireStand'];
-const POSES = ['sit', 'crouch', 'warm', 'read', 'idle', 'decorate'];
+const POSES = ['sit', 'crouch', 'warm', 'read', 'decorate'];   // 'idle' was dropped: it just looks like somebody standing there
 const ITEMS = [null, 'fishingRod', 'storyBook', 'lantern', 'birdSeedBag'];
 const FX = [
   [{ at: 4, type: 'puff', color: '#f4f8fc', n: 2 }],
@@ -84,6 +85,10 @@ async function llmCandidates(lib, n) {
 }
 
 // ---- sim validation ---------------------------------------------------------
+function soakCheck(ids) {                                                     // the full village, the candidates made 25x likelier, several simulated minutes
+  try { execFileSync('node', ['scripts/activity-soak.mjs'], { env: { ...process.env, FORCE_IDS: ids.join(',') }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 600000 }); return { ok: true }; }
+  catch (e) { return { ok: false, err: ('soak: ' + (e.stdout || '') + ' ' + (e.stderr || '')).slice(-300) }; }
+}
 function simCheck(ids) {
   try {
     execFileSync('node', ['scripts/activity-check.mjs'], { env: { ...process.env, FORCE_IDS: ids.join(',') }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000 });
@@ -102,13 +107,15 @@ let candidates = [];
 try { candidates = mode === 'llm' ? await llmCandidates(lib, N) : mutateCandidates(lib, N); log('proposed: ' + candidates.map((c) => c.id).join(', ')); }
 catch (e) { log('proposal failed: ' + e.message); process.exit(1); }
 
-const fresh = candidates.filter((c) => c && c.id && !lib.some((a) => a.id === c.id));
+const { keep: fresh, rejected } = screen(candidates, lib);
+if (rejected.length) log('turned away before simulating: ' + rejected.join('; '));
 if (!fresh.length) { log('nothing new to try'); process.exit(0); }
 backup();
 appendCandidates(fresh);
-const check = simCheck(fresh.map((c) => c.id));
+const ids = fresh.map((c) => c.id);
+let check = simCheck(ids); if (check.ok) check = soakCheck(ids);               // runs solo, THEN survives a multi-minute soak with everyone around
 if (check.ok) {
-  log('kept ' + fresh.length + ': ' + fresh.map((c) => c.id).join(', ') + ' - validated in the live sim');
+  log('kept ' + fresh.length + ': ' + ids.join(', ') + ' - novel, readable, ran solo and survived the soak');
   fs.unlinkSync(LIB + '.bak');
 } else {
   restore();

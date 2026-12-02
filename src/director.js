@@ -56,7 +56,7 @@ export class Director {
   // ------------------------------------------------------------------ persistence
   _load() {
     let s = null; try { s = JSON.parse(this.storage?.getItem(KEY) || 'null'); } catch { s = null; }
-    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}), village: { logs: 6, folk: 0, saplings: [], ...((s && s.village) || {}) } };
+    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}), village: { logs: 6, folk: 0, saplings: [], ...((s && s.village) || {}) }, project: { ...((s && s.project) || {}) } };
   }
   save() { if (!this.dirty || !this.storage) return; try { this.storage.setItem(KEY, JSON.stringify(this.s)); this.dirty = false; } catch { /* storage full or blocked */ } }
   get state() { return this.s; }

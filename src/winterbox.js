@@ -173,7 +173,7 @@ export function buildWinterBox(world) {
   }
   makeCabin(-18.6, -7.2, 1.35, 0.3, { roof: '#6b7a99' });
   makeCabin(3.6, 6.4, 1.3, -0.2, { roof: '#9a5a4a' });
-  makeCabin(17.2, 5.5, 1.1, -1.25, { noChimney: true });   // pulled in from x 19: the full-width camera keeps it whole
+  makeCabin(16.4, 5.7, 1.1, -1.25, { noChimney: true });   // pulled in from x 19: the full-width camera keeps it whole
   const made = makeCabin(CX, CZ, CS, 0, { stringLights: true, firewood: true });
   const cabin = made.group;
   const windowMats = [...made.winMats];

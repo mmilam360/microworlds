@@ -78,7 +78,29 @@ const GESTURE = {
   splat: 'Sit_Floor_Idle', stumble: 'Dodge_Forward', fall: 'Sit_Floor_Idle', dragged: 'Sit_Floor_Idle',
   quake: 'Dodge_Backward', sneeze: 'Interact', trip: 'Dodge_Backward', angel: 'Lie_Idle', shiver: 'Idle', carry: 'Interact',
 };
-const CLIP_RATE = { dance: 1.3, cheer: 1.2 };
+Object.assign(GESTURE, {                                            // reactions to the room: authored clips, snapped in
+  shadeEyes: 'Block', flinch: 'Hit_B', jumpLook: 'Jump_Full_Short', shield: 'Blocking', brace: 'Blocking', pointUp: 'Spellcast_Raise', recoil: 'Dodge_Backward',
+});
+const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15 };
+const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise']);   // play through once and hold
+
+/** Which local axis (and sign) of `bone` tips the face UP, measured on this skeleton rather than assumed. */
+function probePitch(bone, root) {
+  if (!bone) return null;
+  root.updateWorldMatrix(true, true);
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+  const eye = bone.getWorldPosition(new THREE.Vector3()).add(fwd.multiplyScalar(0.4));
+  const local = bone.worldToLocal(eye.clone()), y0 = eye.y;
+  let best = null;
+  for (const axis of ['x', 'z']) {
+    const q0 = bone.quaternion.clone();
+    bone.rotateOnAxis(new THREE.Vector3(axis === 'x' ? 1 : 0, 0, axis === 'z' ? 1 : 0), 0.4); bone.updateWorldMatrix(true, false);
+    const dy = bone.localToWorld(local.clone()).y - y0;
+    bone.quaternion.copy(q0); bone.updateWorldMatrix(true, false);
+    if (!best || Math.abs(dy) > Math.abs(best.dy)) best = { axis, sign: Math.sign(dy) || 1, dy };
+  }
+  return { v: new THREE.Vector3(best.axis === 'x' ? best.sign : 0, 0, best.axis === 'z' ? best.sign : 0) };
+}
 
 const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3();
 
@@ -98,9 +120,11 @@ export class KayKitCharacter extends Character {
     rig.add(this.model);
     this.baseScale = spec.kid ? 1.12 : 1.5;
     this.root.scale.setScalar(this.baseScale);
-    // the hero packs come with weapons and kit baked in: put them away (the villagers are off duty)
-    const WEAPON = /sword|shield|dagger|staff|wand|quiver|arrow|crossbow|bomb|spellbook|mug/i;
-    this.model.traverse((o) => { if (o.isMesh && WEAPON.test(o.name || '')) { o.visible = false; } });
+    // the hero packs come with weapons and kit baked in (axes, swords, shields, knives, crossbows, staves, mugs...): keep only
+    // the body itself and its cape - the villagers are off duty. Their own hero headgear goes too when the day's outfit has a hat.
+    const BODY = /_(Arm|Body|Head|Leg|Cape)/, HEADGEAR = /_(Hat|Helmet)$/;
+    const ownHat = !!this.outfit?.hat?.type;
+    this.model.traverse((o) => { if (o.isMesh && !(BODY.test(o.name || '') || (!ownHat && HEADGEAR.test(o.name || '')))) o.visible = false; });
     // tint the hero toward their winter outfit (kept close to white so shading stays)
     const tint = new THREE.Color(cast.tint).lerp(new THREE.Color('#ffffff'), 0.55);
     this.model.traverse((o) => { if (o.isMesh && o.material) { o.material = o.material.clone(); o.material.color = tint; } });
@@ -123,7 +147,13 @@ export class KayKitCharacter extends Character {
     this.armBones = [this.bones.armL, this.bones.armR].filter(Boolean);
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = new Map();
-    for (const clip of src.clips) this.actions.set(clip.name, this.mixer.clipAction(clip));
+    for (const clip of src.clips) {
+      const a = this.mixer.clipAction(clip);
+      if (ONCE.has(clip.name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+      this.actions.set(clip.name, a);
+    }
+    this.lookPitch = 0; this.pitchOff = 0; this._applied = [];
+    this.pitchBones = [[this.bones.head, 0.7], [this.bones.chest, 0.3]].map(([b, k]) => (b ? { b, k, ax: probePitch(b, this.root) } : null)).filter((x) => x?.ax);
     this.cur = null; this.lookOff = 0; this._appliedHead = 0;
     this.vel = 0; this._last = null;
     // carry overlay: find, at build, whether rotateX or rotateY swings these arms forward+up on THIS skeleton
@@ -233,7 +263,8 @@ export class KayKitCharacter extends Character {
     if (this._last && dt > 0) { const inst = Math.hypot(p.x - this._last.x, p.z - this._last.z) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
     this._last = { x: p.x, z: p.z };
 
-    const walking = this.vel > 0.12 && !this.hidden;
+    const reacting = this.brain?.state === 'react';
+    const walking = this.vel > 0.12 && !this.hidden && !reacting;          // a reaction wins over being shoved along
     const scaleW = this.model.scale.x * this.baseScale;
     const nomWalk = this.stride?.walk ? this.stride.walk * scaleW : null, nomRun = this.stride?.run ? this.stride.run * scaleW : null;
     let target, rate = 1;
@@ -244,15 +275,19 @@ export class KayKitCharacter extends Character {
     else target = (GESTURE[this.pose] && GESTURE[this.pose] !== 'idle' ? GESTURE[this.pose] : LOOP[this.pose] || 'Idle');
     if (!walking) rate = CLIP_RATE[this.pose] || 1;
     this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
-    this.crossTo(target, walking ? 0.16 : 0.24);
-    // head look-at layered on top of the clip
+    this.crossTo(target, reacting ? 0.07 : walking ? 0.16 : 0.24);       // reactions snap in: the room did something NOW
+    // head look-at (and look-up) layered on top of the clip
     const head = this.bones.head;
+    for (let i = this._applied.length - 1; i >= 0; i--) { const a = this._applied[i]; a.b.rotateOnAxis(a.v, -a.ang); }
+    this._applied.length = 0;
     if (head) head.rotateY(-this._appliedHead);
     this.mixer.update(dt);
     const want = this.lookYaw != null ? clamp(wrapAngle(this.lookYaw - this.root.rotation.y), -1.2, 1.2) : 0;
     this.lookOff += (want - this.lookOff) * Math.min(1, dt * 7);
     this._appliedHead = this.lookOff * 0.6;
     if (head) head.rotateY(this._appliedHead);
+    this.pitchOff += ((this.lookPitch || 0) - this.pitchOff) * Math.min(1, dt * 9);
+    if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
     this._updateCarry(dt);
     for (const m of [this.item, this.hat]) {
       const pop = m?.userData?.pop;
@@ -285,7 +320,7 @@ function headBox(model, headBone) {
   model.updateWorldMatrix(true, true);
   const box = new THREE.Box3(), v = new THREE.Vector3();
   model.traverse((o) => {
-    if (!o.isSkinnedMesh) return;
+    if (!o.isSkinnedMesh || !o.visible) return;                         // a hidden helmet must not size the hat
     const idx = o.skeleton.bones.indexOf(headBone); if (idx < 0) return;
     const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
     for (let i = 0; i < si.count; i++) {

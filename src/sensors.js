@@ -1,7 +1,7 @@
 // Browser sensor hub. Everything runs locally in the page: webcam frames are downscaled to 80x60,
 // analysed, and discarded. Nothing is uploaded or recorded. On the real device this module is the
 // swap point for hardware (mmWave radar, ambient-light sensor, MEMS mic, ToF) emitting the same events.
-import { MotionAnalyzer, LightSensor, BlowDetector, lumaFromRGBA, estimateAudience } from './analysis.js';
+import { MotionAnalyzer, LightSensor, LightStepDetector, BlowDetector, lumaFromRGBA, tileMeans, estimateAudience } from './analysis.js';
 
 const W = 80, H = 60;
 
@@ -17,6 +17,7 @@ export class SensorHub {
     };
     this.motion = new MotionAnalyzer(W, H, { threshold: this.settings.motionThreshold });
     this.light = new LightSensor({ offLevel: this.settings.lightOff, onLevel: this.settings.lightOn });
+    this.lightStep = new LightStepDetector(); this._tiles = new Float32Array(12); this._quietUntil = 0;
     this.blow = new BlowDetector({ sensitivity: this.settings.blowSens });
     this._lastMotionAt = 0; this._lastFaceAt = 0; this._lastSeenAt = -1e9; this._lastAudience = 'unknown';
     this._canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -75,7 +76,40 @@ export class SensorHub {
     const src = ctx.createMediaStreamSource(this.micStream);
     const an = this.analyser = ctx.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.25;
     src.connect(an); this._freq = new Uint8Array(an.frequencyBinCount); this._td = new Uint8Array(an.fftSize);
-    this.state.mic = true;
+    this.state.mic = true; this.state.micPath = 'analyser';
+    // Loudness comes straight off the microphone track when the browser allows it: every sample is seen (a clap between two
+    // slow frames is never missed) and it needs no tap - a wall display never gets one, and browsers keep an AudioContext
+    // suspended until then. The analyser still serves the spectrum (blowing on the frame) once the context may run.
+    this._readTrack(this.micStream.getAudioTracks()[0]);
+  }
+
+  async _readTrack(track) {
+    if (!track || typeof MediaStreamTrackProcessor === 'undefined') { if (this.audioCtx?.state !== 'running') this.state.micPath = 'waiting-for-gesture'; return; }
+    this.state.micPath = 'track';
+    const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+    // 40 ms windows counted in SAMPLES on the microphone's own clock, so a busy main thread only delays a window, never smears it
+    let buf = null, sum = 0, low = 0, n = 0, lp = 0, clock = null, win = 0;
+    try {
+      for (;;) {
+        const { value: frame, done } = await reader.read(); if (done) break;
+        const len = frame.numberOfFrames, sr = frame.sampleRate, a = 1 - Math.exp(-2 * Math.PI * 180 / sr);
+        if (!buf || buf.length < len) buf = new Float32Array(len);
+        try { frame.copyTo(buf, { planeIndex: 0, format: 'f32-planar' }); } catch { frame.close(); continue; }
+        frame.close();
+        const now = performance.now();
+        if (clock == null || now - clock > 1500) clock = now;            // anchor, or catch up after dropped audio; never runs backwards
+        win = Math.round(sr * 0.04);
+        for (let i = 0; i < len; i++) {
+          const x = buf[i]; sum += x * x; lp += a * (x - lp); low += lp * lp;
+          if (++n >= win) {
+            clock += (n / sr) * 1000;
+            const rms = Math.sqrt(sum / n); this.state.level = rms; this.state.volume = Math.min(1, rms * 4);
+            this.emit('audio', { t: clock, level: rms, low: sum > 0 ? low / sum : 0 });
+            sum = low = n = 0;
+          }
+        }
+      }
+    } catch { this.state.micPath = this.audioCtx?.state === 'running' ? 'analyser' : 'waiting-for-gesture'; }
   }
 
   stop() {
@@ -91,14 +125,14 @@ export class SensorHub {
       if (this.faceDetector && now - this._lastFaceAt >= 100) { this._lastFaceAt = now; this._faceStep(now); }
       this._presenceStep(now);
     }
-    if (s.mic && this.analyser) {
+    if (s.mic && this.analyser && this.audioCtx?.state === 'running') {
       this.analyser.getByteFrequencyData(this._freq);
       const r = this.blow.update(now, this._freq, this.audioCtx.sampleRate);
       s.blow = r.level;
       let vol = 0; for (let i = 1; i < 80; i++) if (this._freq[i] > vol) vol = this._freq[i];
       s.volume = vol / 255;
       if (r.fired) this.emit('blow', { level: r.level });
-      if (now - (this._lastAudioAt || 0) >= 50) { // loudness (RMS of the waveform) + how much of it is deep bass
+      if (this.state.micPath !== 'track' && now - (this._lastAudioAt || 0) >= 50) { // loudness (RMS of the waveform) + how much of it is deep bass
         this._lastAudioAt = now; this.analyser.getByteTimeDomainData(this._td);
         let sum = 0; for (let i = 0; i < this._td.length; i++) { const v = (this._td[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / this._td.length);
@@ -116,10 +150,14 @@ export class SensorHub {
     lumaFromRGBA(rgba, W, H, this._luma);
     const m = this.motion.analyze(this._luma);
     s.brightness = m.brightness;
+    // a lamp switched in the room: answer on this very frame (and do not mistake the whole picture changing for a person)
+    const step = this.lightStep.update(now, tileMeans(this._luma, W, H, 4, 3, this._tiles));
+    if (step) { this._quietUntil = now + 700; this.emit('lightStep', { dir: step.dir, mag: step.mag, brightness: m.brightness }); }
+    if (now < this._quietUntil) { m.energy = 0; m.cx = m.cy = null; }
     const cx = m.cx == null ? null : 1 - m.cx; // mirror: user's right = +x
     s.motion = { energy: m.energy, cx: cx ?? s.motion.cx, cy: m.cy ?? s.motion.cy };
     this.emit('motion', { t: now, energy: m.energy, cx, cy: m.cy }); // raw physical signal; the AmbientMapper decides what it means
-    const l = this.light.update(now, m.brightness);
+    const l = this.light.update(now, m.brightness, step);
     if (l) { s.lightsOn = l.lightsOn; this.emit('lights', { on: l.lightsOn, brightness: l.brightness }); }
   }
 

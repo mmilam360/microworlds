@@ -45,6 +45,50 @@ export class MotionAnalyzer {
   }
 }
 
+/** Mean luma of each cell of a gx x gy grid (row-major). */
+export function tileMeans(luma, w, h, gx = 4, gy = 3, out) {
+  out = out || new Float32Array(gx * gy); out.fill(0);
+  const cw = w / gx, chh = h / gy;
+  for (let y = 0; y < h; y++) {
+    const ty = Math.min(gy - 1, (y / chh) | 0), row = y * w;
+    for (let x = 0; x < w; x++) out[ty * gx + Math.min(gx - 1, (x / cw) | 0)] += luma[row + x];
+  }
+  const n = (w * h) / (gx * gy);
+  for (let i = 0; i < out.length; i++) out[i] /= n;
+  return out;
+}
+
+/**
+ * The instant a lamp is switched: the WHOLE picture brightens (or darkens) together within a frame or two. That is what
+ * separates a light switch from a body or a hand passing the lens (which covers one part of the picture first and sweeps
+ * across over several frames) and from auto-exposure (smooth, a few percent per frame). Fires on the first frame that
+ * shows it, so the world can answer immediately. `update(t, tiles)` -> { dir: +1 | -1, mag: 0..1 } | null
+ */
+export class LightStepDetector {
+  constructor({ ratio = 0.35, share = 0.8, lag = 2, sameMs = 1500, oppositeMs = 2500 } = {}) {
+    this.ratio = ratio; this.share = share; this.lag = lag; this.sameMs = sameMs; this.oppositeMs = oppositeMs;
+    this.hist = []; this.last = null;
+  }
+  update(t, tiles) {
+    this.hist.push(Float32Array.from(tiles)); if (this.hist.length > this.lag + 1) this.hist.shift();
+    if (this.hist.length < 2) return null;
+    let best = null;
+    for (let k = 0; k < this.hist.length - 1; k++) {                       // against each of the last `lag` frames
+      const old = this.hist[k]; let up = 0, down = 0; const logs = [];
+      for (let i = 0; i < tiles.length; i++) {
+        const r = (tiles[i] + 4) / (old[i] + 4); logs.push(Math.log(r));
+        if (r >= 1 + this.ratio) up++; else if (r <= 1 - this.ratio * 0.8) down++;
+      }
+      const n = tiles.length, dir = up >= n * this.share ? 1 : down >= n * this.share ? -1 : 0;
+      if (dir) { logs.sort((a, b) => a - b); best = { dir, mag: Math.min(1, Math.max(0.3, Math.abs(logs[logs.length >> 1]) / Math.log(4))) }; break; }
+    }
+    if (!best) return null;
+    if (this.last && t - this.last.t < (this.last.dir === best.dir ? this.sameMs : this.oppositeMs)) return null; // exposure settling after a switch
+    this.last = { t, dir: best.dir }; this.hist.length = 0; this.hist.push(Float32Array.from(tiles));
+    return best;
+  }
+}
+
 /**
  * Room lights on/off from the camera's mean brightness.
  *
@@ -67,11 +111,19 @@ export class LightSensor {
     else this.base = this.recent;
     return { lightsOn: on, brightness: this.recent };
   }
-  update(t, brightness) {
+  /** `step` (optional) is a LightStepDetector verdict for this frame: a real switch flips the state at once. */
+  update(t, brightness, step = null) {
     if (this.t0 == null) { this.t0 = t; this.base = brightness; }
+    if (step && (step.dir > 0) !== this.lightsOn) {                    // a switch: no dwell, and the averages jump with it
+      this.smooth = this.recent = brightness; this.offByAbs = false;
+      this.settleUntil = t + 1800;                                     // the webcam re-exposes for the new light: judge nothing until it has
+      return this._flip(t, step.dir > 0);
+    }
     this.smooth = this.smooth == null ? brightness : this.smooth * 0.8 + brightness * 0.2;
     this.recent = this.recent == null ? brightness : this.recent * 0.6 + brightness * 0.4;
-    const warm = t - this.t0 < 3500; // exposure is still settling right after the camera opens
+    const settling = this.settleUntil != null && t < this.settleUntil;
+    if (this.settleUntil != null && !settling) { if (this.lightsOn) this.base = this.recent; this.settleUntil = null; } // the lit room, as exposed now
+    const warm = t - this.t0 < 3500 || settling; // exposure is still settling right after the camera opens (or a switch)
     if (this.lightsOn) {
       if (this.recent > this.base * 0.85) this.base += (this.recent - this.base) * 0.004; // the lit room, tracked slowly (never during a dip)
       if (!warm) {

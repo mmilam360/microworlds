@@ -88,6 +88,7 @@ sensors.on('audio', (a) => {
 });
 sensors.on('blow', (b) => { log('Air on the microphone', `level ${b.level.toFixed(2)}`); world.gust(clamp(0.55 + b.level * 0.9, 0.55, 1.4)); });
 sensors.on('lights', (e) => { log('Room lights', e.on ? 'on' : 'off'); world.setRoomDark(!e.on); });
+sensors.on('lightStep', (e) => { log('Light switched', `${e.dir > 0 ? 'on' : 'off'}, strength ${e.mag.toFixed(2)}`); world.lightStep(e.dir, e.mag); });
 sensors.on('presence', (p) => { log('Presence', p.present ? `someone is here (${p.people})` : 'nobody'); world.setViewer({ present: p.present, people: p.people }); });
 sensors.on('audience', (a) => { log('Audience', a.value); world.setViewer({ audience: a.value }); });
 
@@ -120,14 +121,16 @@ if (DEV) {
 
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
+// The room is sensed on its own clock, not the render's: a slow frame never delays noticing a light switch or a bang.
+setInterval(() => sensors.tick(performance.now()), 25);
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now; // a long stall (hidden tab) must not teleport anyone
-  sensors.tick(now);
   const s = sensors.state;
   if (s.camera && sensors.settings.parallax && s.head.valid) world.setViewerHead(s.head.x, s.head.y, true);
   else if (s.camera && sensors.settings.parallax && s.presence && s.motion.energy > 0.01) world.setViewerHead(s.motion.cx, s.motion.cy, true);
   else world.setViewerHead(0.5, 0.5, false);
-  world.update(dt); world.render(); dev?.tick(now);
+  for (let left = dt; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));   // keep real time on a slow screen
+  world.render(); dev?.tick(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -67,7 +67,8 @@ export class World {
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03; this.sun.shadow.radius = 4;
     this.fill = new THREE.DirectionalLight('#cfe0ff', 0.4); this.fill.position.set(14, 8, 18);
     this.flashLight = new THREE.AmbientLight('#dfe8ff', 0);
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.fill, this.flashLight);
+    this.roomLamp = new THREE.DirectionalLight('#fff0d4', 0); this.roomLamp.position.set(0, 30, 70);   // the room's own lamp, shining in from out front
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.fill, this.flashLight, this.roomLamp, this.roomLamp.target);
 
     this.diorama = new THREE.Group(); this.scene.add(this.diorama);
     this.charGroup = new THREE.Group(); this.diorama.add(this.charGroup);
@@ -215,7 +216,26 @@ export class World {
   }
   viewerLeft() { /* they drift back to their day on their own */ }
   setViewerHead(x, y, valid) { this.view.tx = valid ? clamp((x - 0.5) * 2, -1, 1) : 0; this.view.ty = valid ? clamp((y - 0.5) * 2, -1, 1) : 0; }
-  setRoomDark(dark) { this.time.roomDark = dark; this.emit('lights', { on: !dark }); }
+  setRoomDark(dark) { if (dark !== this.time.roomDark) this._switchT = 2.5; this.time.roomDark = dark; this.emit('lights', { on: !dark }); }
+  /**
+   * A lamp in the room was just switched (sensed on the frame it happened). On: the light floods into the box - a glare
+   * that blooms at once and fades as eyes adjust, and the villagers squint up at it, shade their eyes, flinch, point.
+   * Off: the box drops into shadow and they look up and around for where the light went. Never everyone the same way.
+   */
+  lightStep(dir, mag = 0.6) {
+    const night = this.env.night > 0.5;
+    if (dir > 0) { this.glare = Math.max(this.glare || 0, 0.55 + 0.45 * mag); this.glareHold = 0.5; }
+    else this.dim = Math.max(this.dim || 0, 0.5 + 0.5 * mag);
+    const awake = this.characters.filter((c) => !c.hidden && !c.dragged);
+    const p = dir > 0 ? clamp(0.55 + mag * 0.4 + (night ? 0.1 : 0), 0, 0.95) : clamp(0.45 + mag * 0.35, 0, 0.85);
+    for (const c of awake) if (Math.random() < p) this.later(0.02 + Math.random() * (dir > 0 ? 0.22 : 0.4), () => c.brain.reactTo(dir > 0 ? 'glare' : 'dimmed', { level: mag }));
+    if (dir > 0 && night) {                                                   // the light woke someone: a face at the door to see what it is
+      const inside = this.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home');
+      const who = inside.find((c) => c.kid) || inside[0];
+      if (who && Math.random() < 0.55) this.later(0.6 + Math.random() * 0.8, () => { if (who.hidden) { who.brain.exitHome(); who.brain.reactTo('glare', { level: mag }); } });
+    }
+    this.emit('lightStep', { dir, mag });
+  }
   setTimeMode(mode) { this.time.mode = mode; }
   setLiveSun(sun) { this.time.sun = sun; }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
@@ -297,7 +317,11 @@ export class World {
   update(dt) {
     dt = Math.min(dt, 0.05); this.t += dt;
     const env = this.env; env.t = this.t;
-    this.daylight = damp(this.daylight, this._targetDaylight(), 1.4, dt); env.night = 1 - this.daylight;
+    this._switchT = Math.max(0, (this._switchT || 0) - dt);
+    this.daylight = damp(this.daylight, this._targetDaylight(), this._switchT > 0 ? 4.5 : 1.4, dt); env.night = 1 - this.daylight;
+    // glare: blooms at once, holds a beat, then fades as eyes adjust; a switched-off lamp leaves a brief extra dark
+    if (this.glareHold > 0) this.glareHold -= dt; else this.glare = Math.max(0, (this.glare || 0) - dt * (0.18 + (this.glare || 0) * 0.3));
+    this.dim = Math.max(0, (this.dim || 0) - dt * 0.6); env.glare = this.glare || 0; env.dim = this.dim;
 
     // weather easing (precip kind swaps only when the old one has faded out)
     const w = this.weather, tg = this.weatherTarget;
@@ -385,16 +409,18 @@ export class World {
     if (lm) { L.hemiI *= lm.hemi; L.sunI *= lm.sun; L.env *= lm.env; if (lm.ground) L.hemiGround.lerp(C(lm.ground), 0.55); }
     // overcast 0..1: cloud cover + precipitation + fog + thunder
     const oc = clamp(env.clouds * 0.5 + env.precipI * 0.6 + env.fog * 0.25 + (env.thunder ? 0.15 : 0), 0, 1);
-    this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiI * (1 - oc * 0.38) + env.flash * 1.4;
+    const gl = env.glare || 0, dm = env.dim || 0;
+    this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = (L.hemiI * (1 - oc * 0.38) + env.flash * 1.4 + gl * 1.3) * (1 - dm * 0.55);
     this.sun.color.copy(L.sun); this.sun.intensity = L.sunI * (1 - oc * 0.9);
     this.fill.intensity = L.fillI * (1 - oc * 0.4);
     this.sun.shadow.intensity = 1 - oc * 0.8; // overcast: shadows soften to a faint ambient hint
     this.scene.environmentIntensity = L.env * (1 - oc * 0.3);
-    this.flashLight.intensity = env.flash * 1.6;
+    this.flashLight.intensity = env.flash * 1.6 + gl * 0.6;
+    this.roomLamp.intensity = gl * 2.2;
     const elev = lerp(7, 22, smoothstep(0.15, 0.95, d)), flip = d < 0.35 ? 1 : -1; // moon from the other side
     if (this.theme.sunPos) { const sp = this.theme.sunPos(d); this.sun.position.set(sp[0], sp[1], sp[2]).normalize().multiplyScalar(40).add(this.sun.target.position); }
     else this.sun.position.set(-9 * flip, elev, -7 * (d < 0.35 ? -0.6 : 1)).normalize().multiplyScalar(40);
-    this.renderer.toneMappingExposure = L.exposure * (1 - env.night * 0.12);
+    this.renderer.toneMappingExposure = L.exposure * (1 - env.night * 0.12) * (1 + gl * 0.45) * (1 - dm * 0.35);
 
     // sky gradient (css)
     const pa = d >= 0.5 ? sky.dusk : sky.night, pb = d >= 0.5 ? sky.day : sky.dusk, t = d >= 0.5 ? (d - 0.5) * 2 : d * 2;
@@ -407,7 +433,11 @@ export class World {
       if (css !== this._skyCss) { this._skyCss = css; this.container.style.background = css; }
     }
     // overcast grade: desaturate + dim the whole picture (cheaper and more convincing than re-tinting every material)
-    this.renderer.domElement.style.filter = oc > 0.02 ? `saturate(${(1 - oc * 0.55).toFixed(3)}) brightness(${(1 - oc * 0.16).toFixed(3)}) contrast(${(1 - oc * 0.06).toFixed(3)})` : '';
+    // ...and the eye's own response to the room: a lamp switched on floods the whole picture (sky included) and fades as
+    // eyes adjust; a lamp switched off sinks it for a moment
+    const grade = oc > 0.02 || gl > 0.01 || dm > 0.01;
+    const filter = grade ? `saturate(${(1 - oc * 0.55 - gl * 0.2).toFixed(3)}) brightness(${((1 - oc * 0.16) * (1 + gl * 0.45) * (1 - dm * 0.32)).toFixed(3)}) contrast(${(1 - oc * 0.06 - gl * 0.1).toFixed(3)})` : '';
+    if (filter !== this._filter) { this._filter = filter; this.renderer.domElement.style.filter = filter; }
     env.overcast = oc;
     // fog is real scene fog (depth-based on the orthographic camera, ~60 units from the eye), tinted to the sky
     const fg = this.scene.fog;

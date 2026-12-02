@@ -124,10 +124,11 @@ export class Brain {
     ch.holdItem(null); ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
     let spec = null;
     if (type === 'gust') spec = this._gustReaction(opts); else if (type === 'notice') spec = this._noticeReaction(opts);
+    else if (type === 'glare') spec = this._glareReaction(opts); else if (type === 'dimmed') spec = this._dimReaction(opts);
     else spec = {
       quake:   { dur: 3.4, pose: 'stumble', say: '!' },
       wave:    { dur: 2.6, pose: 'wave', say: opts.kidAudience ? 'star' : 'heart', face: true },
-      startle: { dur: 0.8, pose: 'hop', say: '!' },
+      startle: { dur: 1.3, pose: ch.kid && Math.random() < 0.5 ? 'jumpLook' : 'flinch', say: '!', face: true },   // flinch, then look out at the room
       cheer:   { dur: 2.4, pose: 'cheer', say: 'star', face: true },
       bow:     { dur: 2.0, pose: 'bow', face: true },
       poke:    { dur: 1.5, pose: 'hop', say: 'heart', face: true },
@@ -137,7 +138,7 @@ export class Brain {
     }[type];
     if (!spec) return;
     this.react = { type, t: 0, ...spec };
-    this.state = 'react'; ch.pose = spec.pose;
+    this.state = 'react'; ch.pose = spec.pose; ch.lookPitch = spec.pitch || 0;
     if (spec.say) ch.say(spec.say, Math.min(2.2, spec.dur));
     if (spec.lookYaw != null) { ch.lookAtYaw(spec.lookYaw); this.faceTo = spec.lookYaw; return; }
     if (type === 'waveBack' && opts.toward) { ch.lookAtYaw(faceYaw(ch.root.position, opts.toward.root.position)); this.faceTo = faceYaw(ch.root.position, opts.toward.root.position); }
@@ -165,6 +166,20 @@ export class Brain {
       w.charGroup.add(m); m.position.set(land.x, 0.12, land.z); m.rotation.set(0, rnd(0, 6.28), 0);
     } });
     this.errand = { hat, land };
+  }
+  /** A lamp came on in the room: the light floods in from out front and above. Squint up into it, shade the eyes, flinch. */
+  _glareReaction({ level = 0.7 } = {}) {
+    const ch = this.ch, r = Math.random(), cam = this.w.camYaw;
+    const style = ch.kid && r < 0.4 ? 'jumpLook' : r < 0.34 ? 'shadeEyes' : r < 0.54 ? 'flinch' : r < 0.72 ? 'squint' : r < 0.86 ? 'turnAway' : 'pointUp';
+    const pose = { squint: 'look', turnAway: 'shadeEyes', pointUp: 'pointUp', flinch: 'recoil' }[style] || style;
+    if (style === 'flinch') this.push = { vx: 0, vz: -(0.9 + level * 0.7), t: 0.45, T: 0.45 };   // knocked back a step by it
+    const yaw = style === 'turnAway' ? cam + Math.PI + rnd(-0.6, 0.6) : cam + rnd(-0.45, 0.45);   // some just turn their back on it
+    return { dur: rnd(2.4, 4.2) + level * 0.6, pose, lookYaw: yaw, pitch: style === 'turnAway' ? 0.1 : rnd(0.6, 0.85), style };
+  }
+  /** The lamp went out: a startled look up and around for where the light went. */
+  _dimReaction() {
+    const ch = this.ch, yaw0 = ch.root.rotation.y;
+    return { dur: rnd(2.2, 3.8), pose: ch.kid && Math.random() < 0.3 ? 'flinch' : 'look', lookYaw: yaw0 + rnd(-1.4, 1.4), pitch: rnd(0.25, 0.45), scanAt: rnd(0.7, 1.1), yaw0 };
   }
   /** Turn to look at something (a position, or the viewer), maybe with an emote - then carry on. */
   _noticeReaction({ toward = 'camera', emote, wave = false, up = false } = {}) {
@@ -393,13 +408,25 @@ export class Brain {
       const r = this.react; r.t += dt;
       if (r.type === 'quake') ch.pose = r.t < 2.3 ? 'stumble' : r.t < 3.0 ? 'fall' : 'idle';
       if (r.type === 'wave' || r.type === 'cheer' || r.type === 'bow' || r.type === 'poke') this.turnToward(w.camYaw, dt);
+      if (r.type === 'startle') this.turnToward(w.camYaw, dt * (r.t < 0.35 ? 1.4 : 2.4));   // the whole body comes round, not just the neck
+      if (r.type === 'glare') {
+        this.turnToward(this.faceTo ?? w.camYaw, dt * 2.4);
+        if (r.style === 'flinch') { ch.lookPitch = r.t < 0.5 ? 0.2 : r.pitch; if (r.t > 0.6 && ch.pose === 'recoil') ch.pose = Math.random() < 0.5 ? 'look' : 'shadeEyes'; }
+        if (r.style === 'jumpLook' && r.t > 0.95 && ch.pose === 'jumpLook') ch.pose = Math.random() < 0.6 ? 'cheer' : 'pointUp';   // kids love it
+        if (r.t > r.dur - 0.7) { ch.pose = 'look'; ch.lookPitch = 0.15; }                 // eyes adjusting
+      }
+      if (r.type === 'dimmed') {
+        if (r.t >= r.scanAt) { r.scanAt = r.t + rnd(0.7, 1.2); this.faceTo = r.yaw0 + rnd(-1.5, 1.5); ch.lookAtYaw(this.faceTo); }
+        this.turnToward(this.faceTo, dt * 1.4);
+        if (ch.pose === 'flinch' && r.t > 0.6) ch.pose = 'look';
+      }
       if (r.type === 'wave' && r.t > 1.7) ch.pose = 'idle';
       if ((r.type === 'waveBack' || r.type === 'notice' || r.type === 'gust') && this.faceTo != null) this.turnToward(this.faceTo, r.type === 'gust' ? dt * 1.5 : dt);
       if (r.type === 'notice' && r.wave && r.t > 1.1 && r.t < r.dur - 0.4) ch.pose = 'wave';
       if (r.type === 'gust' && r.style === 'tumble') ch.pose = r.t < 0.9 ? 'stumble' : r.t < 1.5 ? 'fall' : 'idle';
-      if (this.push && this.push.t > 0) { const P = ch.root.position, k = this.push.t / this.push.T; P.x += this.push.vx * dt * k; this.w.resolve(P, 0.2); this.push.t -= dt; }
+      if (this.push && this.push.t > 0) { const P = ch.root.position, k = this.push.t / this.push.T; P.x += this.push.vx * dt * k; P.z += (this.push.vz || 0) * dt * k; this.w.resolve(P, 0.2); this.push.t -= dt; }
       if (r.t >= r.dur) {
-        this.react = null; ch.lookAtYaw(null); ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.3, 1.2);
+        this.react = null; ch.lookAtYaw(null); ch.lookPitch = 0; ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.3, 1.2);
         if (this.errand) { const ft = this.w.theme.tasks.find((x) => x.id === 'fetchHat'); if (!ft || !this.begin(ft)) { ch.restoreHat(); this.errand = null; } }
       }
       return;

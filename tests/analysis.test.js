@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MotionAnalyzer, LightSensor, BlowDetector, estimateAudience, lumaFromRGBA } from '../src/analysis.js';
+import { MotionAnalyzer, LightSensor, LightStepDetector, BlowDetector, estimateAudience, lumaFromRGBA, tileMeans } from '../src/analysis.js';
 import { mapWeather, daylightFactor, fallbackSun, mapWWO, sunTimes } from '../src/live.js';
 
 const W = 64, H = 48;
@@ -58,6 +58,42 @@ test('lights: slow natural change (dusk, clouds) never flips; a hand over the le
   const dusk = new LightSensor(); assert.deepEqual(run(dusk, (s) => 120 - 55 * Math.min(1, s / 300), 0, 320000), []);
   const hand = new LightSensor(); const f = (s) => (s > 12 && s < 12.7 ? 8 : s > 20 && s < 20.8 ? 14 : 118);
   assert.deepEqual(run(hand, f, 0, 40000), []);
+});
+
+// ---- the instant a lamp is switched (LightStepDetector): whole-picture steps fire on the first frame, sweeps never do
+const room = (level, cover = null) => { const f = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f[y * W + x] = cover && x < cover ? 9 : Math.max(0, Math.min(255, level + ((x * 7 + y * 13) % 11) - 5)); return f; };
+const stepRun = (frames, step = 55) => { const d = new LightStepDetector(); const ev = []; frames.forEach((f, i) => { const e = d.update(i * step, tileMeans(f, W, H)); if (e) ev.push({ ...e, i }); }); return ev; };
+
+test('light switch: lamp on is caught on the very frame it happens, lamp off too', () => {
+  const on = stepRun([...Array(10).fill(room(22)), ...Array(10).fill(room(150))]);
+  assert.deepEqual(on.map((e) => [e.dir, e.i]), [[1, 10]]);
+  assert.ok(on[0].mag > 0.8, 'a big step is a strong glare: ' + on[0].mag);
+  const off = stepRun([...Array(10).fill(room(150)), ...Array(10).fill(room(14))]);
+  assert.deepEqual(off.map((e) => [e.dir, e.i]), [[-1, 10]]);
+});
+
+test('light switch: a switch that lands across two frames (rolling shutter / exposure) still fires once', () => {
+  const ev = stepRun([...Array(8).fill(room(20)), room(48), ...Array(10).fill(room(160))]);
+  assert.equal(ev.length, 1); assert.equal(ev[0].dir, 1); assert.ok(ev[0].i <= 9);
+});
+
+test('light switch: a body or hand sweeping across the lens, auto-exposure drift and the exposure rebound never fire', () => {
+  const sweep = []; for (let i = 0; i < 12; i++) sweep.push(room(120)); for (let c = 0; c <= W; c += 6) sweep.push(room(120, c)); for (let i = 0; i < 8; i++) sweep.push(room(120, W));
+  assert.deepEqual(stepRun(sweep), [], 'a sweep is not a switch');
+  const drift = []; for (let i = 0; i < 60; i++) drift.push(room(20 + i * 2));
+  assert.deepEqual(stepRun(drift), [], 'auto-exposure ramps are not switches');
+  const rebound = stepRun([...Array(6).fill(room(20)), ...Array(4).fill(room(230)), ...Array(10).fill(room(120))]);
+  assert.deepEqual(rebound.map((e) => e.dir), [1], 'the camera re-exposing after the lamp came on is not the lamp going off');
+});
+
+test('light switch: the LightSensor flips immediately on a step and does not flip back while the webcam re-exposes', () => {
+  const ls = new LightSensor(); const ev = []; let t = 0;
+  for (let i = 0; i < 80; i++, t += 55) { const e = ls.update(t, 120); if (e) ev.push(e); }
+  const off = ls.update(t, 10, { dir: -1, mag: 1 }); assert.equal(off.lightsOn, false); t += 55;
+  for (let i = 0; i < 60; i++, t += 55) { const e = ls.update(t, 10 + Math.min(40, i * 2)); if (e) ev.push(e); }   // auto-exposure brightens the dark room back up
+  const on = ls.update(t, 200, { dir: 1, mag: 1 }); assert.equal(on.lightsOn, true); t += 55;
+  for (let i = 0; i < 80; i++, t += 55) { const e = ls.update(t, 200 - Math.min(90, i * 4)); if (e) ev.push(e); }   // re-exposing down to a lit 110
+  assert.deepEqual(ev, [], JSON.stringify(ev));
 });
 
 function spectrum(fn, n = 512) { const a = new Uint8Array(n); for (let i = 0; i < n; i++) a[i] = Math.max(0, Math.min(255, fn(i))); return a; }

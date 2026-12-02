@@ -10,6 +10,7 @@ import { blobShadow, ball, cyl, cone, rbox, clamp, wrapAngle } from './shapes.js
 
 // A thin dark shell around every body (inverted hull, pushed out along the normals BEFORE skinning so it follows every pose):
 // at 20-40 px tall a villager otherwise melts into pale snow. ?outline=0 turns it off (QA baseline).
+const LIFE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('life') !== '0';   // ?life=0: the bare clips (QA baseline)
 const OUTLINE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('outline') !== '0';
 let _outlineMat = null;
 function outlineMaterial() {
@@ -114,7 +115,7 @@ function probePitch(bone, root) {
   return { v: new THREE.Vector3(best.axis === 'x' ? best.sign : 0, 0, best.axis === 'z' ? best.sign : 0) };
 }
 
-const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3();
+const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1), _Y = new THREE.Vector3(0, 1, 0);
 
 export class KayKitCharacter extends Character {
   _build() {
@@ -174,7 +175,7 @@ export class KayKitCharacter extends Character {
       if (ONCE.has(clip.name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
       this.actions.set(clip.name, a);
     }
-    this.lookPitch = 0; this.pitchOff = 0; this._applied = [];
+    this.lookPitch = 0; this.pitchOff = 0; this._applied = []; this._life = []; this._lph = Math.random() * 6.28;
     this.pitchBones = [[this.bones.head, 0.7], [this.bones.chest, 0.3]].map(([b, k]) => (b ? { b, k, ax: probePitch(b, this.root) } : null)).filter((x) => x?.ax);
     this.cur = null; this.lookOff = 0; this._appliedHead = 0;
     this.vel = 0; this._last = null;
@@ -309,6 +310,17 @@ export class KayKitCharacter extends Character {
     this.lookOff += (want - this.lookOff) * Math.min(1, dt * 7);
     this._appliedHead = this.lookOff * 0.6;
     if (head) head.rotateY(this._appliedHead);
+    // a living idle layered over the clip: breathing in the chest, a slow weight shift through the hips, a lean into the wind
+    for (let i = this._life.length - 1; i >= 0; i--) { const a = this._life[i]; a.b.rotateOnAxis(a.v, -a.ang); }
+    this._life.length = 0;
+    if (LIFE_ON && !walking && !reacting && !this.hidden && !/^(Sit|Lie)/.test(this.cur || '')) {
+      const e = this.brain?.w?.env, ph = this._lph, wind = Math.min(1, e?.wind ?? 0), dir = e?.windDir ?? 1;
+      const add = (b, v, ang) => { if (b && Math.abs(ang) > 1e-5) { b.rotateOnAxis(v, ang); this._life.push({ b, v, ang }); } };
+      const pc = this.pitchBones.find((p) => p.b === this.bones.chest);
+      if (pc) add(pc.b, pc.ax.v, Math.sin(this.t * 1.75 + ph) * 0.018);                                      // breath
+      add(this.bones.hip, _Z, Math.sin(this.t * 0.52 + ph * 1.3) * 0.032 + dir * wind * 0.05);              // shifts weight; leans downwind into a gust
+      add(this.bones.hip, _Y, Math.sin(this.t * 0.31 + ph * 0.7) * 0.04);                                   // a slow turn of the hips
+    }
     this.pitchOff += ((this.lookPitch || 0) - this.pitchOff) * Math.min(1, dt * 9);
     if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
     this._updateCarry(dt);

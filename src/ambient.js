@@ -73,8 +73,17 @@ export class AmbientMapper {
    */
   pushAudio(t, a) {
     const o = this.o, out = [];
-    const db = 20 * Math.log10(Math.max(a.level, 1e-5));
     const dt = this.prevAudioT == null ? 0.05 : clamp((t - this.prevAudioT) / 1000, 0.005, 1); this.prevAudioT = t;
+    // The frame may be playing sound of its own (footsteps, crackle, chimes). `a.self` is the linear RMS of what it is playing right now.
+    // Speaker -> air -> microphone adds a fraction of that power to what the mic hears, so subtract a (deliberately generous) estimate of it:
+    // the coupling is learned as the SMALLEST mic/self power ratio seen (it can only be that small if the room was quiet), starts cautious
+    // (0.3) and may drift up slowly. The playback level is peak-held ~150 ms because air and buffers delay it. With no self sound, nothing changes.
+    this.selfHold = Math.max(a.self ?? 0, (this.selfHold ?? 0) * Math.exp(-dt / 0.15));
+    const selfPow = this.selfHold * this.selfHold, micPow = a.level * a.level;
+    if ((a.self ?? 0) > 0.004) { const r = micPow / ((a.self) * (a.self)); this.coupling = this.coupling == null ? Math.min(0.3, r) : Math.min(this.coupling * (1 + dt * 0.02), r); this.coupling = clamp(this.coupling, 0.002, 0.5); }
+    const echo = selfPow > 1e-9 ? (this.coupling ?? 0.3) * selfPow * 1.6 : 0;
+    const level = echo ? Math.sqrt(Math.max(micPow - echo, 1e-10)) : a.level;
+    const db = 20 * Math.log10(Math.max(level, 1e-5));
     if (this.floorDb == null) this.floorDb = db;
     const tau = db < this.floorDb ? 1.5 : 400;                       // seconds: follows a quieter room quickly, a louder one very slowly
     this.floorDb = clamp(this.floorDb + (db - this.floorDb) * (1 - Math.exp(-dt / tau)), -78, -34);

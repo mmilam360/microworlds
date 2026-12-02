@@ -82,7 +82,15 @@ export function buildWinterBox(world) {
 
   const moonMat = new THREE.MeshBasicMaterial({ color: '#fff6df', transparent: true, opacity: 0, fog: false, toneMapped: false });
   // the flatter camera sees the back wall only from the hilltops (~y 1.5) to y ~3.6: sky bodies live in that band
-  const moon = new THREE.Mesh(new THREE.CircleGeometry(0.46, 32), moonMat); moon.position.set(-7.5, 3.0, BACK_Z + 0.03); group.add(moon);
+  // the moon is the REAL moon: its phase follows the calendar (days since the new moon of 2000-01-06, 29.53-day cycle)
+  const lunarPhase = (((Date.now() / 86400000 - 10962.76) % 29.530588) + 29.530588) % 29.530588 / 29.530588;
+  moonMat.map = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), R = 62, p = lunarPhase, k = Math.cos(2 * Math.PI * p);
+    g.save(); if (p >= 0.5) { g.translate(128, 0); g.scale(-1, 1); }                                                    // waning: lit on the left
+    g.fillStyle = 'rgba(150,160,200,0.20)'; g.beginPath(); g.arc(64, 64, R, 0, 7); g.fill();                              // the dark face, faintly earthlit
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(64, 64, R, -Math.PI / 2, Math.PI / 2, false); g.ellipse(64, 64, Math.max(0.5, R * Math.abs(k)), R, 0, Math.PI / 2, -Math.PI / 2, k > 0); g.closePath(); g.fill(); g.restore();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  moonMat.needsUpdate = true;
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(0.46, 32), moonMat); moon.userData.lunarPhase = lunarPhase; moon.position.set(-7.5, 3.0, BACK_Z + 0.03); group.add(moon);
   const moonHalo = glowSprite('#cfd8ff', 3.4); moonHalo.position.set(-7.5, 3.0, BACK_Z + 0.04); group.add(moonHalo);
   const sunGlow = glowSprite('#ffb27a', 9); sunGlow.position.set(-9.5, 2.2, BACK_Z + 0.05); group.add(sunGlow);
   const starPos = new Float32Array(140 * 3);

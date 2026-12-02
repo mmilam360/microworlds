@@ -103,3 +103,32 @@ test('a gust is still seen when loud audio frames arrive in between the motion f
   for (let i = 0; i < 14; i++, t += 45) { ev.push(...m.pushMotion(t, { energy: 0.12, cx: 0.1 + i * 0.05 })); m.pushAudio(t + 5, { level: 0.003, low: 0.02 }); }
   assert.ok(ev.some((e) => e.type === 'gust'), 'a fast sweep across the frame made no gust once audio frames were interleaved: ' + JSON.stringify(ev));
 });
+
+// ---- the frame's own sound must never read as a bang in the room
+function runRoom({ gated, withClap }) {
+  const m = new AmbientMapper(), ev = []; let t = 0;
+  const C = 0.25;                                                       // speaker -> mic power coupling of this imagined room
+  const rng = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+  for (let i = 0; i < 1500; i++, t += 40) {                             // 60 s of 40 ms windows
+    const sec = t / 1000;
+    const stepBurst = (sec % 0.6) < 0.08 ? 0.05 + 0.02 * rng() : 0;     // a footstep every 0.6 s
+    const chime = (sec % 30) > 10 && (sec % 30) < 10.3 ? 0.06 : 0;      // a chime
+    const self = Math.hypot(stepBurst, chime, 0.004);
+    const clap = withClap && Math.abs(sec - 45) < 0.04 ? 0.45 : 0;
+    const room = 0.002 * (0.8 + 0.4 * rng());
+    const mic = Math.sqrt(room * room + C * self * self + clap * clap);
+    for (const e of m.pushAudio(t, { level: mic, low: 0.1, self: gated ? self : 0 })) ev.push({ t: sec, type: e.type });
+  }
+  return ev;
+}
+test('the frame hearing its own footsteps and chimes is a startle WITHOUT the gate (so the test means something)', () => {
+  assert.ok(runRoom({ gated: false, withClap: false }).length >= 1, 'ungated, the frame should startle at itself in this room');
+});
+test('with the gate, its own footsteps and chimes never startle the room', () => {
+  const ev = runRoom({ gated: true, withClap: false });
+  assert.deepEqual(ev, [], 'the frame startled at its own sound: ' + JSON.stringify(ev.slice(0, 4)));
+});
+test('with the gate, a real clap in the room is still heard over the frame\'s own sound', () => {
+  const ev = runRoom({ gated: true, withClap: true });
+  assert.ok(ev.some((e) => e.type === 'noise' && Math.abs(e.t - 45) < 0.3), 'the clap was lost: ' + JSON.stringify(ev));
+});

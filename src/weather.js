@@ -92,7 +92,8 @@ export class WeatherFX {
         p.x += (Math.sin(t * 0.9 + p.ph) * 0.35 + wx * 0.55) * dt; p.z += Math.cos(t * 0.7 + p.ph) * 0.25 * dt;
         if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
         if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
+        const depth = (p.z - this.vol.z0) / Math.max(1, this.vol.z1 - this.vol.z0);                       // near flakes are big and soft, far ones fine
+        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (0.55 + 0.95 * Math.min(1, Math.max(0, depth)))); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
       }
       this.snow.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
     }

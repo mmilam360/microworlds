@@ -19,7 +19,7 @@ const SUITES = quick
   ? [['unit', 'node', UNIT], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']], ['smoke', 'node', ['qa/smoke.mjs']]]
   : [['unit', 'node', UNIT], ['layout', 'node', ['qa/layout.mjs']], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']],
      ['feedback', 'node', ['qa/feedback.mjs']], ['smoke', 'node', ['qa/smoke.mjs']], ['behaviors', 'node', ['qa/behaviors.mjs']], ['gates', 'node', ['qa/gates.mjs']],
-     ['environment', 'node', ['qa/environment.mjs']], ['village', 'node', ['qa/village.mjs']], ['look-check', 'node', ['qa/look-check.mjs']], ['legibility', 'node', ['qa/legibility.mjs']], ['stage', 'node', ['qa/stage.mjs']], ['visual', 'node', ['qa/visual.mjs']],
+     ['environment', 'node', ['qa/environment.mjs']], ['village', 'node', ['qa/village.mjs']], ['look-check', 'node', ['qa/look-check.mjs']], ['legibility', 'node', ['qa/legibility.mjs']], ['stage', 'node', ['qa/stage.mjs']], ['motion', 'node', ['qa/motion.mjs']], ['sound', 'node', ['qa/sound.mjs']], ['visual', 'node', ['qa/visual.mjs']],
      ...(fs.existsSync(path.join(root, 'qa/extra.list')) ? fs.readFileSync(path.join(root, 'qa/extra.list'), 'utf8').split('\n').filter(Boolean).map((n) => [n, 'node', [`qa/${n}.mjs`]]) : [])];
 
 const TOKEN = (name, out) => name === 'unit' ? /^(# |ℹ )fail 0$/m.test(out) && /^(# |ℹ )pass [1-9]\d*/m.test(out) : new RegExp(`${name.replace(/-/g, '_').toUpperCase()}_PASS`).test(out);

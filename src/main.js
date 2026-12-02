@@ -8,8 +8,11 @@ import { SensorHub } from './sensors.js';
 import { getLocation, fetchLiveWeather, sunTimes } from './live.js';
 import { clamp } from './shapes.js';
 import { AmbientMapper } from './ambient.js';
+import { WorldSound } from './sound.js';
 
 const params = new URLSearchParams(location.search);
+const SOUND = params.get('sound') === '1' || (() => { try { return localStorage.getItem('mw-sound') === '1'; } catch { return false; } })();
+let sound = null;                                     // OFF unless asked for (?sound=1): a wall frame must never surprise a room
 const DEV = params.has('dev'), SENSORS = params.get('sensors') !== '0', LIVE = params.get('live') !== '0', RIG = params.get('rig') || 'kaykit';
 const glass = document.querySelector('#glass');
 
@@ -80,7 +83,7 @@ sensors.on('motion', (m) => {
   world.setBreeze(ambient.breeze);
 });
 sensors.on('audio', (a) => {
-  for (const ev of ambient.pushAudio(a.t, a)) {
+  for (const ev of ambient.pushAudio(a.t, { ...a, self: sound ? sound.level : 0 })) {
     if (ev.type === 'noise') { log('Loud noise', `level ${ev.level.toFixed(2)}`); world.noise(ev.level); }
     else if (ev.type === 'thump') { log('Heavy thump', `level ${ev.level.toFixed(2)}`); world.quake(clamp(0.45 + ev.level * 0.5, 0.45, 0.95)); }
   }
@@ -109,6 +112,7 @@ const arm = () => {
 for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListener(ev, arm, { passive: true });
 (async function boot() {
   sensors.primeAudio();
+  if (SOUND && sensors.audioCtx) { sound = new WorldSound(sensors.audioCtx, world); window.__sound = sound; }
   if (SENSORS) await Promise.allSettled([enableCamera(), enableMic()]);
   await setWeatherMode(LIVE ? 'live' : 'clear').catch((e) => log('Weather', e.message));
 })();
@@ -128,6 +132,7 @@ function frame(now) {
   // The picture NEVER changes perspective: the camera is a fixed window into the world. People in the room affect the
   // villagers (wind, noise, light, greetings) but nothing the sensors see ever steers the view.
   for (let left = dt; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));   // keep real time on a slow screen
+  sound?.update(dt);
   world.render(); dev?.tick(now);
   requestAnimationFrame(frame);
 }

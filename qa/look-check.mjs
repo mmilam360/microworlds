@@ -66,6 +66,7 @@ assert.deepEqual([plain.level, mini.level], [0, 2], 'forced quality levels were 
     const cs = find('cloudShadow')[0]; o.cloudShadowOpacity = +cs.material.opacity.toFixed(3); const off0 = cs.material.map.offset.x; for (let i = 0; i < 100; i++) up(0.05); o.cloudShadowDrift = +Math.abs(cs.material.map.offset.x - off0).toFixed(4);
     w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.05, wind: 0.1 }); for (let i = 0; i < 100; i++) up(0.05);
     let dayLit = 0; for (let i = 0; i < 60; i++) { up(0.05); dayLit = Math.max(dayLit, lit()); }
+    { let moon = null; w.theme.group.traverse((m) => { if (m.userData.lunarPhase != null) moon = m; }); o.moonPhase = moon ? +moon.userData.lunarPhase.toFixed(3) : null; o.moonTex = !!moon?.material.map; }
     o.sparkleCount = sp.geometry.attributes.position.count; o.sparkleDay = dayLit; o.sparkleNight = nightLit;
     const b0 = w.breaths || 0; for (let i = 0; i < 20 * 60; i++) up(0.05); o.breathsPerMin = (w.breaths || 0) - b0;
     return o;
@@ -75,6 +76,7 @@ assert.deepEqual([plain.level, mini.level], [0, 2], 'forced quality levels were 
   assert.ok(r.lampPools >= 4 && r.lampPoolNight > 0.25 && r.lampPoolDay < 0.05, 'lamps should throw a pool of light on the snow at night only: ' + JSON.stringify(r));
   assert.ok(r.cloudShadowOpacity > 0.05 && r.cloudShadowDrift > 0.002, 'cloud shadows should be visible under cloud and drifting: ' + JSON.stringify(r));
   assert.ok(r.sparkleCount >= 100 && r.sparkleDay >= 3 && r.sparkleNight < r.sparkleDay + 2, 'snow should sparkle in the sun: ' + JSON.stringify(r));
+  assert.ok(r.moonPhase != null && r.moonPhase >= 0 && r.moonPhase < 1 && r.moonTex, 'the moon should follow the calendar: ' + JSON.stringify(r));
   assert.ok(r.breathsPerMin >= 20, 'villagers should breathe visible clouds in the cold: ' + JSON.stringify(r));
 }
 const lv = await shot(1, 'day'); assert.equal(lv.level, 1, 'quality level 1 not honoured');

@@ -377,7 +377,7 @@ export function makeVillage(o) {
 
   refreshLogs(); refreshDepot();
   return {
-    state: st, ledger: vg, update, hooks, commitFolk, retargetSite, refreshLogs, refreshDepot, trail, layout: { woodpile, depot, fireAt, tend },
+    state: st, ledger: vg, update, hooks, commitFolk, retargetSite, refreshLogs, refreshDepot, trail, layout: { woodpile, depot, fireAt, tend, slots },
     tasks: [stokeFire, gatherWood, deliverParcel, deliverCarried, rollSnowball, visitHome, restock],
     stamp,
   };

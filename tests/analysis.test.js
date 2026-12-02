@@ -23,7 +23,7 @@ test('luma conversion', () => {
 test('lights: a room that is already dark when the camera opens flips off after a dwell; hysteresis; bright flips on', () => {
   const ls = new LightSensor({ offLevel: 38, onLevel: 58, dwellMs: 900 });
   const ev = []; let t = 0;
-  for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 20); if (e) ev.push(e); }
+  for (let i = 0; i < 70; i++, t += 100) { const e = ls.update(t, 20); if (e) ev.push(e); }       // settles for 3.5 s, then a 0.9 s dwell
   assert.deepEqual(ev.map((e) => e.lightsOn), [false]);
   for (let i = 0; i < 20; i++, t += 100) { const e = ls.update(t, 48); if (e) ev.push(e); } // between thresholds: stays off
   assert.deepEqual(ev.map((e) => e.lightsOn), [false]);
@@ -84,6 +84,12 @@ test('light switch: a body or hand sweeping across the lens, auto-exposure drift
   assert.deepEqual(stepRun(drift), [], 'auto-exposure ramps are not switches');
   const rebound = stepRun([...Array(6).fill(room(20)), ...Array(4).fill(room(230)), ...Array(10).fill(room(120))]);
   assert.deepEqual(rebound.map((e) => e.dir), [1], 'the camera re-exposing after the lamp came on is not the lamp going off');
+});
+
+test('lights: a webcam that opens black and ramps up its exposure is NOT a dark room', () => {
+  const ls = new LightSensor(); const ev = [];
+  for (let t = 0; t < 12000; t += 55) { const e = ls.update(t, t < 1800 ? 3 : Math.min(110, 3 + (t - 1800) * 0.06)); if (e) ev.push({ ...e, t }); }
+  assert.deepEqual(ev, [], JSON.stringify(ev));
 });
 
 test('light switch: the LightSensor flips immediately on a step and does not flip back while the webcam re-exposes', () => {

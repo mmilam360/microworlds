@@ -52,7 +52,7 @@ const DECOR = {
 };
 export const DECOR_IDS = Object.keys(DECOR);
 
-export function makeEvolution({ world, group, obstacles, sites, treeAt }) {
+export function makeEvolution({ world, group, obstacles, sites, treeAt, keepClear = [] }) {   // keepClear: [{x, z, c}] - places villagers stand/work; a new item's whole footprint stays c clear of each
   const dir = world.director, vg = dir.state.village;
   const planted = new Map();                                     // sapling index -> { p, obs, h, grow }
   const reserved = new Set();                                    // sapling indexes somebody is on their way to plant (runtime only)
@@ -78,7 +78,8 @@ export function makeEvolution({ world, group, obstacles, sites, treeAt }) {
   const order = [...DECOR_IDS]; for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(dayRng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   const pois = [];
   const nToday = 4 + Math.floor(dayRng() * 3);                    // 4 to 6 items
-  const fits = (site, rs) => rs.every((r) => obstacles.every((o) => (o.type === 'circle' ? Math.hypot(site.x + (r.dx || 0) - o.x, site.z - o.z) - o.r : 9) > r.r + 0.35));
+  const fits = (site, rs) => rs.every((r) => obstacles.every((o) => (o.type === 'circle' ? Math.hypot(site.x + (r.dx || 0) - o.x, site.z - o.z) - o.r : 9) > r.r + 0.35)
+    && keepClear.every((k) => Math.hypot(site.x + (r.dx || 0) - k.x, site.z - k.z) > r.r + k.c));          // never on top of a place someone needs to stand
   const freeSites = [...SITES_FOR_DECOR];
   for (let i = 0, placed = 0; i < order.length && placed < nToday; i++) {
     const id = order[i], b = DECOR[id]();

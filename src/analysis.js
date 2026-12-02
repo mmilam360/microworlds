@@ -131,7 +131,7 @@ export class LightSensor {
         else if (this.recent >= this.base * 0.8) this.dipAt = null;
         if (this.dipAt != null && t - this.dipAt >= 1200 && this.recent < this.base * 0.8) { this.offByAbs = false; return this._flip(t, false); }
       }
-      if (this.smooth < this.offLevel) {           // absolute rule: a room that was already dark when the camera opened
+      if (!warm && this.smooth < this.offLevel) {  // absolute rule: a room that was already dark when the camera opened (judged only once the exposure has settled: a webcam opens black)
         if (this._since == null) this._since = t;
         if (t - this._since >= this.dwellMs) { this.offByAbs = true; return this._flip(t, false); }
       } else this._since = null;

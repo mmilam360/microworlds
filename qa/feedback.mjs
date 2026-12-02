@@ -49,8 +49,9 @@ const R = await p.evaluate(() => ({ ...window.__fb, mic: window.__mw.sensors.sta
 await b.close();
 
 // light: the first analysed camera frame whose brightness jumped >40% against the one before it
-const steps = [];
+const steps = [], warmEnd = (R.steps[0]?.t ?? 0) + 5000;      // the page ignores the camera's first ~4 s (a webcam opens black and ramps its exposure)
 for (let i = 1; i < R.steps.length; i++) {
+  if (R.steps[i].t < warmEnd) continue;
   const a = R.steps[i - 1].br, c = R.steps[i].br;
   if (a > 0 && c > 0 && (c / a > 1.4 || c / a < 0.6) && (!steps.length || R.steps[i].t - steps[steps.length - 1].t > 1500)) steps.push({ t: R.steps[i].t, dir: c > a ? 1 : -1 });
 }

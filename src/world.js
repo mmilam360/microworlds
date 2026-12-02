@@ -38,6 +38,8 @@ const SKY_OVERRIDES = {
   winter: { day: ['#bcd6ea', '#eef3f7'], night: ['#0a0f26', '#1c2750'], cloud: '#fffdf8' },
 };
 
+const BOOT_GRACE = 45;   // seconds of world time after opening during which a change of hour is taken at once, not walked into
+
 export class World {
   constructor(container) {
     this.container = container;
@@ -57,7 +59,7 @@ export class World {
     this.persp = new THREE.PerspectiveCamera(30, 4 / 3, 0.5, 220);
     this.camera = this.ortho;
     this.camTarget = new THREE.Vector3(0, -0.55, 0);
-    this.view = { px: 0, py: 0, tx: 0, ty: 0 }; // head-tracked parallax (-1..1)
+    this.view = { px: 0, py: 0, tx: 0, ty: 0 }; // legacy orthographic themes only; always 0 (the box camera is fixed)
     this.camYaw = 45 * DEG;
 
     this.hemi = new THREE.HemisphereLight('#ffffff', '#cccccc', 1);
@@ -203,6 +205,7 @@ export class World {
   }
   /** Someone walked up to the frame: a few villagers pop out to greet, kids first, and everyone nearby turns. */
   viewerArrived() {
+    if (this.t < BOOT_GRACE) return;                                                // the page just opened: whoever is at the screen is not 'walking up' to it
     if (this._greetT && this.t - this._greetT < 25) return;                        // not every footstep in the room
     this._greetT = this.t;
     const porch = this.theme.spots.home?.[0]; if (!porch) return;
@@ -215,8 +218,7 @@ export class World {
     for (const c of this.characters) if (!c.hidden && Math.random() < 0.5) this.later(0.3 + Math.random(), () => c.brain.reactTo('wave', { toward: door }));
   }
   viewerLeft() { /* they drift back to their day on their own */ }
-  setViewerHead(x, y, valid) { this.view.tx = valid ? clamp((x - 0.5) * 2, -1, 1) : 0; this.view.ty = valid ? clamp((y - 0.5) * 2, -1, 1) : 0; }
-  setRoomDark(dark) { if (dark !== this.time.roomDark) this._switchT = 2.5; this.time.roomDark = dark; this.emit('lights', { on: !dark }); }
+  setRoomDark(dark) { if (dark !== this.time.roomDark) this._switchT = 2.5; this.time.roomDark = dark; if (this.t < BOOT_GRACE) this.settleHour(); this.emit('lights', { on: !dark }); }
   /**
    * A lamp in the room was just switched (sensed on the frame it happened). On: the light floods into the box - a glare
    * that blooms at once and fades as eyes adjust, and the villagers squint up at it, shade their eyes, flinch, point.
@@ -236,8 +238,24 @@ export class World {
     }
     this.emit('lightStep', { dir, mag });
   }
-  setTimeMode(mode) { this.time.mode = mode; }
-  setLiveSun(sun) { this.time.sun = sun; }
+  setTimeMode(mode) { this.time.mode = mode; if (this.t < BOOT_GRACE) this.settleHour(); }
+  setLiveSun(sun) { this.time.sun = sun; if (this.t < BOOT_GRACE) this.settleHour(); }
+  /**
+   * The world opens AT the hour it is, not at noon falling into it: daylight snaps to the clock (and the live sun when it
+   * arrives a moment later), and at night the villagers who sleep are already in bed - nobody sets off for the door when the
+   * page starts. Only runs in the first seconds of a session; real dusk later in the run is a gentle, staggered bedtime.
+   */
+  settleHour() {
+    this._switchT = 0; this.daylight = this._targetDaylight(); this.env.night = 1 - this.daylight;
+    const inBed = (c) => c.hidden && c.brain.hiddenKind === 'home' && c.brain.task?.sleep;
+    if (this.env.night > 0.65) {
+      const cap = this.theme.sleepCap ?? 6, pool = this.characters.filter((c) => !c.nightOwl && !c.dragged && !c.brain.cmd);
+      for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      let n = this.characters.filter(inBed).length;
+      for (const c of pool) { if (n >= cap) break; if (!inBed(c) && c.brain.tuckIn()) n++; }
+      for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask();      // bound for bed past the cap: carries on with the night
+    } else if (this.env.night < 0.4) for (const c of this.characters) if (inBed(c)) c.brain.exitHome();
+  }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
 
   /** A real shake of the frame itself. Only a heavy thump from the room ever causes this (rare); `strength` 0..1 scales how much. */
@@ -316,6 +334,7 @@ export class World {
 
   update(dt) {
     dt = Math.min(dt, 0.05); this.t += dt;
+    if (!this._settled) { this._settled = true; this.settleHour(); }
     const env = this.env; env.t = this.t;
     this._switchT = Math.max(0, (this._switchT || 0) - dt);
     this.daylight = damp(this.daylight, this._targetDaylight(), this._switchT > 0 ? 4.5 : 1.4, dt); env.night = 1 - this.daylight;
@@ -371,9 +390,6 @@ export class World {
       }
     }
 
-    // parallax + selection timeout
-    this.view.px = damp(this.view.px, this.view.tx, 5, dt); this.view.py = damp(this.view.py, this.view.ty, 5, dt);
-
     this.theme.update(dt, env);
     this._projectiles(dt);
     this.fx.update(dt, { ...env, bounds: this.theme.bounds, splashZones: this.theme.splashZones });
@@ -385,9 +401,9 @@ export class World {
 
   _camera() {
     const vw = this.theme.view;
-    if (vw) { // shadow box: head-coupled off-axis projection - the camera moves with the viewer's head but the bezel stays a perfect rectangle
-      const cx = vw.pos[0] + this.view.px * vw.parallax[0], cy = vw.pos[1] - this.view.py * vw.parallax[1], cz = vw.pos[2];
-      this.camera.position.set(cx, cy + (this.q ? Math.sin(this.t * 71) * 0.02 * this.env.quake : 0), cz);
+    if (vw) { // fixed window into the box: the camera never moves (not with a viewer's head, not in a tremor - the world shakes, the frame does not)
+      const cx = vw.pos[0], cy = vw.pos[1], cz = vw.pos[2];
+      this.camera.position.set(cx, cy, cz);
       this.camera.quaternion.identity(); this.camera.updateMatrixWorld(true);
       this.camera.updateProjectionMatrix();
       const P = this.camera.projectionMatrix.elements, D = cz - vw.target[2];

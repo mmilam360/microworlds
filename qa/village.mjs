@@ -187,6 +187,10 @@ report.sites = await page.evaluate(() => {
   }
   return out;
 });
+// the world grows things (a snow fort is 1.45 wide) on its own candidate sites: none may crowd a snow-person slot's rolling corridor
+report.slotClearance = await page.evaluate(() => { const w = window.__mw.world, evo = w.theme.props.evo, slots = w.theme.props.village.layout.slots; let min = 1e9, who = null;
+  for (const s of evo.sites) for (const sl of slots) { const d = Math.hypot(s.x - sl.x, s.z - sl.z); if (d < min) { min = d; who = `site(${s.x.toFixed(1)},${s.z.toFixed(1)}) vs slot(${sl.x.toFixed(1)},${sl.z.toFixed(1)})`; } } return { min: +min.toFixed(2), who, n: evo.sites.length }; });
+assert.ok(report.slotClearance.min >= 3.4 && report.slotClearance.n >= 20, `an evolution site crowds a snow-person slot: ${JSON.stringify(report.slotClearance)}`);
 const shySites = report.sites.filter((r) => !(r.began && r.base >= 0.3)).length;   // a cramped corner may take longer than the probe; the villagers keep trying
 for (const r of report.sites) assert.ok(r.badSpots === 0, `snow-person site ${r.site} has unreachable stand spots: ${JSON.stringify(r)}`);
 assert.ok(shySites === 0, `${shySites} snow-person site(s) never rolled a base: ${JSON.stringify(report.sites.filter((r) => r.base < 0.3))}`);

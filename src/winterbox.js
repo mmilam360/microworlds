@@ -368,12 +368,17 @@ export function buildWinterBox(world) {
   const BOUNDS = { minX: -19, maxX: 19, minZ: -11.5, maxZ: 7.5 };
   const avoidPts = [];
   for (const k in spots) for (const sp of spots[k]) avoidPts.push({ x: sp.x, z: sp.z, r: 1.3 });
-  for (const sl of SLOTS) avoidPts.push({ x: sl.x, z: sl.z, r: 2.0 });
+  for (const sl of SLOTS) avoidPts.push({ x: sl.x, z: sl.z, r: 3.5 });   // a snow person is rolled out along open ground: nothing the world grows later (a snow fort is 1.45 wide) may crowd a slot's corridor
   for (const q of poisStatic) avoidPts.push({ x: q.x, z: q.z, r: 1.4 });
   for (const g of gates) for (let zz = -11; zz <= g.approach.z; zz += 1) avoidPts.push({ x: g.approach.x, z: zz, r: 1.5 });
   avoidPts.push({ x: woodpile.approach.x, z: woodpile.approach.z, r: 1.7 }, { x: depot.approach.x, z: depot.approach.z, r: 1.7 }, { x: FX, z: FZ, r: 3.4 }, { x: PX, z: PZ, r: 5.2 }, { x: TX, z: TZ + 0.8, r: 3.2 }, { x: SHX, z: SHZ, r: 2.6 });
   const sites = computeSites({ obstacles, bounds: BOUNDS, avoid: avoidPts, accept: (p) => p.z >= 4.4 || p.z <= -5.0 || Math.abs(p.x) >= 13.4, clear: 0.7, sep: 1.9, count: 44 });
-  const evo = makeEvolution({ world, group, obstacles, sites, treeAt: { x: TX, z: TZ } });
+  // what the world may grow later must never cover a place villagers use: task spots, points of interest, and the rolling corridor of every snow-person slot
+  const keepClear = [];
+  for (const k in spots) for (const sp of spots[k]) keepClear.push({ x: sp.x, z: sp.z, c: 0.9 });
+  for (const q of poisStatic) keepClear.push({ x: q.x, z: q.z, c: 0.9 });
+  for (const sl of SLOTS) keepClear.push({ x: sl.x, z: sl.z, c: 2.3 });
+  const evo = makeEvolution({ world, group, obstacles, sites, treeAt: { x: TX, z: TZ }, keepClear });
 
   const mug = () => { const g = new THREE.Group(); const c = cyl(0.055, 0.05, 0.1, '#fffaf0', 12); const t = cyl(0.045, 0.045, 0.01, '#6b3a2a', 12); t.position.y = 0.051; g.add(c, t); g.position.set(0, -0.02, 0.07); return g; };
   const giftBox = () => { const g = makePresent('#d9453f', '#fff6df', 0.75); g.position.set(0, -0.03, 0.2); return g; };
@@ -514,7 +519,8 @@ export function buildWinterBox(world) {
       Ivy:  { top: '#f2b632', coat: '#d9a13f', bottom: '#33565e', shoe: '#c8553d', scarf: '#e8736a', hat: { type: 'beanie', color: '#7bc4a4', cuff: '#fff6e0' } },
     },
     // ---- camera: flatter than before, so we see the PEOPLE (their fronts and sides), not the tops of their heads ----
-    view: { pos: [0, 40.0, 80.0], target: [0, 4.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, parallax: [2.8, 1.5], fit: 'width', minAspect: 1.25 },
+    view: { pos: [0, 40.0, 80.0], target: [0, 4.0, -3.0], frameW: OPEN_W, frameH: OPEN_H, fit: 'width', minAspect: 1.25 },
+    sleepCap: 6,           // at most this many are ever in bed (or heading there): the rest keep the night shift going
     charScale: 0.68, toneMapping: 'neutral',   // the world doubles around them: same frame, half-size villagers
     fxVolume: { x0: -WORLD_W / 2 + 1, x1: WORLD_W / 2 - 1, z0: BACK_Z + 0.6, z1: FRONT_Z - 0.4, top: OPEN_H + 0.4 },
     noClouds: true, wallBg: '#1a2138',

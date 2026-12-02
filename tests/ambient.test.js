@@ -84,3 +84,22 @@ test('a sustained loud room (music, a party) makes the world lively; silence doe
   assert.ok(m.lively > 0.6, `lively ${m.lively}`);
   const q = new AmbientMapper(); audio(q, quiet(4000)); assert.ok(q.lively < 0.05);
 });
+
+test('a clap is heard even while someone is moving in front of the camera (motion and sound keep separate histories)', () => {
+  const m = new AmbientMapper(); const ev = [];
+  let t = 0;
+  for (let i = 0; i < 80; i++, t += 50) m.pushAudio(t, { level: 0.002, low: 0.02 });            // quiet room, settles the noise floor
+  for (let i = 0; i < 6; i++, t += 40) {                                                           // a body moves across the picture...
+    m.pushMotion(t, { energy: 0.08, cx: 0.3 + i * 0.02 });
+    ev.push(...m.pushAudio(t, { level: i === 4 ? 0.4 : 0.002, low: 0.02 }));                        // ...and a clap lands in the middle of it
+  }
+  assert.ok(ev.some((e) => e.type === 'noise'), 'the clap was lost while motion was in the picture: ' + JSON.stringify(ev));
+});
+
+test('a gust is still seen when loud audio frames arrive in between the motion frames', () => {
+  const m = new AmbientMapper(); const ev = [];
+  for (let i = 0; i < 80; i++) m.pushAudio(i * 50, { level: 0.002, low: 0.02 });
+  let t = 4000;
+  for (let i = 0; i < 14; i++, t += 45) { ev.push(...m.pushMotion(t, { energy: 0.12, cx: 0.1 + i * 0.05 })); m.pushAudio(t + 5, { level: 0.003, low: 0.02 }); }
+  assert.ok(ev.some((e) => e.type === 'gust'), 'a fast sweep across the frame made no gust once audio frames were interleaved: ' + JSON.stringify(ev));
+});

@@ -34,7 +34,6 @@ const PANEL_HTML = `
     </dl>
     <label class="slide">Motion sensitivity<input id="rngMotion" type="range" min="8" max="50" value="22"></label>
     <label class="slide">Blow sensitivity<input id="rngBlow" type="range" min="50" max="200" value="100"></label>
-    <label class="check"><input id="chkParallax" type="checkbox" checked> Head-tracked parallax</label>
   </section>
   <section><h2>Event log</h2><ol id="log"></ol></section>
 </aside>`;
@@ -71,7 +70,6 @@ export function mountDevPanel(ctx) {
   $('#btnMic').addEventListener('click', async () => { await enableMic(); });
   $('#rngMotion').addEventListener('input', (e) => { sensors.settings.motionThreshold = 58 - Number(e.target.value); sensors.applySettings(); });
   $('#rngBlow').addEventListener('input', (e) => { sensors.settings.blowSens = Number(e.target.value) / 100; sensors.applySettings(); });
-  $('#chkParallax').addEventListener('change', (e) => { sensors.settings.parallax = e.target.checked; });
   setSeg('#timeSeg', 'auto'); setSeg('#wxSeg', 'clear'); setSeg('#audSeg', 'auto');
 
   const prev = $('#camPreview'), pctx = prev.getContext('2d');

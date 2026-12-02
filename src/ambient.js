@@ -27,13 +27,14 @@ export class AmbientMapper {
       minDb: -52,             // never trigger on digital silence (anything quieter than this is mic hiss)
       ...opts,
     };
-    this.hist = [];           // {t, cx, e}
+    this.hist = [];           // motion: {t, cx, e}
+    this.ahist = [];          // sound:  {t, db}   (kept apart: one shared list made every clap during movement read as NaN and vanish)
     this.lastGust = -1e9; this.lastNoise = -1e9; this.lastThump = -1e9;
     this.energy = 0;          // smoothed motion energy
     this.breeze = 0;          // 0..0.5, continuous
     this.floorDb = null;      // the room's own noise floor, in dBFS (adaptive: falls fast, rises very slowly)
     this.level = 0;           // current loudness above the floor, 0..1 (for display / debugging)
-    this.hist = []; this.prevAudioT = null;
+    this.prevAudioT = null;
     this.avgOver = 0;         // slow average of "how far above the floor the room is" -> lively
     this.lively = 0;          // 0..1
   }
@@ -80,8 +81,8 @@ export class AmbientMapper {
     const over = db - this.floorDb;
     this.level = clamp(over / 30, 0, 1);
     // how far this moment rose above the previous ~300 ms
-    this.hist.push({ t, db }); while (this.hist.length && t - this.hist[0].t > 420) this.hist.shift();
-    let prevMin = db; for (const h of this.hist) if (t - h.t >= 60) prevMin = Math.min(prevMin, h.db);
+    this.ahist.push({ t, db }); while (this.ahist.length && t - this.ahist[0].t > 420) this.ahist.shift();
+    let prevMin = db; for (const h of this.ahist) if (t - h.t >= 60) prevMin = Math.min(prevMin, h.db);
     const rise = db - prevMin;
     // sustained loudness over the floor = a lively room (music, a party, company)
     this.avgOver += (clamp(over, 0, 30) / 30 - this.avgOver) * (1 - Math.exp(-dt / 25));

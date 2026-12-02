@@ -31,6 +31,31 @@ with open(out / 'lights.y4m', 'wb') as f:
     for _ in range(FPS * 4):
         f.write(lit)
 
+# motion.y4m: steady room light, a bright body-sized block crossing the frame left->right every 2 s with a pause in between
+bg = [max(0, min(255, 120 + tex[i])) for i in range(W * H)]
+
+
+def moving(x0):
+    y = bytearray(bytes(bg))
+    for yy in range(25, 100):
+        for xx in range(x0, min(W, x0 + 36)):
+            y[yy * W + xx] = 235
+    uv = bytes([128]) * ((W // 2) * (H // 2))
+    return b'FRAME\n' + bytes(y) + uv + uv
+
+
+with open(out / 'motion.y4m', 'wb') as f:
+    f.write(f'YUV4MPEG2 W{W} H{H} F{FPS}:1 Ip A1:1 C420jpeg\n'.encode())
+    for _ in range(2):                     # two sweeps, one in each direction, with still gaps
+        for i in range(60):
+            f.write(moving(int(i / 59 * (W - 36))))
+        for _ in range(30):
+            f.write(moving(W - 36))
+        for i in range(60):
+            f.write(moving(int((1 - i / 59) * (W - 36))))
+        for _ in range(30):
+            f.write(moving(0))
+
 SR = 48000
 n = SR * 6
 samples = []

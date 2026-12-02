@@ -125,10 +125,8 @@ let last = performance.now();
 setInterval(() => sensors.tick(performance.now()), 25);
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now; // a long stall (hidden tab) must not teleport anyone
-  const s = sensors.state;
-  if (s.camera && sensors.settings.parallax && s.head.valid) world.setViewerHead(s.head.x, s.head.y, true);
-  else if (s.camera && sensors.settings.parallax && s.presence && s.motion.energy > 0.01) world.setViewerHead(s.motion.cx, s.motion.cy, true);
-  else world.setViewerHead(0.5, 0.5, false);
+  // The picture NEVER changes perspective: the camera is a fixed window into the world. People in the room affect the
+  // villagers (wind, noise, light, greetings) but nothing the sensors see ever steers the view.
   for (let left = dt; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));   // keep real time on a slow screen
   world.render(); dev?.tick(now);
   requestAnimationFrame(frame);

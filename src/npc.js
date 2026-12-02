@@ -109,8 +109,10 @@ export function commonTasks() {
         const p = w.randomPoint(); return p ? [p] : null;
       } },
     // Whole-night sleep inside the home — but never the whole village: past a cap, the rest keep the night shift going.
-    { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999], speed: 1.4,   // dark falling: a bit of a hurry to be indoors
-      weight: (c, w) => (c.night && !c.ch.nightOwl && w.characters.filter((o) => o.hidden && o.brain.hiddenKind === 'home').length < 6 ? 60 : 0) }, // a night crew always remainsw always remains
+    // Bedtime is never a stampede: each villager goes at their own hour of dusk, at an ordinary walk, and the cap counts
+    // everyone in bed OR on the way, so a night crew always remains up.
+    { id: 'sleep', spot: 'home', hide: true, sleep: true, dur: [9999, 9999],
+      weight: (c, w) => (c.sleepy && w.characters.filter((o) => o.brain.task?.sleep).length < (w.theme.sleepCap ?? 6) ? 60 : 0) },
     // Duck inside out of heavy weather for a while.
     { id: 'inside', spot: 'home', hide: true, dur: [10, 20],
       weight: (c) => (c.heavy && !c.night ? (c.kid ? 2 : 9) : 0) },

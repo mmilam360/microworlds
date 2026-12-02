@@ -8,7 +8,7 @@ const W = 80, H = 60;
 export class SensorHub {
   constructor() {
     this.handlers = {};
-    this.settings = { motionThreshold: 22, lightOff: 38, lightOn: 58, blowSens: 1, audienceMode: 'auto', kidFaceY: 0.62, parallax: true };
+    this.settings = { motionThreshold: 22, lightOff: 38, lightOn: 58, blowSens: 1, audienceMode: 'auto', kidFaceY: 0.62 };
     this.state = {
       camera: false, mic: false, vision: 'off', visionError: null,
       presence: false, people: 0, head: { valid: false, x: 0.5, y: 0.5, size: 0 },
@@ -151,13 +151,16 @@ export class SensorHub {
     const m = this.motion.analyze(this._luma);
     s.brightness = m.brightness;
     // a lamp switched in the room: answer on this very frame (and do not mistake the whole picture changing for a person)
-    const step = this.lightStep.update(now, tileMeans(this._luma, W, H, 4, 3, this._tiles));
+    if (this._camT0 == null) this._camT0 = now;
+    const warm = now - this._camT0 < 4000;                              // a webcam opens black and ramps its exposure: not a switch, not a dark room
+    const tiles = tileMeans(this._luma, W, H, 4, 3, this._tiles);
+    const step = warm ? (this.lightStep.update(now, tiles), null) : this.lightStep.update(now, tiles);
     if (step) { this._quietUntil = now + 700; this.emit('lightStep', { dir: step.dir, mag: step.mag, brightness: m.brightness }); }
     if (now < this._quietUntil) { m.energy = 0; m.cx = m.cy = null; }
     const cx = m.cx == null ? null : 1 - m.cx; // mirror: user's right = +x
     s.motion = { energy: m.energy, cx: cx ?? s.motion.cx, cy: m.cy ?? s.motion.cy };
     this.emit('motion', { t: now, energy: m.energy, cx, cy: m.cy }); // raw physical signal; the AmbientMapper decides what it means
-    const l = this.light.update(now, m.brightness, step);
+    const l = this.light.update(now, m.brightness, step);                 // (its own warm-up holds back the dark-room rule)
     if (l) { s.lightsOn = l.lightsOn; this.emit('lights', { on: l.lightsOn, brightness: l.brightness }); }
   }
 

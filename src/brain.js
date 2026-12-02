@@ -28,6 +28,7 @@ export class Brain {
     const w = this.w, e = w.env, ch = this.ch;
     return {
       ch, kid: ch.kid, nightness: e.night, night: this.state === 'hidden' ? e.night > 0.4 : e.night > 0.65,
+      sleepy: !ch.nightOwl && e.night > (this.state === 'hidden' ? 0.4 : (ch.bedNight ??= 0.68 + Math.random() * 0.27)),   // each villager has their own bedtime across dusk
       daylight: 1 - e.night, precip: e.precipKind, pI: e.precipI, thunder: e.thunder, clouds: e.clouds,
       heavy: (e.precipKind !== 'none' && e.precipI > 0.5) || e.thunder,
       wind: e.wind, viewer: e.viewer.present, audience: e.viewer.audience,
@@ -88,6 +89,18 @@ export class Brain {
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
     ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
+    return true;
+  }
+
+  /** Already asleep when the page opens (or the hour is set): in bed inside the cabin, with no walk to the door. */
+  tuckIn() {
+    const ch = this.ch, w = this.w, t = w.theme.tasks.find((x) => x.sleep);
+    if (!t || ch.dragged || (this.state === 'hidden' && this.hiddenKind !== 'home')) return false;
+    if (this.state === 'hidden') { this.task = t; this.lastTask = t.id; return true; }                // already inside (e.g. out of the weather): now asleep
+    this.cancelMicro(); if (this.task) this.task.exit?.(ch, w, this);
+    ch.holdItem(null); ch.moving = false; w.release(ch); this.react = null; this.partner = null; this.cmd = false;
+    if (this.cargo) { this.cargo.done?.(ch, w); this.cargo = null; }
+    this.task = t; this.lastTask = t.id; this.enterHome(true);
     return true;
   }
 
@@ -365,6 +378,7 @@ export class Brain {
     const myR = this.radius(); let px = 0, pz = 0;
     for (const c of w.characters) {
       if (c === ch || c.hidden || c.dragged) continue;
+      if (c.moving && c.brain.state === 'travel') continue;               // a walker passing is the one who steers around me (and the hard floor keeps bodies apart): never shove a standing person along ahead of them
       const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.95;
       if (d >= min) continue;
       const k = (min - d) / min;
@@ -489,7 +503,7 @@ export class Brain {
   maybeAbort() {
     const c = this.ctx(), t = this.task;
     if (this.cmd || !t || t.sleep || t.hide || t.offstage || t.noAbort) return;
-    if (c.night && !c.ch.nightOwl && Math.random() < 0.7) { this.endTask(); return; }
+    if (c.sleepy && Math.random() < 0.7) { this.endTask(); return; }                  // only once it is THEIR bedtime
     if (t.outdoor && c.heavy && !c.kid && Math.random() < 0.6) this.endTask();
   }
 

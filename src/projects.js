@@ -44,9 +44,9 @@ const KINDS = [{ id: 'greenhouse', make: buildGreenhouse }, { id: 'gazebo', make
 
 /** Pick open ground for each project: scan the floor and take the points with the most room around them (clear of obstacles and of every
  *  place people use). `avoid` = [{x, z, r}], `obstacles` = the world's list. */
-function pickSites(n, avoid, obstacles) {
+function pickSites(n, avoid, obstacles, scan = { x0: -17.5, x1: 17.5, z0: -10, z1: 6.4, sep: 7 }) {
   const R = 1.9, scored = [];
-  for (let x = -17.5; x <= 17.5; x += 0.7) for (let z = -10; z <= 6.4; z += 0.7) {
+  for (let x = scan.x0; x <= scan.x1; x += 0.7) for (let z = scan.z0; z <= scan.z1; z += 0.7) {
     let room = 1e9;
     for (const o of obstacles) room = Math.min(room, (o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) - o.r : Math.hypot(x - Math.min(Math.max(x, o.x0), o.x1), z - Math.min(Math.max(z, o.z0), o.z1))) - R);
     for (const a of avoid) room = Math.min(room, Math.hypot(x - a.x, z - a.z) - (a.r ?? 1.5) * 0.55 - R);
@@ -54,14 +54,14 @@ function pickSites(n, avoid, obstacles) {
   }
   scored.sort((p, q) => (q.room + q.back * 0.04) - (p.room + p.back * 0.04));
   const out = [];
-  for (const c of scored) { if (out.length >= n) break; if (out.every((o) => Math.hypot(o.x - c.x, o.z - c.z) > 7)) out.push({ x: c.x, z: c.z }); }
+  for (const c of scored) { if (out.length >= n) break; if (out.every((o) => Math.hypot(o.x - c.x, o.z - c.z) > (scan.sep ?? 7))) out.push({ x: c.x, z: c.z }); }
   return out;
 }
 
-export function makeProjects({ world, group, obstacles, updaters, avoid }) {
+export function makeProjects({ world, group, obstacles, updaters, avoid, scan }) {
   const dir = world.director, S = (dir.state.project ||= {});
   Object.assign(S, { done: S.done || [], work: S.work || 0, day: S.day ?? -1, today: S.today || 0, seenAt: S.seenAt || 0, seenStage: S.seenStage || 0 });
-  const sites = pickSites(KINDS.length, avoid, obstacles);
+  const sites = pickSites(KINDS.length, avoid, obstacles, scan);
   const glass = [];
   const built = KINDS.slice(0, sites.length).map((k, i) => {
     const g = new THREE.Group(); g.position.set(sites[i].x, 0, sites[i].z); g.rotation.y = 0; g.visible = false; g.userData.project = k.id; group.add(g);

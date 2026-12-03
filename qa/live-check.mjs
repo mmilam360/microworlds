@@ -21,7 +21,7 @@ console.log(JSON.stringify({ ...r, ...stat, errs: errs.slice(0, 3), bad: bad.sli
 assert.equal(errs.length, 0, 'page errors: ' + errs.join(' | '));
 assert.equal(bad.length, 0, 'failed requests: ' + bad.join(' | '));
 assert.ok((THEME === 'victorian' || r.cabins) && r.chars === 12, 'the world did not build');
-if (THEME === 'victorian') assert.deepEqual(r.cam, [1.6, 5, 19], 'the camera is not the plate window: ' + r.cam);
+if (THEME === 'victorian') assert.deepEqual(r.cam, [0, 17, 56], 'the camera is not the plate window: ' + r.cam);
 else assert.ok(r.cam[1] > 30 && r.cam[2] > 60, 'the camera is not the fixed window: ' + r.cam);
 assert.ok(stat.std > 18, `the picture is blank-ish (std ${stat.std})`);
 console.log('LIVE_OK');

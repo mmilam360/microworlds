@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { THEMES } from './themes.js';
 import { buildVictorian } from './victorian.js';
+import { buildGrid, planRoute } from './nav.js';
 import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
@@ -172,6 +173,13 @@ export class World {
     return p;
   }
   free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
+  /** Themes with real streets (theme.pathfind) get routes around houses and stalls; the open snow box walks straight as ever. */
+  route(from, wps) {
+    const th = this.theme; if (!th.pathfind) return wps;
+    const sig = th.obstacles.length;
+    if (!this._nav || this._nav.sig !== sig || this._nav.theme !== th) { this._nav = { sig, theme: th, grid: buildGrid(th.bounds, th.obstacles) }; }
+    try { return planRoute(this._nav.grid, from, wps); } catch (e) { console.warn('[nav]', e.message); return wps; }
+  }
   randomPoint(front = false) {
     const b = this.theme.bounds;
     // a theme with a back country (deepZ) sends only some of the wandering out into it: most strolls stay near the village

@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { rnd, clamp, lerp } from './shapes.js';
 import { makeCloud } from './props.js';
 
-const RAIN_N = 2200, SNOW_N = 1500, SPLASH_N = 70, PUFF_N = 70, CLOUD_N = 6;
+const RAIN_N = 2200, SNOW_N = 1500, SPLASH_N = 70, PUFF_N = 110, CLOUD_N = 6;
+const RAIN_MAX = 9000, SNOW_MAX = 7000;          // capacity: a wide world (vol.density > 1) fills more of it, a small box still draws RAIN_N / SNOW_N
 const _o = new THREE.Object3D();
 const CLOUD_SHADE = new THREE.Color('#cfd9e6'); // cool blue-gray for shaded cloud undersides (day only)
 
@@ -22,12 +23,12 @@ export class WeatherFX {
     this.group = new THREE.Group(); parent.add(this.group);
     // rain streaks
     this.rainMat = new THREE.MeshBasicMaterial({ color: '#d4e8ff', transparent: true, opacity: 0.5, depthWrite: false });
-    this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_N);
+    this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_MAX);
     this.rain.frustumCulled = false; this.group.add(this.rain);
     this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-14, 14), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
     // snow
     this.snowMat = new THREE.MeshBasicMaterial({ color: '#e6f0fc', transparent: true, opacity: 1, depthWrite: false });
-    this.snow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 7, 6), this.snowMat, SNOW_N);
+    this.snow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 7, 6), this.snowMat, SNOW_MAX);
     this.snow.frustumCulled = false; this.group.add(this.snow);
     this.snowP = Array.from({ length: SNOW_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) }));
     // splashes
@@ -55,7 +56,9 @@ export class WeatherFX {
   /** Where precipitation lives (a deep shadow box needs a different volume than a floating slab). */
   setVolume(v) {
     this.vol = { x0: -7.5, x1: 7.5, z0: -7.5, z1: 7.5, top: 10, ...(v || {}) };
-    const V = this.vol;
+    const V = this.vol, k = V.density ?? 1;
+    while (this.rainP.length < Math.min(RAIN_MAX, RAIN_N * k)) this.rainP.push({ x: 0, y: 0, z: 0, v: rnd(12, 18), len: rnd(0.55, 1.5) });      // a wide world grows the pool; the small box keeps its own size
+    while (this.snowP.length < Math.min(SNOW_MAX, SNOW_N * k)) this.snowP.push({ x: 0, y: 0, z: 0, v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) });
     for (const p of this.rainP) { p.x = rnd(V.x0, V.x1); p.z = rnd(V.z0, V.z1); p.y = rnd(0, V.top); }
     for (const p of this.snowP) { p.x = rnd(V.x0, V.x1); p.z = rnd(V.z0, V.z1); p.y = rnd(0, V.top); }
   }
@@ -71,20 +74,21 @@ export class WeatherFX {
     const dir = env.windDir ?? 1, wind = env.wind, wx = wind * 4.5 * dir;
     // rain
     const rainOn = env.precipKind === 'rain' ? env.precipI : 0;
-    this.rain.visible = rainOn > 0.02; this.rain.count = Math.floor(RAIN_N * Math.min(1, rainOn * 1.05));
+    const dens = this.vol.density ?? 1;                                                  // a wide world needs more drops (and fatter ones) to read at the same strength
+    this.rain.visible = rainOn > 0.02; this.rain.count = Math.floor(Math.min(RAIN_MAX, RAIN_N * dens) * Math.min(1, rainOn * 1.05));
     this.rainMat.opacity = (0.3 + rainOn * 0.28) * (1 - env.night * 0.5); this.rainMat.color.set('#d4e8ff').lerp(this._tmp.set('#7f95bd'), env.night * 0.8);
     if (this.rain.visible) {
       for (let i = 0; i < this.rain.count; i++) {
         const p = this.rainP[i]; p.y -= p.v * dt; p.x += wx * dt;
         if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
         if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, -Math.atan2(wx, p.v)); _o.scale.set(1, p.len, 1); _o.updateMatrix(); this.rain.setMatrixAt(i, _o.matrix);
+        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, -Math.atan2(wx, p.v)); _o.scale.set(this.vol.rainW ?? 1, p.len * (this.vol.rainL ?? 1), this.vol.rainW ?? 1); _o.updateMatrix(); this.rain.setMatrixAt(i, _o.matrix);
       }
       this.rain.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
     }
     // snow
     const snowOn = env.precipKind === 'snow' ? env.precipI : 0;
-    this.snow.visible = snowOn > 0.02; this.snow.count = Math.floor(SNOW_N * Math.min(1, snowOn * 1.1));
+    this.snow.visible = snowOn > 0.02; this.snow.count = Math.floor(Math.min(SNOW_MAX, SNOW_N * dens) * Math.min(1, snowOn * 1.1));
     if (this.snow.visible) {
       const t = env.t;
       for (let i = 0; i < this.snow.count; i++) {
@@ -93,7 +97,7 @@ export class WeatherFX {
         if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
         if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
         const depth = (p.z - this.vol.z0) / Math.max(1, this.vol.z1 - this.vol.z0);                       // near flakes are big and soft, far ones fine
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (0.55 + 0.95 * Math.min(1, Math.max(0, depth)))); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
+        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (this.vol.flake ?? 1) * (0.55 + 0.95 * Math.min(1, Math.max(0, depth)))); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
       }
       this.snow.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
     }

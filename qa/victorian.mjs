@@ -11,14 +11,14 @@ import fs from 'node:fs';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian&sensors=0&live=0&post=0';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
-const p = await b.newPage({ viewport: { width: 800, height: 450 } });
+const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push(m.text().slice(0, 200)); });
 await p.goto(URL, { waitUntil: 'load' });
 await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 120000 });
 
 // ---- 1. it built, and the camera is the fixed window
 const boot = await p.evaluate(() => { const w = window.__mw.world; w._camera(); return { id: w.theme.id, cam: [w.camera.position.x, w.camera.position.y, w.camera.position.z], q: w.camera.quaternion.toArray(), fov: w.camera.fov }; });
-assert.equal(boot.id, 'victorian'); assert.deepEqual(boot.cam, [1.6, 5, 19], 'camera is not the plate camera');
+assert.equal(boot.id, 'victorian'); assert.deepEqual(boot.cam, [0, 17, 56], 'camera is not the plate camera');
 assert.ok(boot.q.every((v, i) => Math.abs(v - [0, 0, 0, 1][i]) < 1e-9), 'the shift-lens camera must not be tilted');
 console.log('boot', JSON.stringify(boot));
 
@@ -28,17 +28,20 @@ const reg = await p.evaluate(async () => {
   const img = new Image(); img.src = './assets/victorian/depth.png'; await img.decode();
   const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const g = cv.getContext('2d'); g.drawImage(img, 0, 0); const px = g.getImageData(0, 0, cv.width, cv.height).data;
   const STREET_Y = w.theme.groundY(0, 0), out = [];
-  for (const x of [-1.0, 0.9]) for (const z of [-3, -5, -8, -10, -13, -16, -19, -23, -27, -31]) {
+  for (const x of [-1.0, 0.9]) for (const z of [-3, -5, -8, -10, -13, -16, -19, -23, -27, -31, -42, -50, -62]) {
     const v = cam.position.clone().set(x, STREET_Y, z).project(cam);
     const sx = Math.round((v.x * 0.5 + 0.5) * (cv.width - 1)), sy = Math.round((-v.y * 0.5 + 0.5) * (cv.height - 1)), i = (sy * cv.width + sx) * 4;
-    out.push(+(0.5 + (px[i] / 255 + px[i + 1] / 255 / 255) * 219.5 - (cam.position.z - z)).toFixed(3));
+    const dRef = cam.position.z - z, err = 0.5 + (px[i] / 255 + px[i + 1] / 255 / 255) * 219.5 - dRef;
+    // far away one picture pixel spans a lot of street (a shallow view of the ground): measure the error in PIXELS, not metres
+    const tv = w.theme.view, pixM = (tv.frameH * (dRef / (tv.pos[2] - tv.target[2]))) / img.height, perPx = pixM * dRef / (cam.position.y - STREET_Y);
+    out.push(+(err / perPx).toFixed(2));
   }
   return { out, groundY: STREET_Y };
 });
-const errsAbs = reg.out.map(Math.abs).sort((a, b) => a - b), med = errsAbs[Math.floor(errsAbs.length / 2)], good = errsAbs.filter((e) => e < 0.12).length;
-console.log('registration median error', med, 'm;', good, 'of', errsAbs.length, 'points within 12 cm');
-assert.ok(med < 0.06, `the plate's street is ${med} m away from the engine's street (median) - villagers would float or sink`);
-assert.ok(good >= 0.7 * errsAbs.length, `only ${good}/${errsAbs.length} street points register within 12 cm`);
+const errsAbs = reg.out.map(Math.abs).sort((a, b) => a - b), med = errsAbs[Math.floor(errsAbs.length / 2)], good = errsAbs.filter((e) => e < 2.0).length;
+console.log('registration median error', med, 'px;', good, 'of', errsAbs.length, 'points within 2 px');
+assert.ok(med < 1.0, `the plate's street is ${med} picture pixels away from the engine's street (median) - villagers would float or sink`);
+assert.ok(good >= 0.8 * errsAbs.length, `only ${good}/${errsAbs.length} street points register within 2 px`);
 
 // ---- 3. occlusion: villager behind a house must not show; the same one in the street must
 await p.evaluate(() => { const w = window.__mw.world; w.update = () => {}; for (const c of w.characters) { c.root.visible = false; } w.scene.updateMatrixWorld(true); });
@@ -55,8 +58,13 @@ const shot = async (name, place) => {
   await p.waitForTimeout(300); const file = `/home/mm/.cache/tmp/vic-occ-${name}.png`; fs.writeFileSync(file, await p.screenshot()); return { file, info };
 };
 const empty = await shot('empty', null);
-const behind = await shot('behind', [-9.0, -6.5]);      // 4.6 m behind the front face of the first townhouse on the left
-const street = await shot('street', [-1.4, -3.2]);      // standing in the street, in front of everything
+const where = await p.evaluate(async () => {            // 3.5 m behind the middle of the first house on the square, seen from the camera: the house must hide the villager
+  const lay = await (await fetch('./assets/victorian/layout.json')).json(), r = lay.rects.find((q) => q.name === lay.home), cx = (r.x0 + r.x1) / 2, cz = -(r.y0 + r.y1) / 2;
+  const cam = window.__mw.world.camera.position, dx = cx - cam.x, dz = cz - cam.z, L = Math.hypot(dx, dz);
+  return [cx + dx / L * 3.5, cz + dz / L * 3.5];
+});
+const behind = await shot('behind', where);
+const street = await shot('street', [-1.4, 4.2]);        // standing in the square near the viewer, in front of everything
 const diff = (a, b, box) => JSON.parse(execFileSync('python3', ['-I', '-c', `
 import json,sys
 from PIL import Image
@@ -80,20 +88,24 @@ assert.ok(dm <= 2, `the clock tower is ${dm} minutes off the device clock`);
 await p.evaluate(() => { delete window.__mw.world.update; });
 const sim = await p.evaluate(() => {
   const w = window.__mw.world; w.setTimeMode('dusk'); const bad = [], rects = w.theme.obstacles, minY = w.theme.groundY(0, 0);
-  const inside = (c) => rects.some((o) => o.type === 'rect' ? (c.x > o.x0 + 0.05 && c.x < o.x1 - 0.05 && c.z > o.z0 + 0.05 && c.z < o.z1 - 0.05) : Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.05);
-  let samples = 0; const kinds = new Set();
+  // (a builder may lean right up against the wall they are working on, so "inside" means more than a hand's depth into it)
+  const inside = (c) => rects.some((o) => o.type === 'rect' ? (c.x > o.x0 + 0.2 && c.x < o.x1 - 0.2 && c.z > o.z0 + 0.2 && c.z < o.z1 - 0.2) : Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.2);
+  let samples = 0, maxTravel = 0; const kinds = new Set(), areas = new Set();
+  const area = (x, z) => (x < -12 && z > -28 ? 'green' : x > 12 && z > -28 ? 'market' : z < -34 ? 'uptown' : Math.abs(x) <= 12 && z > -16 ? 'square' : 'streets');
   for (let t = 0; t < 6000; t++) {
     w.update(0.05);
     if (t % 20) continue;
-    for (const c of w.characters) { if (c.hidden || c.brain.state === 'away') continue; samples++; if (c.brain.task?.id) kinds.add(c.brain.task.id); const p = c.root.position;
+    for (const c of w.characters) { if (c.hidden || c.brain.state === 'away') continue; samples++; if (c.brain.state === 'travel') maxTravel = Math.max(maxTravel, c.brain.travelT); if (c.brain.task?.id) kinds.add(c.brain.task.id); const p = c.root.position; areas.add(area(p.x, p.z));
       if (inside({ x: p.x, z: p.z })) bad.push(['inside', c.name, +p.x.toFixed(2), +p.z.toFixed(2), c.brain.task?.id]);
       if (p.y < minY - 0.04 || p.y > minY + 0.5) bad.push(['height', c.name, +p.y.toFixed(2), c.brain.task?.id]); }
   }
-  return { bad: bad.slice(0, 6), nBad: bad.length, samples, tasks: [...kinds].sort() };
+  return { bad: bad.slice(0, 6), nBad: bad.length, samples, tasks: [...kinds].sort(), areas: [...areas].sort(), maxTravel: Math.round(maxTravel) };
 });
 console.log('sim', JSON.stringify(sim));
+assert.ok(sim.maxTravel < 110, `somebody walked for ${sim.maxTravel} s on one errand - stuck on the way?`);
 assert.equal(sim.nBad, 0, 'villagers in solid places / off the street: ' + JSON.stringify(sim.bad));
-assert.ok(sim.tasks.length >= 6, 'the village should be doing a spread of things, saw ' + sim.tasks.join(','));
+assert.ok(sim.tasks.length >= 8, 'the village should be doing a spread of things, saw ' + sim.tasks.join(','));
+assert.ok(sim.areas.length >= 4, 'people should use the whole town (square, green, market, streets), but only ' + sim.areas.join(',') + ' saw anyone');
 assert.equal(errs.length, 0, 'page errors: ' + errs.slice(0, 3).join(' | '));
 await b.close();
 console.log('VICTORIAN_OK'); console.log('VICTORIAN_PASS');

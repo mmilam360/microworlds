@@ -72,6 +72,7 @@ export class Brain {
     else if (task.spot) { const s = w.claim(task.spot, ch); wps = s ? [s] : null; }
     else if (task.waypoints) wps = task.waypoints(c, w, ch, this);
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
+    wps = w.route(ch.root.position, wps);
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
@@ -88,7 +89,7 @@ export class Brain {
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
-    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
+    this.task = task; this.lastTask = task.id; this.wps = this.w.route(ch.root.position, wps); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
     ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;

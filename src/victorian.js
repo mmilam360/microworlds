@@ -1,19 +1,24 @@
 // The Victorian miniature town. The camera never moves, so the STATIC town is a pre-rendered plate (path-traced in Blender from this
 // exact camera: three looks - day, dusk, night - plus a depth map and a layout file). The live world is drawn on top of it:
-// villagers walk the street, the fire burns, smoke rises, the clock tower shows the device's real local time. The plate's depth
+// villagers walk the streets, the fire burns, smoke rises, the clock tower shows the device's real local time. The plate's depth
 // map is written into the depth buffer, so a villager who walks behind a house, a lamp or the church is hidden by it.
 //
 //   assets/victorian/{day,dusk,night}.jpg  beauty plates   depth.png  linear depth packed in R (high byte) + G (low byte)
-//   assets/victorian/layout.json           footprints of everything solid, doors, chimneys, clock face, fire (Blender x, y, z)
+//   assets/victorian/layout.json           footprints of everything solid, doors, chimneys, clock face, fire, and every SPOT where
+//                                          somebody can do something (benches, ice, stalls, the tree...), all in Blender coordinates
 // Blender (x, y forward, z up)  ->  engine (x, y up, -z):   ex = bx, ey = bz, ez = -by
 import * as THREE from 'three';
-import { makeFire } from './props.js';
-import { commonTasks, commonMicros, arriveTask } from './npc.js';
+import { makeFire, makeSnowman, makeBall } from './props.js';
+import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from './npc.js';
 import { faceYaw } from './brain.js';
+import { makeSetPieces } from './setpieces.js';
+import { makeProjects } from './projects.js';
+import LIBRARY from './activities-data.js';
+import { compileActivity, PROPS } from './activities.js';
 import { rbox, cyl, ball, rnd, pick, clamp, glowSprite } from './shapes.js';
 
-export const STREET_Y = 0.15;                                        // the cobbles are a slab that stands 0.15 above the snow: people walk on top of it
-export const PLATE_CAM = { pos: [1.6, 5.0, 19.0], target: [-0.4, 2.2, -15.0], frameW: 29.14, frameH: 16.39 };   // engine coordinates; matches Blender camera + shift lens
+export const STREET_Y = 0.05;                                        // the cobbles stand 5 cm above the (flat) snow: people walk on top of them
+export const PLATE_CAM = { pos: [0, 17, 56], target: [0, 3.62, -10], frameW: 62.53, frameH: 35.17 };   // engine coordinates; matches the Blender camera + shift lens
 let ASSETS = null;
 
 /** Load the plates, depth map and layout once (the theme build itself is synchronous). */
@@ -52,6 +57,21 @@ void main() {
 const sstep = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const toEngine = (p) => ({ x: p.x, z: -p.y });
 
+/** A weathered little shed, live: the gust that takes it down and the villagers who raise it again are real (src/setpieces.js). */
+function makeShed(x, z) {
+  const c = new THREE.Group(); c.position.set(x, STREET_Y, z); c.rotation.y = 0.5; c.scale.setScalar(1.15);
+  const WH = 1.9;
+  const walls = rbox(2.4, WH, 2.2, '#a3744a', { r: 0.1 }); walls.position.y = WH / 2; c.add(walls);
+  for (let i = 0; i < 5; i++) { const lg = cyl(0.08, 0.08, 2.46, i % 2 ? '#9a6238' : '#aa7143', 12); lg.rotation.z = Math.PI / 2; lg.position.set(0, 0.2 + i * 0.4, 1.1); c.add(lg); }
+  const tri = new THREE.Shape(); tri.moveTo(-1.5, 0); tri.lineTo(1.5, 0); tri.lineTo(0, 1.2); tri.closePath();
+  const geo = new THREE.ExtrudeGeometry(tri, { depth: 2.7, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.06, bevelSegments: 3 }); geo.translate(0, 0, -1.35);
+  const roof = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#8f6a4a', roughness: 0.9 })); roof.position.y = WH; roof.castShadow = roof.receiveShadow = true; c.add(roof);
+  const slope = Math.atan2(1.2, 1.5), slen = Math.hypot(1.5, 1.2);
+  for (const sgn of [1, -1]) { const sn = rbox(slen + 0.1, 0.24, 2.9, '#f4f8ff', { r: 0.1 }); sn.rotation.z = -sgn * slope; sn.position.set(sgn * 0.75, WH + 0.66, 0); c.add(sn); }
+  const door = rbox(0.8, 1.35, 0.08, '#6b4630', { r: 0.03 }); door.position.set(0, 0.68, 1.12); c.add(door);
+  return { x, z, group: c, scale: 1.15, logCount: 6 };
+}
+
 export function buildVictorian(world) {
   const { day, dusk, night, depth, layout } = ASSETS || (() => { throw new Error('victorian: call preloadVictorian() first'); })();
   const group = new THREE.Group(), updaters = [];
@@ -64,9 +84,9 @@ export function buildVictorian(world) {
   });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plateMat); plate.frustumCulled = false; plate.renderOrder = -1000; plate.matrixAutoUpdate = false;
   group.add(plate);
-  // a floor that only shows shadows, so villagers (and what they carry) shadow the plate's cobbles
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 100), new THREE.ShadowMaterial({ opacity: 0.5, color: '#1b2140', depthWrite: false }));
-  floor.rotation.x = -Math.PI / 2; floor.position.set(0, STREET_Y, -30); floor.receiveShadow = true; floor.renderOrder = -900; floor.material.polygonOffset = true; floor.material.polygonOffsetFactor = -2; floor.material.polygonOffsetUnits = -2;
+  // a floor that only shows shadows, so villagers (and what they carry) shadow the plate's cobbles and snow
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 190), new THREE.ShadowMaterial({ opacity: 0.5, color: '#1b2140', depthWrite: false }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, STREET_Y, -38); floor.receiveShadow = true; floor.renderOrder = -900; floor.material.polygonOffset = true; floor.material.polygonOffsetFactor = -2; floor.material.polygonOffsetUnits = -2;
   group.add(floor);
 
   // ------------------------------------------------------------------ what is solid (from the Blender scene)
@@ -74,29 +94,38 @@ export function buildVictorian(world) {
   for (const r of layout.rects) obstacles.push({ type: 'rect', x0: r.x0, x1: r.x1, z0: -r.y1, z1: -r.y0 });
   for (const c of layout.circles) { const p = toEngine(c); obstacles.push({ type: 'circle', x: p.x, z: p.z, r: c.r }); }
 
+  // ------------------------------------------------------------------ the spots the plate was built around (benches, ice, stalls, the tree...)
+  const S = {};
+  for (const s of layout.spots) {
+    const p = toEngine(s), o = { x: p.x, z: p.z };
+    if (s.fx != null) o.yaw = faceYaw(o, { x: s.fx, z: -s.fy });
+    if (s.seat) o.y = s.seat + STREET_Y; else if (s.kind === 'sledSpot') o.y = 0.3 + STREET_Y;
+    (S[s.kind] ||= []).push(o);
+  }
+
   // ------------------------------------------------------------------ fire (live): same flames/halo/light as everywhere else, in the plate's fire ring
-  const FP = toEngine(layout.fire), FS = 1.3;               // flames sized to the plate's log ring (the ring is built at 1.3), not to the old box
+  const FP = toEngine(layout.fire), FS = 1.45;              // flames sized to the plate's log ring (the ring is built at 1.7: a town bonfire)
   const fire = makeFire(); fire.group.position.set(FP.x, 0, FP.z); fire.group.scale.setScalar(FS);
   for (const c of fire.group.children.slice(0, 12)) fire.group.remove(c);                                  // the plate already has the ring of stones and the logs
   const poolMats = []; fire.group.traverse((o) => { if (o.isMesh && o.geometry?.type === 'PlaneGeometry') { poolMats.push(o.material); o.material.color.set('#ff6412'); } });
   // the flames: slightly see-through so the light behind them shows (hard opaque tongues read as paper cutouts)
-  fire.group.traverse((o) => { if (o.isMesh && o.material?.isMeshBasicMaterial && !o.material.map && o.geometry?.type === 'LatheGeometry') { o.material.transparent = true; o.material.opacity = 0.86; o.material.depthWrite = false; } });   // the live firelight pool lies over the plate's baked one: half strength, and it breathes
+  fire.group.traverse((o) => { if (o.isMesh && o.material?.isMeshBasicMaterial && !o.material.map && o.geometry?.type === 'LatheGeometry') { o.material.transparent = true; o.material.opacity = 0.86; o.material.depthWrite = false; } });
   fire.group.position.y = STREET_Y; group.add(fire.group); updaters.push(fire.update);
   // the flames light the people around them (the plate carries the pool on the cobbles; this is for the villagers and flickers)
   const fireGlow = new THREE.PointLight('#ff7a2a', 0, 15, 1.4); fireGlow.position.set(FP.x, STREET_Y + 1.1, FP.z); group.add(fireGlow);
   updaters.push((dt, env) => { const fl = 0.86 + 0.09 * Math.sin(env.t * 13.1) + 0.05 * Math.sin(env.t * 29.7); fireGlow.intensity = (fire.lit ? 1 : 0) * Math.min(1, fire.fuel * 1.4) * (26 + env.night * 40) * fl; });
-
-  updaters.push(() => { for (const m of poolMats) m.opacity *= 0.5; });
+  updaters.push(() => { for (const m of poolMats) m.opacity *= 0.5; });                                    // the live firelight pool lies over the plate's baked one: half strength
   // embers: a few tiny sparks lifting off the fire, irregular
   let emberT = 0;
   updaters.push((dt, env) => { if (!fire.lit) return; emberT -= dt; if (emberT > 0) return; emberT = rnd(0.25, 0.7); world.fx.puff(FP.x + rnd(-0.2, 0.2), STREET_Y + 0.5 * FS, FP.z + rnd(-0.2, 0.2), { color: pick(['#ffb347', '#ff8a2a', '#ffd27a']), size: 0.035, grow: 0.3, life: rnd(1.2, 2.2), vx: rnd(-0.25, 0.25) + env.wind * 0.6, vy: rnd(0.7, 1.3), vz: rnd(-0.25, 0.25), opacity: 0.95, gravity: -0.05 }); });
   // the lanterns glow (the plate has the lit glass; this is the halo the eye adds around a small bright thing)
-  const lampGlow = layout.circles.filter((c) => c.name.startsWith('lamp') && c.y > -4 && c.y < 40).map((c) => { const p = toEngine(c), g = glowSprite('#ffb866', 1.9); g.position.set(p.x, 2.48 + STREET_Y, p.z + 0.3); group.add(g); return g; });
+  const lampList = layout.circles.filter((c) => c.name.startsWith('lamp'));
+  const lampGlow = lampList.map((c) => { const p = toEngine(c), g = glowSprite('#ffb866', 2.6); g.position.set(p.x, 2.48 + STREET_Y, p.z + 0.3); group.add(g); return g; });
   updaters.push((dt, env) => { const o = clamp(0.06 + env.night * 0.95 + (env.night > 0.15 && env.night < 0.85 ? 0.12 : 0), 0, 1); for (const g of lampGlow) g.material.opacity = o * 0.8; });
-  // lamp light for the villagers (the plate already carries the lamps' light on the ground)
+  // lamp light on the villagers who walk past (the plate already carries the lamps' light on the ground): a few real lights, the ones nearest the middle of the action
   const lampLights = [];
-  for (const c of layout.circles.filter((c) => c.name.startsWith('lamp')).filter((c) => c.y > -4 && c.y < 14)) {
-    const p = toEngine(c); const l = new THREE.PointLight('#ffb35c', 0, 9, 1.5); l.position.set(p.x, 2.4, p.z); group.add(l); lampLights.push(l);
+  for (const c of lampList.filter((c) => c.y > -4 && c.y < 36).sort((a, b) => Math.hypot(a.x, a.y - 6) - Math.hypot(b.x, b.y - 6)).slice(0, 8)) {
+    const p = toEngine(c); const l = new THREE.PointLight('#ffb35c', 0, 11, 1.5); l.position.set(p.x, 2.4, p.z); group.add(l); lampLights.push(l);
   }
 
   // ------------------------------------------------------------------ the clock (live, the device's own local time)
@@ -114,59 +143,137 @@ export function buildVictorian(world) {
   const wrap = (v, m) => ((v % m) + m) % m;
   const clock = { read: () => ({ hour: Math.floor(wrap(-hourHand.rotation.z / (Math.PI * 2) * 12, 12)), min: wrap(-minHand.rotation.z / (Math.PI * 2) * 60, 60) }) };
 
-  // ------------------------------------------------------------------ chimney smoke: a couple at a time, irregular
+  // ------------------------------------------------------------------ chimney smoke: a few at a time, irregular
   const chims = layout.chimneys.map((c) => ({ x: c.x, y: c.z, z: -c.y, on: false, left: rnd(3, 150), gap: 0 }));
   let smoking = 0;
   updaters.push((dt, env) => {
     for (const h of chims) {
       h.left -= dt;
-      if (h.left <= 0) { if (h.on) { h.on = false; smoking--; h.left = rnd(60, 300); } else if (smoking < 3) { h.on = true; smoking++; h.left = rnd(30, 120); h.gap = 0; } else h.left = rnd(15, 60); }
+      if (h.left <= 0) { if (h.on) { h.on = false; smoking--; h.left = rnd(60, 300); } else if (smoking < 5) { h.on = true; smoking++; h.left = rnd(30, 120); h.gap = 0; } else h.left = rnd(15, 60); }
       if (!h.on) continue;
       h.gap -= dt; if (h.gap > 0) continue; h.gap = rnd(1.4, 3.6);
-      world.fx.puff(h.x, h.y, h.z, { color: '#e9edf5', size: 0.22, grow: 2.8, life: 4.6, vx: 0.1 + env.wind * 0.8, vy: 0.5, vz: 0, opacity: 0.36 + env.night * 0.06, gravity: -0.03 });
+      world.fx.puff(h.x, h.y, h.z, { color: '#e9edf5', size: 0.3, grow: 3.2, life: 4.6, vx: 0.1 + env.wind * 0.8, vy: 0.5, vz: 0, opacity: 0.4 + env.night * 0.06, gravity: -0.03 });
     }
   });
 
   // ------------------------------------------------------------------ where people stand, sit, sleep and leave
   const faceTo = (from, to) => faceYaw(from, to);
   const house = layout.doors.map((d) => ({ ...d, p: toEngine(d) }));
-  const leftDoors = house.filter((d) => d.x < 0).sort((a, b) => a.y - b.y), rightDoors = house.filter((d) => d.x > 0).sort((a, b) => a.y - b.y);
-  const homeDoor = leftDoors[0] || house[0];
+  const homeDoor = house.find((d) => d.house === layout.home) || house[0];
   const outward = (d) => Math.atan2(d.fx, -d.fy);                                           // the way a person faces when leaving the door
   const stepOut = (d, k) => ({ x: d.p.x + d.fx * k, z: d.p.z - d.fy * k });
   const hp = stepOut(homeDoor, 0.2);
   const home = { x: hp.x, z: hp.z, yaw: outward(homeDoor), shared: true };
   const fireStand = [], ringN = 8;
   for (let i = 0; i < ringN; i++) { const a = (i / ringN) * Math.PI * 2 + 0.2, p = { x: FP.x + Math.cos(a) * 1.55, z: FP.z + Math.sin(a) * 1.55 }; fireStand.push({ ...p, yaw: faceTo(p, FP) }); }
-  const benches = layout.circles.filter((c) => c.name.startsWith('bench')).map((c) => ({ ...toEngine(c), y: c.y }));
-  const fireSeat = [];
-  for (const b of benches) { const toward = { x: b.x < 0 ? -1 : 1 }; for (const k of [-0.42, 0.42]) fireSeat.push({ x: b.x, z: b.z + k, y: 0.42, yaw: Math.atan2(toward.x, 0) }); }
-  const clockLook = [{ x: -2.8, z: -20.5 }, { x: 0.4, z: -24.5 }, { x: -3.2, z: -27 }, { x: 2.4, z: -16 }].map((p) => ({ ...p, yaw: faceTo(p, ckPos) }));
-  const spots = { home: [home], fireStand, fireSeat, clockLook };
+  const clockLook = [{ x: -6.8, z: -33.2 }, { x: -10.0, z: -34.4 }, { x: -12.6, z: -33.0 }, { x: -4.4, z: -32.4 }, { x: -2.6, z: -28.0 }].map((p) => ({ ...p, yaw: faceTo(p, ckPos) }));
+  const spots = { home: [home], fireStand, fireSeat: S.fireSeat || [], clockLook, parkBench: S.parkBench || [], skateBench: S.skateBench || [], iceFish: S.iceFish || [], pondEdge: S.pondEdge || [],
+    tree: S.tree || [], birdFeeder: S.birdFeeder || [], stall: S.stall || [], well: S.well || [], snowman: S.snowman || [], sledSpot: S.sledSpot || [] };
 
-  const pois = [...fireStand.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...clockLook.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })),
-    ...house.map((d) => { const p = stepOut(d, 0.7); return { x: p.x, z: p.z, yaw: outward(d) }; }),
-    ...[-2.6, 2.6].flatMap((x) => [-3, -12, -18, -26].map((z) => ({ x, z, yaw: pick([0, Math.PI / 2, -Math.PI / 2]) })))];
+  const P = layout.pond, pondAt = { x: P.x, z: -P.y }, onIce = (x, z) => ((x - pondAt.x) / (P.rx + 0.15)) ** 2 + ((z - pondAt.z) / (P.ry + 0.15)) ** 2 < 1;
+  const pois = [...fireStand.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...clockLook.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...spots.pondEdge, ...spots.stall, ...spots.well, ...spots.tree,
+    ...house.map((d) => { const p = stepOut(d, 0.8); return { x: p.x, z: p.z, yaw: outward(d) }; }),
+    ...[-2.4, 2.4].flatMap((x) => [8, -6, -18, -26, -38, -50].map((z) => ({ x, z, yaw: pick([0, Math.PI / 2, -Math.PI / 2, Math.PI]) })))].filter((q) => q.x !== undefined);
 
+  const W = layout.walk, BOUNDS = { minX: W[0], maxX: W[1], minZ: -W[3], maxZ: -W[2] };
   const gates = [
-    { id: 'front', approach: { x: 1.2, z: -2.2 }, edge: { x: 1.2, z: 4.4 }, far: { x: 1.2, z: 9.8 } },
-    { id: 'far', approach: { x: -1.4, z: -30 }, edge: { x: -1.4, z: -46 }, far: { x: -1.4, z: -74 } },
+    { id: 'front', approach: { x: 1.0, z: BOUNDS.maxZ - 1.2 }, edge: { x: 1.0, z: BOUNDS.maxZ + 4.5 }, far: { x: 1.0, z: BOUNDS.maxZ + 12 } },
+    { id: 'far', approach: { x: -1.0, z: BOUNDS.minZ + 1.2 }, edge: { x: -1.0, z: BOUNDS.minZ - 8 }, far: { x: -1.0, z: BOUNDS.minZ - 20 } },
   ];
-  const walkways = [{ axis: 'z', x0: 0.4, x1: 2.0, z0: -3.2, z1: 11.5 }, { axis: 'z', x0: -2.2, x1: -0.6, z0: -75, z1: -31 }];
-  const BOUNDS = { minX: -5.4, maxX: 5.4, minZ: -33.5, maxZ: 1.4 };
+  const walkways = [{ axis: 'z', x0: 0.2, x1: 1.8, z0: BOUNDS.maxZ - 1.5, z1: BOUNDS.maxZ + 14 }, { axis: 'z', x0: -1.8, x1: -0.2, z0: BOUNDS.minZ - 22, z1: BOUNDS.minZ + 1.5 }];
 
-  // ------------------------------------------------------------------ tasks (the village-specific ones live here)
+  // ------------------------------------------------------------------ live set pieces: the snow folk, the old shed, skating, marshmallows
+  const shedAt = S.shed?.[0] || { x: -30.5, z: -26.5 };
+  const shed = makeShed(shedAt.x, shedAt.z); group.add(shed.group); obstacles.push({ type: 'rect', x0: shed.x - 1.9, x1: shed.x + 1.9, z0: shed.z - 1.9, z1: shed.z + 1.9 });
+  const AT_FIRE = new Set(['warm', 'cocoa', 'stokeFire', 'roast']);
+  const fireCrowd = (me) => (world.characters.filter((o) => o !== me && !o.hidden && AT_FIRE.has(o.brain.task?.id)).length >= 5 ? 0.1 : 1);
+  const setpieces = makeSetPieces({ world, group, obstacles, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry }, benchAt: null, fireAt: { x: FP.x, z: FP.z }, shed, trail: () => {}, fireCrowd });
+
+  const folk = spots.snowman.map((s) => { const sm = makeSnowman(); sm.group.position.set(s.x, STREET_Y, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(1.45); sm.group.visible = false; group.add(sm.group); sm.set(0); updaters.push(sm.update);
+    return { sm, x: s.x, z: s.z, ob: null, doneAt: 0 }; });
+  const snowmanTask = {
+    id: 'snowman', pose: 'crouch', dur: [14, 24], outdoor: true, micro: false,
+    weight: (c) => (c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn && folk.some((f) => f.sm.progress < 1) ? (c.kid ? 3.4 : 1.4) : 0),
+    waypoints: (c, w, ch, br) => {
+      const f = folk.filter((q) => q.sm.progress < 1 && !q.by).sort((a, b) => Math.hypot(a.x - ch.x, a.z - ch.z) - Math.hypot(b.x - ch.x, b.z - ch.z))[0]; if (!f) return null;
+      f.by = ch; br.st.folk = f; const p = { x: f.x + 0.95, z: f.z + 0.85 }; return [{ ...p, yaw: faceYaw(p, f) }];
+    },
+    enter(ch, w, br) { const f = br.st.folk; if (!f) { br.endTask(); return; } f.sm.group.visible = true; if (!f.ob) { f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.74 }; obstacles.push(f.ob); } },
+    update(dt, ch, w, br) {
+      const f = br.st.folk; if (!f) return;
+      f.sm.set(f.sm.progress + dt * 0.06); ch.lookAtYaw(faceYaw(ch.root.position, f));
+      if (f.sm.progress >= 1 && !br.st.done) { br.st.done = true; f.doneAt = world.t; ch.pose = 'cheer'; ch.say('star', 2); br.timer = Math.min(br.timer ?? 9, 2.2); }
+    },
+    exit(ch, w, br) { if (br.st.folk) br.st.folk.by = null; },
+  };
+  // a finished snow-person stays for a while, then the sun (and the next game) takes it
+  updaters.push(() => { for (const f of folk) if (f.sm.progress >= 1 && world.t - f.doneAt > 420 && !f.by) { f.sm.set(0); f.sm.group.visible = false; if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } } });
+
+  // ------------------------------------------------------------------ over several days the village raises a greenhouse, then a gazebo, on open ground in the front meadow
+  const keepOpen = [{ x: 0, z: 6, r: 9 }, { x: 0, z: -20, r: 5 }, ...spots.snowman.map((s) => ({ x: s.x, z: s.z, r: 3.2 })), ...spots.sledSpot.map((s) => ({ x: s.x, z: s.z, r: 2.6 })), { x: -15, z: 10.5, r: 3.4 }, { x: 14, z: 8.5, r: 3 }, { x: 0.5, z: -6, r: 5 }];
+  const projects = makeProjects({ world, group, obstacles, updaters, avoid: keepOpen, scan: { x0: -21, x1: 21, z0: 2.5, z1: 12.5, sep: 14 } });
+
+  // ------------------------------------------------------------------ tasks
   const mug = () => { const g = new THREE.Group(); g.add(cyl(0.055, 0.05, 0.1, '#fffaf0', 12)); g.position.set(0, -0.02, 0.07); return g; };
+  const bookItem = () => PROPS.storyBook(THREE, { cyl, rbox });
+  const libTasks = [];
+  for (const def of LIBRARY) { try { libTasks.push(compileActivity(def, { THREE, shapes: { cyl, rbox }, spots, fxPuff: (x, y, z, n, color) => { for (let i = 0; i < n; i++) world.fx.puff(x + rnd(-0.3, 0.3), y, z + rnd(-0.3, 0.3), { color, size: 0.08, grow: 1.1, life: 1.0, vy: 0.8, opacity: 0.8 }); } })); } catch (e) { console.warn('[activities] skipped:', e.message); } }
+  const dayish = (c) => (c.daylight > 0.3 && c.pI < 0.8 && !c.ch.skatesOn);
+
+  const snowball = makePairTask({
+    id: 'snowball', dur: [12, 20], gap: 2.6,
+    weight: (c) => (c.daylight > 0.45 && c.pI < 0.8 && !c.ch.skatesOn ? (c.kid ? 2.2 : 1.0) + c.lively * 2.5 : 0),
+    partnerPick: (ch, w, br) => (br.forceTarget && !br.forceTarget.hidden && !br.forceTarget.dragged ? br.forceTarget : findPartner(w, ch, { maxDist: 16 })),
+    enter(ch, w, br) { if (br.st.role !== 'partner') { br.st.phase = 0; br.st.t2 = 0; } },
+    perform(dt, ch, other, w, br, leader) {
+      const foe = leader ? other : ch;
+      if (!leader) { ch.lookAtYaw(faceYaw(ch.root.position, other.root.position)); ch.pose = other.brain.st.phase === 0 && other.brain.task?.id === 'snowball' ? 'shrug' : 'idle'; return; }
+      const st = br.st; st.t2 += dt; ch.lookAtYaw(faceYaw(ch.root.position, other.root.position));
+      if (st.phase === 0) { ch.pose = 'crouch'; if (st.t2 > 2.1) { st.phase = 1; st.t2 = 0; ch.holdItem(makeBall('snow'), 'both'); } }
+      else if (st.phase === 1) {
+        ch.pose = 'throw'; ch.pt = Math.min(1, st.t2 / 0.7);
+        if (st.t2 >= 0.72) {
+          st.phase = 2; st.t2 = 0; ch.pt = 0; ch.holdItem(null);
+          const from = ch.j.handA.getWorldPosition(new THREE.Vector3()); const to = foe.root.position.clone(); to.y = 0.7 + rnd(0, 0.35); to.x += rnd(-0.5, 0.5); to.z += rnd(-0.5, 0.5);
+          const d2 = from.distanceTo(to);
+          w.launch(makeBall('snow'), from, to, clamp(d2 / 9, 0.45, 1.3), { arc: 0.5 + d2 * 0.05, onLand: () => { w.fx.puff(to.x, 0.3, to.z, { color: '#ffffff', size: 0.34, grow: 2.1, life: 0.9, vy: 0.5, opacity: 0.85, gravity: 2.5 }); if (Math.hypot(to.x - foe.x, to.z - foe.z) < 1.1) { foe.brain.reactTo('splat'); ch.say('star', 1.6); foe.brain.revenge = { who: ch, until: w.t + 45 }; } } });
+        }
+      } else { ch.pose = 'idle'; if (st.t2 > rnd(2, 4.5)) { st.phase = 0; st.t2 = 0; } }
+    },
+  });
+  const angelPatches = [];
   const tasks = [
     ...commonTasks(),
-    { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => 2.4 + c.nightness * 3.2 + (c.ch.nightOwl ? 10 : 0) },
-    { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => 1.8 + c.nightness * 1.6 + (c.ch.nightOwl ? 8 : 0) },
-    { id: 'readClock', spot: 'clockLook', pose: 'look', dur: [5, 9], outdoor: true,
-      weight: (c) => (c.daylight > 0.2 ? 1.1 : 0.5),
+    ...libTasks,
+    ...setpieces.tasks,
+    projects.task,
+    { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.4 + c.nightness * 3.2 + (c.ch.nightOwl ? 10 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
+    { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => (1.8 + c.nightness * 1.6 + (c.ch.nightOwl ? 8 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
+    { id: 'readClock', spot: 'clockLook', pose: 'look', dur: [5, 9], outdoor: true, weight: (c) => (c.daylight > 0.2 ? 1.1 : 0.5) * (c.ch.skatesOn ? 0.2 : 1),
       enter(ch, w, br) { br.st.t = 0; }, update(dt, ch, w, br) { br.st.t += dt; ch.lookAtYaw(faceTo(ch.root.position, ckPos)); ch.lookPitch = 0.3 + Math.sin(br.st.t * 0.6) * 0.06; if (br.st.t > 2.4 && !br.st.chk) { br.st.chk = true; ch.pose = 'checkWatch'; } },
       exit(ch) { ch.lookPitch = 0; ch.lookAtYaw(null); ch.pose = 'idle'; } },
+    { id: 'parkSit', spot: 'parkBench', pose: 'sit', dur: [14, 28], outdoor: true, weight: (c) => (c.pI < 0.6 && !c.ch.skatesOn ? (c.daylight > 0.2 ? 1.7 : 0.6) : 0) },
+    { id: 'parkRead', spot: 'parkBench', pose: 'read', item: bookItem, hand: 'A', dur: [16, 30], outdoor: true, weight: (c) => (c.pI < 0.5 && c.daylight > 0.35 && !c.ch.skatesOn ? 1.2 : 0) },
+    { id: 'watchPond', spot: 'pondEdge', pose: 'look', dur: [8, 15], outdoor: true, weight: (c) => (c.pI < 0.7 && !c.ch.skatesOn ? 1.3 : 0),
+      update(dt, ch) { ch.lookAtYaw(faceTo(ch.root.position, pondAt)); } },
+    { id: 'browse', spot: 'stall', pose: 'look', dur: [7, 14], outdoor: true, weight: (c) => (c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn ? 2.2 : 0),
+      update(dt, ch, w, br) { br.st.t = (br.st.t || 0) + dt; const s = br.wps?.[br.wps.length - 1]; if (s?.yaw != null) ch.lookAtYaw(s.yaw); if (br.st.t > 4 && !br.st.bow) { br.st.bow = true; ch.pose = 'bow'; } } },
+    { id: 'sled', spot: 'sledSpot', pose: 'sit', dur: [10, 18], outdoor: true, weight: (c) => (c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn ? (c.kid ? 2.4 : 0.8) : 0), exit(ch) { ch.say('star', 1.2); } },
+    { id: 'wellChat', spot: 'well', pose: 'idle', dur: [6, 12], outdoor: true, weight: (c) => (c.daylight > 0.25 && c.pI < 0.7 && !c.ch.skatesOn ? 0.9 : 0) },
+    { id: 'decorate', spot: 'tree', pose: 'decorate', dur: [8, 15], weight: (c) => (c.daylight > 0.25 && c.pI < 0.85 && !c.ch.skatesOn ? 2.0 : 0) },
+    snowmanTask,
+    { id: 'dance', pose: 'dance', dur: [4, 8], outdoor: true, weight: (c) => (c.kid ? 2.2 : 0.5) + (c.audience === 'kid' ? 2 : 0) + c.lively * 6,
+      waypoints: (c, w) => { for (let i = 0; i < 12; i++) { const a = rnd(0, 6.28), r = rnd(3.2, 5.2), p = { x: FP.x + Math.cos(a) * r, z: FP.z + Math.sin(a) * r }; if (w.free(p)) return [p]; } return null; } },
+    snowball.leader,
+    { id: 'snowAngel', pose: 'angel', dur: [6, 10], micro: false, outdoor: true, weight: (c) => (c.daylight > 0.35 && c.pI < 0.85 && !c.ch.skatesOn ? (c.kid ? 1.8 : 0.9) : 0),
+      waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; },
+      enter(ch) { const patch = ball(1, '#f6fafd', { ws: 18, hs: 10 }); patch.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.5 }); patch.scale.set(0.75, 0.06, 1.05); patch.position.set(ch.x, STREET_Y + 0.02, ch.z); patch.castShadow = false; group.add(patch); angelPatches.push({ mesh: patch, life: 30 }); },
+      exit(ch) { ch.say('heart', 1.4); } },
+    { id: 'stargaze', pose: 'idle', dur: [8, 15], outdoor: true, micro: false, weight: (c) => (c.nightness > 0.75 && c.pI < 0.6 ? 1.1 : 0),
+      waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; },
+      enter(ch) { ch.lookAtYaw(ch.root.rotation.y + (Math.random() - 0.5)); }, update(dt, ch) { ch.lookAtYaw(ch.root.rotation.y + Math.sin(ch.t * 0.4) * 0.5); if (Math.random() < 0.06) ch.pose = 'look'; } },
     { id: 'greetViewer', pose: 'wave', dur: [2.4, 3.2], micro: false, travelPose: 'idle', speed: 1.5, weight: () => 0,
-      waypoints: (c, w) => { for (const [x, z] of [[0.4, -1.2], [-1.6, -1.6], [2.2, -1.0], [-0.6, -2.4]]) if (w.free({ x, z })) return [{ x, z, yaw: 0 }]; const p = w.randomPoint(); return p ? [p] : null; },
+      waypoints: (c, w) => { for (const [x, z] of [[1.0, 6.4], [-1.6, 6.0], [3.0, 5.0], [-0.6, 3.6], [4.4, 6.2]]) if (w.free({ x, z })) return [{ x, z, yaw: 0 }]; const p = w.randomPoint(); return p ? [p] : null; },
       enter(ch) { ch.pose = 'wave'; }, update(dt, ch, w) { ch.lookAtYaw(w.camYaw); }, exit(ch) { ch.pose = 'idle'; } },
   ];
 
@@ -180,11 +287,13 @@ export function buildVictorian(world) {
 
   const update = (dt, env) => {
     for (const u of updaters) u(dt, env);
+    setpieces.update(dt, env);
     const d = 1 - env.night, w3 = weights(d); plateMat.uniforms.uW.value.set(w3[0], w3[1], w3[2]); plateMat.uniforms.uCool.value = w3[1] * 0.12 + w3[2] * 0.2;
     const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.22 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.2 : 0), 0, 0.4);
     const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark + fl, 1 - dark * 0.7 + fl); plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
     const fc = d > 0.5 ? [0.82, 0.86, 0.92] : d > 0.2 ? [0.48, 0.44, 0.58] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
     const n = env.night; for (const l of lampLights) l.intensity = clamp(n * 1.4 + (d > 0.15 && d < 0.55 ? 0.6 : 0), 0, 1.6) * 7;
+    for (let i = angelPatches.length - 1; i >= 0; i--) { const a = angelPatches[i]; a.life -= dt; a.mesh.material.opacity = Math.min(0.5, (a.life / 30) * 0.6); if (a.life <= 0) { group.remove(a.mesh); angelPatches.splice(i, 1); } }
     tickClock();
   };
 
@@ -203,20 +312,23 @@ export function buildVictorian(world) {
     micros: [...commonMicros(),
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },
       { id: 'blowHands', dur: [1.6, 2.4], pose: 'blowHands', moving: false, weight: (c) => 0.7 + c.nightness * 1.8 },
-      { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 }],
-    bounds: BOUNDS, focus: { minZ: -28, maxZ: 4.0 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
-    splashZones: [{ x0: -3.4, x1: 3.4, z0: -30, z1: -1, y: STREET_Y + 0.02, w: 0.7 }, { x0: -9, x1: 9, z0: -34, z1: 1, y: 0.03, w: 0.3 }],
+      { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 },
+      { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
+        enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } }],
+    pathfind: true, bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
+    splashZones: [{ x0: -3.4, x1: 3.4, z0: -62, z1: 8, y: STREET_Y + 0.02, w: 0.5 }, { x0: -12, x1: 12, z0: -16, z1: 4, y: STREET_Y + 0.02, w: 0.5 }, { x0: -30, x1: 30, z0: -50, z1: 6, y: 0.03, w: 0.3 }],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
-    props: { fire, home, benches, clock }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
+    props: { fire, home, clock, setpieces, folk, shed, projects }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
+    onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
-    stageZone: { x0: -4.5, x1: 4.5, z0: -16, z1: 1 }, sleepCap: 6, charScale: 0.72, toneMapping: 'none',
-    fxVolume: { x0: -9, x1: 9, z0: -36, z1: 3, top: 14 }, noClouds: true, wallBg: '#0a1148',
-    outlineMul: 0.7, outlineColor: '#1a2040', blobMul: 1.5,       // a fine dark line: the plate behind is rich enough that a pale rim only reads as a sticker edge
-    sunPos: () => [-16, 22, 6], sunTarget: [0, 0, -9], shadowExtent: 17, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
-    postCfg: { sat: 1.0, contrast: 1.0, bloom: 0.5, threshold: 0.78, maxBlur: 3.0, falloff: 0.34, focusPad: 0.02 },
+    stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',
+    fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 2.2, rainW: 2.6, rainL: 1.5 }, noClouds: true, wallBg: '#0a1148',
+    outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 1.9,       // a fine dark line: the plate behind is rich enough that a pale rim only reads as a sticker edge
+    sunPos: () => [-26, 38, 14], sunTarget: [0, 0, -22], shadowExtent: 42, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
+    postCfg: { sat: 1.0, contrast: 1.0, bloom: 0.45, threshold: 0.78, maxBlur: 2.0, falloff: 0.42, focusPad: 0.03 },
     update,
-    onBlow(s) { fire.blow(s); },
+    onBlow(s) { fire.blow(s); const sp = setpieces.state; if (s > 1.7 && sp.standing && !sp.anim && Math.random() < 0.5) setpieces.poke.collapse(); },   // a strong real gust may take the old shed early
     onQuake() {},
   };
 }

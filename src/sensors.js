@@ -159,7 +159,7 @@ export class SensorHub {
     if (now < this._quietUntil) { m.energy = 0; m.cx = m.cy = null; }
     const cx = m.cx == null ? null : 1 - m.cx; // mirror: user's right = +x
     s.motion = { energy: m.energy, cx: cx ?? s.motion.cx, cy: m.cy ?? s.motion.cy };
-    this.emit('motion', { t: now, energy: m.energy, cx, cy: m.cy }); // raw physical signal; the AmbientMapper decides what it means
+    this.emit('motion', { t: now, energy: m.energy, cx, cy: m.cy, cover: m.cover ?? 0 }); // raw physical signal; the AmbientMapper decides what it means
     const l = this.light.update(now, m.brightness, step);                 // (its own warm-up holds back the dark-room rule)
     if (l) { s.lightsOn = l.lightsOn; this.emit('lights', { on: l.lightsOn, brightness: l.brightness }); }
   }

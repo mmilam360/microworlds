@@ -27,21 +27,26 @@ export class MotionAnalyzer {
     }
     const prev = this.prev;
     let count = 0, sx = 0, sy = 0, top = h;
+    const tiles = this._tiles || (this._tiles = new Uint16Array(12)); tiles.fill(0);          // changed pixels per cell of a 4 x 3 grid
+    const tw = w / 4, th = h / 3;
     for (let y = 0; y < h; y++) {
-      const row = y * w;
+      const row = y * w, ty = Math.min(2, (y / th) | 0) * 4;
       for (let x = 0; x < w; x++) {
         const i = row + x;
         const d = luma[i] - prev[i];
         if ((d < 0 ? -d : d) > this.threshold) {
-          count++; sx += x; sy += y;
+          count++; sx += x; sy += y; tiles[ty + Math.min(3, (x / tw) | 0)]++;
           if (y < top) top = y;
         }
         prev[i] = luma[i];
       }
     }
     const energy = count / n;
-    if (energy < this.minEnergy) return { energy: 0, cx: null, cy: null, top: null, brightness };
-    return { energy, cx: sx / count / (w - 1), cy: sy / count / (h - 1), top: top / (h - 1), brightness };
+    if (energy < this.minEnergy) return { energy: 0, cx: null, cy: null, top: null, brightness, cover: 0 };
+    // cover = share of the picture's cells with real change in them. A person is a few cells; the CAMERA moving (a phone in a hand,
+    // a bumped frame) changes nearly every cell at once.
+    const cellN = (w / 4) * (h / 3); let cells = 0; for (let k = 0; k < 12; k++) if (tiles[k] / cellN > 0.08) cells++;
+    return { energy, cx: sx / count / (w - 1), cy: sy / count / (h - 1), top: top / (h - 1), brightness, cover: cells / 12 };
   }
 }
 

@@ -16,8 +16,11 @@ export class AmbientMapper {
   constructor(opts = {}) {
     this.o = {
       windowMs: 650,          // how far back we measure net travel of the moving mass
-      minTravel: 0.3,         // fraction of the frame width crossed within the window
-      minEnergy: 0.025,       // fraction of pixels changing (a body, not sensor noise)
+      minTravel: 0.38,        // fraction of the frame width crossed within the window
+      minEnergy: 0.035,       // fraction of pixels changing (a body, not sensor noise)
+      egoCover: 0.7,          // when this much of the picture changes at once the CAMERA moved (a phone in a hand, a bumped frame), not a person
+      breezeDead: 0.02,       // below this much motion the air is still
+      breezeGain: 1.3, breezeMax: 0.3,
       gustCooldownMs: 2400,
       noiseCooldownMs: 3200,
       thumpCooldownMs: 120000,
@@ -39,12 +42,14 @@ export class AmbientMapper {
     this.lively = 0;          // 0..1
   }
 
-  /** m = { energy, cx } (cx null when nothing moved); returns [{type:'gust', level, dir}] */
+  /** m = { energy, cx, cover } (cx null when nothing moved); returns [{type:'gust', level, dir}] */
   pushMotion(t, m) {
     const o = this.o, out = [];
-    const e = m.cx == null ? 0 : m.energy;
-    this.energy += (e - this.energy) * 0.3;
-    this.breeze = clamp(this.energy * 2.2, 0, 0.5);
+    const ego = (m.cover ?? 0) >= o.egoCover;              // the whole picture moved together: that is the camera, so it is no wind at all
+    const e = m.cx == null || ego ? 0 : m.energy;
+    if (ego) this.hist.length = 0;
+    this.energy += (e - this.energy) * 0.15;
+    this.breeze = clamp((this.energy - o.breezeDead) * o.breezeGain, 0, o.breezeMax);
     if (m.cx != null && e >= o.minEnergy) this.hist.push({ t, cx: m.cx, e });
     while (this.hist.length && t - this.hist[0].t > o.windowMs) this.hist.shift();
     if (t - this.lastGust < o.gustCooldownMs || this.hist.length < 4) return out;

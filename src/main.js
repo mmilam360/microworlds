@@ -66,7 +66,7 @@ async function refreshLive() {
 }
 function applyLive() {
   const d = live.data; if (!d) return;
-  world.setWeather(d.weather); world.setLiveSun({ sunrise: d.sunrise, sunset: d.sunset });
+  world.tempC = d.tempC; world.setWeather(d.weather); world.setLiveSun({ sunrise: d.sunrise, sunset: d.sunset });
   dev?.info(`${live.loc.label}: ${d.weather.label}, ${Math.round(d.tempC)} C. Sunrise ${new Date(d.sunrise).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, sunset ${new Date(d.sunset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`);
 }
 async function setWeatherMode(v) {
@@ -84,7 +84,7 @@ world.setWeather(PRESETS.clear);
 // Nothing here recognises a gesture. The AmbientMapper turns raw motion and sound into physical forces (wind, noise, a rare
 // tremor) and the little people decide for themselves how to react.
 sensors.on('motion', (m) => {
-  for (const ev of ambient.pushMotion(m.t, { energy: m.energy, cx: m.energy > 0.003 ? m.cx : null })) if (ev.type === 'gust') { log('Rushed past', `${ev.dir > 0 ? 'to the right' : 'to the left'}, force ${ev.level.toFixed(2)}`); world.gust(ev.level, ev.dir); }
+  for (const ev of ambient.pushMotion(m.t, { energy: m.energy, cx: m.energy > 0.003 ? m.cx : null, cover: m.cover })) if (ev.type === 'gust') { log('Rushed past', `${ev.dir > 0 ? 'to the right' : 'to the left'}, force ${ev.level.toFixed(2)}`); world.gust(ev.level, ev.dir); }
   world.setBreeze(ambient.breeze);
 });
 sensors.on('audio', (a) => {

@@ -228,3 +228,13 @@ test('fetchLiveWeather fails loudly when every provider is down and nothing is c
   const { fetchLiveWeather } = await import('../src/live.js');
   await assert.rejects(() => fetchLiveWeather({ lat: 10, lon: 10 }, async () => ({ ok: false, status: 503 })), /open-meteo 503/);
 });
+
+import { test as test2 } from 'node:test';
+test2('motion cover: a person is a few cells, the camera moving is every cell', () => {
+  const W = 64, H = 48, mk = (f) => { const a = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) a[y * W + x] = f(x, y); return a; };
+  const m = new MotionAnalyzer(W, H, { threshold: 22 }); const base = mk(() => 100); m.analyze(base);
+  const person = mk((x, y) => (x > 24 && x < 36 && y > 10 && y < 40 ? 200 : 100)); const r1 = m.analyze(person);
+  assert.ok(r1.energy > 0.05 && r1.cover < 0.6, `a person: cover ${r1.cover}`);
+  m.analyze(base); const shifted = mk((x, y) => ((x + y) % 2 ? 160 : 60)); const r2 = m.analyze(shifted);
+  assert.ok(r2.cover >= 0.9, `whole picture: cover ${r2.cover}`);
+});

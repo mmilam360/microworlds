@@ -182,7 +182,7 @@ export function buildVictorian(world) {
     for (const u of updaters) u(dt, env);
     const d = 1 - env.night, w3 = weights(d); plateMat.uniforms.uW.value.set(w3[0], w3[1], w3[2]); plateMat.uniforms.uCool.value = w3[1] * 0.12 + w3[2] * 0.2;
     const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.22 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.2 : 0), 0, 0.4);
-    plateMat.uniforms.uTint.value.set(1 - dark, 1 - dark, 1 - dark * 0.7); plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
+    const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark + fl, 1 - dark * 0.7 + fl); plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
     const fc = d > 0.5 ? [0.82, 0.86, 0.92] : d > 0.2 ? [0.48, 0.44, 0.58] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
     const n = env.night; for (const l of lampLights) l.intensity = clamp(n * 1.4 + (d > 0.15 && d < 0.55 ? 0.6 : 0), 0, 1.6) * 7;
     tickClock();
@@ -204,7 +204,8 @@ export function buildVictorian(world) {
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },
       { id: 'blowHands', dur: [1.6, 2.4], pose: 'blowHands', moving: false, weight: (c) => 0.7 + c.nightness * 1.8 },
       { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 }],
-    bounds: BOUNDS, focus: { minZ: -15.5, maxZ: -2.0 }, precipMap: { rain: 'snow', snow: 'snow' },
+    bounds: BOUNDS, focus: { minZ: -28, maxZ: 4.0 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
+    splashZones: [{ x0: -3.4, x1: 3.4, z0: -30, z1: -1, y: STREET_Y + 0.02, w: 0.7 }, { x0: -9, x1: 9, z0: -34, z1: 1, y: 0.03, w: 0.3 }],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
     props: { fire, home, benches, clock }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
@@ -213,7 +214,7 @@ export function buildVictorian(world) {
     fxVolume: { x0: -9, x1: 9, z0: -36, z1: 3, top: 14 }, noClouds: true, wallBg: '#0a1148',
     outlineMul: 0.7, outlineColor: '#1a2040', blobMul: 1.5,       // a fine dark line: the plate behind is rich enough that a pale rim only reads as a sticker edge
     sunPos: () => [-16, 22, 6], sunTarget: [0, 0, -9], shadowExtent: 17, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
-    postCfg: { sat: 1.0, contrast: 1.0, bloom: 0.5, threshold: 0.78, maxBlur: 7.0, falloff: 0.24, focusPad: 0.02 },
+    postCfg: { sat: 1.0, contrast: 1.0, bloom: 0.5, threshold: 0.78, maxBlur: 3.0, falloff: 0.34, focusPad: 0.02 },
     update,
     onBlow(s) { fire.blow(s); },
     onQuake() {},

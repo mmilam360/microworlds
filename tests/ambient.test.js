@@ -23,7 +23,7 @@ test('walking right-to-left blows the other way', () => {
 test('strolling slowly past is only a breeze, not a gust', () => {
   const s = []; for (let i = 0; i < 70; i++) s.push({ energy: 0.05, cx: 0.1 + i * 0.011 });
   const m = new AmbientMapper(); const ev = run(m, s);
-  assert.deepEqual(ev, []); assert.ok(m.breeze > 0.05, 'movement still stirs a faint breeze');
+  assert.deepEqual(ev, []); assert.ok(m.breeze > 0.02 && m.breeze < 0.15, `movement still stirs only a faint breeze (${m.breeze})`);
 });
 
 test('waving a hand, pacing in place or jumping never gusts (no net travel)', () => {
@@ -131,4 +131,23 @@ test('with the gate, its own footsteps and chimes never startle the room', () =>
 test('with the gate, a real clap in the room is still heard over the frame\'s own sound', () => {
   const ev = runRoom({ gated: true, withClap: true });
   assert.ok(ev.some((e) => e.type === 'noise' && Math.abs(e.t - 45) < 0.3), 'the clap was lost: ' + JSON.stringify(ev));
+});
+
+test('the CAMERA moving (a phone in a hand) is not wind: whole-picture change makes no gust and no breeze', () => {
+  const s = []; for (let i = 0; i < 60; i++) s.push({ energy: 0.35, cx: 0.5 + 0.4 * Math.sin(i * 0.3) + i * 0.01, cover: 0.92 });
+  const m = new AmbientMapper(); const ev = run(m, s);
+  assert.deepEqual(ev, []); assert.equal(m.breeze, 0);
+  const pan = []; for (let i = 0; i < 14; i++) pan.push({ energy: 0.4, cx: 0.1 + i * 0.065, cover: 1 });
+  assert.deepEqual(run(new AmbientMapper(), pan), [], 'panning the phone must not gust');
+});
+
+test('a small movement close to the lens is not a gust and the breeze stays gentle', () => {
+  const s = []; for (let i = 0; i < 40; i++) s.push({ energy: 0.12, cx: 0.4 + (i % 12) * 0.018, cover: 0.25 });   // a head/shoulder shifting, ~0.2 of the frame within the window
+  const m = new AmbientMapper(); const ev = run(m, s);
+  assert.deepEqual(ev, []); assert.ok(m.breeze < 0.18, `breeze ${m.breeze}`);
+});
+
+test('a real person walking across a wall-mounted frame still makes ONE gust (cover is a few cells)', () => {
+  const s = [...still(6)]; for (let i = 0; i < 14; i++) s.push({ energy: 0.12, cx: 0.1 + i * 0.065, cover: 0.25 }); s.push(...still(10));
+  const ev = run(new AmbientMapper(), s); assert.equal(ev.length, 1); assert.equal(ev[0].type, 'gust');
 });

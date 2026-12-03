@@ -1,3 +1,5 @@
+// (By day the figure stands at (12, 3): open snow with a plain snow backdrop on screen - at (6.5, 3.2) the deep woods sit behind the head, so the
+// background edge is already strong there and says nothing about the outline. At night (6.5, 3.2) is the better-lit patch, where the pale rim shows.)
 // Can a 20-40 px villager be told apart from the snow? Puts one villager on open snow in the middle of the walking band at the
 // real product camera, renders with and without them (same frame, same light), and measures along their silhouette:
 //   edge strength  = mean luminance gradient on the boundary of the figure          (more = a cleaner cut-out against the ground)
@@ -19,7 +21,7 @@ async function shoot(outline, mode) {
     w.setTimeMode(mode); w.settleHour(); w.director.nextEventIn = 1e9; w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 });
     for (let i = 0; i < 160; i++) up(0.05);
     for (const c of w.characters) { c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
-    const ch = w.characters.find((c) => c.name === 'Kai'); ch.hidden = false; ch.root.visible = true; ch.root.position.set(6.5, 0, 3.2); ch.root.rotation.y = 0.4; ch.pose = 'idle'; ch.brain.state = 'idle'; ch.brain.hiddenKind = null; ch.brain.timer = 1e9; ch.brain.frozen = true;   // (an 'offstage' villager at night walks back in through the gate by itself)
+    const ch = w.characters.find((c) => c.name === 'Kai'); ch.hidden = false; ch.root.visible = true; { const at = mode === 'day' ? [12.0, 3.0] : [6.5, 3.2]; ch.root.position.set(at[0], 0, at[1]); } ch.root.rotation.y = 0.4; ch.pose = 'idle'; ch.brain.state = 'idle'; ch.brain.hiddenKind = null; ch.brain.timer = 1e9; ch.brain.frozen = true;   // (an 'offstage' villager at night walks back in through the gate by itself)
     for (let i = 0; i < 20; i++) up(0.05);                                                   // idle clip settles
     window.__show = (on) => { ch.root.visible = on; w.render(); };
     return mw.screenOf('Kai');

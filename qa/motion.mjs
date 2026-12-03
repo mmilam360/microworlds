@@ -14,7 +14,7 @@ async function run(life) {
     const mw = window.__mw, w = mw.world, T = mw.THREE, up = w.update.bind(w); w.update = () => {}; w.render = () => {}; w.director.nextEventIn = 1e9; w.setTimeMode('day'); w.settleHour();
     for (let i = 0; i < 40; i++) up(0.05);
     const ch = w.characters.find((c) => c.name === 'Kai'); for (const c of w.characters) if (c !== ch) { c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
-    ch.hidden = false; ch.root.visible = true; ch.brain.state = 'idle'; ch.brain.hiddenKind = null; ch.brain.timer = 1e9; ch.brain.frozen = true; ch.root.position.set(4, 0, 3); ch.pose = 'idle';
+    ch.brain.endTask?.(); ch.holdItem(null); ch.hidden = false; ch.root.visible = true; ch.brain.state = 'idle'; ch.brain.hiddenKind = null; ch.brain.timer = 1e9; ch.brain.frozen = true; ch.root.position.set(4, 0, 3); ch.pose = 'idle';
     for (let i = 0; i < 20; i++) up(0.05);
     const head = ch.bones.head, hips = ch.bones.hip, v = new T.Vector3(), hs = [], ys = [];
     for (let i = 0; i < 12 * 4; i++) { for (let k = 0; k < 5; k++) up(0.05); ch.root.updateWorldMatrix(true, true); head.getWorldPosition(v); hs.push(v.x); ys.push(v.y); }

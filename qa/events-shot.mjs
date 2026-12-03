@@ -3,7 +3,7 @@ import fs from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 import { withFlags } from './_boot.mjs';
 const BASE = process.env.MW_URL || 'http://127.0.0.1:5173/', OUT = '/home/mm/microworlds/qa/out';
-const plan = { fox: ['day', 4.5], birds: ['day', 8], balloon: ['day', 24], snowSlide: ['day', 1.0], shootingStar: ['night', 0.55], aurora: ['night', 20], giftDrop: ['day', 1.0 + 0.3] };
+const plan = { birds: ['day', 8], balloon: ['day', 24], snowSlide: ['day', 1.0], shootingStar: ['night', 0.55], aurora: ['night', 20], giftDrop: ['day', 1.0 + 0.3] };
 const only = (process.env.EVENTS || Object.keys(plan).join(',')).split(',');
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });

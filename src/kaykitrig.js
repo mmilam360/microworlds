@@ -117,6 +117,32 @@ function probePitch(bone, root) {
 
 const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1), _Y = new THREE.Vector3(0, 1, 0);
 
+const _hv = new THREE.Vector3(), _hf = new THREE.Vector3(), _hm = new THREE.Vector3(), _hs = new THREE.Vector3(), _hl = new THREE.Vector3(), _hr = new THREE.Vector3(), _hq = new THREE.Quaternion();
+const _S = new THREE.Vector3(), _E = new THREE.Vector3(), _H = new THREE.Vector3(), _D = new THREE.Vector3(), _P = new THREE.Vector3(), _E2 = new THREE.Vector3(), _c1 = new THREE.Vector3(), _n1 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qU = new THREE.Quaternion(), _qL = new THREE.Quaternion();
+/** Swing `bone` so the direction `from` (world) lands on `to` (world); children follow. */
+function swing(bone, from, to) {
+  bone.getWorldQuaternion(_q1); _q2.setFromUnitVectors(from, to).multiply(_q1);
+  bone.parent.getWorldQuaternion(_q3).invert(); bone.quaternion.copy(_q3.multiply(_q2)); bone.updateWorldMatrix(false, true);
+}
+/** Two-bone arm solve: shoulder -> elbow -> hand slot onto a world point; the elbow stays out and down; `k` blends from the authored pose. */
+function solveArm(arm, T, k, root) {
+  const { up, lo, end } = arm;
+  const o1 = up.quaternion.clone(), o2 = lo.quaternion.clone();
+  _S.setFromMatrixPosition(up.matrixWorld); _E.setFromMatrixPosition(lo.matrixWorld); _H.setFromMatrixPosition(end.matrixWorld);
+  const l1 = _S.distanceTo(_E), l2 = _E.distanceTo(_H);
+  _D.copy(T).sub(_S); let d = _D.length(); if (d < 1e-4) return; _D.divideScalar(d);
+  const lim = Math.max(Math.abs(l1 - l2) + 0.01, Math.min(d, (l1 + l2) * 0.985));
+  const x = (lim * lim + l1 * l1 - l2 * l2) / (2 * lim), y = Math.sqrt(Math.max(0, l1 * l1 - x * x));
+  _P.set(arm.sx * 0.55, -0.85, -0.2).applyQuaternion(root.getWorldQuaternion(_q1)); _P.addScaledVector(_D, -_P.dot(_D)); if (_P.lengthSq() < 1e-6) _P.set(0, -1, 0); _P.normalize();
+  _E2.copy(_S).addScaledVector(_D, x).addScaledVector(_P, y);
+  swing(up, _c1.copy(_E).sub(_S).normalize(), _n1.copy(_E2).sub(_S).normalize());
+  _E.setFromMatrixPosition(lo.matrixWorld); _H.setFromMatrixPosition(end.matrixWorld);
+  _D.multiplyScalar(lim).add(_S);                                              // the reachable point
+  swing(lo, _c1.copy(_H).sub(_E).normalize(), _n1.copy(_D).sub(_E).normalize());
+  if (k < 0.999) { _qU.copy(up.quaternion); _qL.copy(lo.quaternion); up.quaternion.copy(o1).slerp(_qU, k); lo.quaternion.copy(o2).slerp(_qL, k); up.updateWorldMatrix(false, true); }
+}
+
 export class KayKitCharacter extends Character {
   _build() {
     const { spec, j } = this;
@@ -155,10 +181,13 @@ export class KayKitCharacter extends Character {
     this.bones = {
       head: this.model.getObjectByName('head'), chest: this.model.getObjectByName('chest'),
       hip: this.model.getObjectByName('hips'),
-      armL: this.model.getObjectByName('upperarm.l'), armR: this.model.getObjectByName('upperarm.r'),
+      armL: this.model.getObjectByName('upperarml'), armR: this.model.getObjectByName('upperarmr'),
+      foreL: this.model.getObjectByName('lowerarml'), foreR: this.model.getObjectByName('lowerarmr'),
       handL: this.model.getObjectByName('handslotl'), handR: this.model.getObjectByName('handslotr'),
-      footL: this.model.getObjectByName('foot.l'), footR: this.model.getObjectByName('foot.r'),
+      footL: this.model.getObjectByName('footl'), footR: this.model.getObjectByName('footr'),
     };
+    this.arms = [['L', this.bones.armL, this.bones.foreL, this.bones.handL], ['R', this.bones.armR, this.bones.foreR, this.bones.handR]].filter((a) => a[1] && a[2] && a[3]).map(([side, up, lo, end]) => ({ side, up, lo, end, sx: side === 'L' ? 1 : -1 }));
+    this._reach = null; this._reachAge = 9; this._reachK = 0; this._leanApplied = 0;
     j.head = this.bones.head || this.model;
     // grips live on the pack's own hand-attachment slots, falling back to the wrist
     for (const [key, slot] of [['handA', 'handslotl'], ['handB', 'handslotr']]) {
@@ -167,7 +196,7 @@ export class KayKitCharacter extends Character {
     }
     const front = new THREE.Group(); front.position.set(0, 1.0, 0.35); (this.bones.chest || this.model).add(front); j.front = front;
     this.carryG = new THREE.Group(); this.root.add(this.carryG); this.carryMode = false; this._armOffset = new Map();
-    this.armBones = [this.bones.armL, this.bones.armR].filter(Boolean);
+    this.armBones = [];
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = new Map();
     for (const clip of src.clips) {
@@ -179,16 +208,6 @@ export class KayKitCharacter extends Character {
     this.pitchBones = [[this.bones.head, 0.7], [this.bones.chest, 0.3]].map(([b, k]) => (b ? { b, k, ax: probePitch(b, this.root) } : null)).filter((x) => x?.ax);
     this.cur = null; this.lookOff = 0; this._appliedHead = 0;
     this.vel = 0; this._last = null;
-    // carry overlay: find, at build, whether rotateX or rotateY swings these arms forward+up on THIS skeleton
-    this._carryRot = { axis: 'x', sign: 1 };
-    for (const b of this.armBones) {
-      const rest = b.getWorldPosition(_v3c).clone();
-      b.rotateX(1.1); b.updateWorldMatrix(true, true); const px = this.j.handA.getWorldPosition(_v3a).clone().sub(rest); b.rotateX(-1.1);
-      b.rotateY(1.1); b.updateWorldMatrix(true, true); const py = this.j.handA.getWorldPosition(_v3a).clone().sub(rest); b.rotateY(-1.1);
-      const score = (d) => d.y * 1.0 + d.z * 0.6;                        // forward is +z in the model's own frame
-      this._carryRot = score(px) > score(py) ? { axis: 'x', sign: 1 } : { axis: 'y', sign: 1 };
-      break;
-    }
     this._hat();
   }
 
@@ -245,18 +264,58 @@ export class KayKitCharacter extends Character {
     if (mesh) { this.carryG.add(mesh); mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; }
   }
 
+  /** Both hands settle on whatever is carried (the arms are solved onto the item, not nudged by a canned rotation). */
   _updateCarry(dt) {
-    if (!this.carryMode) { if (this._armOffset.size) for (const b of this.armBones) { const o = this._armOffset.get(b.uuid) || 0; if (o) { b.rotation.x -= o; this._armOffset.set(b.uuid, 0); } } return; }
+    if (!this.carryMode) return;
     const a = this.j.handA.getWorldPosition(_v3a), c = this.j.handB.getWorldPosition(_v3b);
-    const mid = a.add(c).multiplyScalar(0.5); mid.y += 0.02;
-    this.root.worldToLocal(mid); mid.z += 0.10;
-    this.carryG.position.lerp(mid, 1 - Math.exp(-10 * dt));
-    const on = !(this.cur === '2H_Melee_Idle');
-    for (const b of this.armBones) {
-      const prev = this._armOffset.get(b.uuid) || 0; b.rotation.x -= prev;
-      const o = on ? 1.15 * this._carryRot.sign : 0;
-      b.rotation.x += o; this._armOffset.set(b.uuid, o);
+    const mid = a.add(c).multiplyScalar(0.5);
+    this.root.worldToLocal(mid);
+    this.carryG.position.lerp(mid, 1 - Math.exp(-14 * dt));
+  }
+
+  /** Ask for the hands to be at world points for the next ~0.25 s (call every frame while working; stops by itself).
+   *  to = {L, R} points, or one point for both hands (spread apart sideways); lean = chest pitch toward the work (radians). */
+  reachAt(to, { spread = 0.11, lean = 0, k = 1, pat = null } = {}) {
+    const P = (p) => (p?.isVector3 ? p : p ? new THREE.Vector3(p.x, p.y, p.z) : null);
+    this._reach = to.L || to.R ? { L: P(to.L), R: P(to.R), lean, k, pat } : { P: P(to), spread, lean, k, pat };
+    this._reachAge = 0;
+  }
+  reachClear() { this._reachAge = 9; }
+
+  _holdTargets() {                                                       // in front of the chest, hands either side of the item
+    const A = this.arms; if (A.length < 2) return null;
+    const sL = A[0].up.getWorldPosition(_v3a), sR = A[1].up.getWorldPosition(_v3b);
+    const arm = A[0].up.getWorldPosition(_v3c).distanceTo(A[0].end.getWorldPosition(_hv));
+    const fwd = _hf.set(0, 0, 1).applyQuaternion(this.root.getWorldQuaternion(_hq));
+    const mid = _hm.copy(sL).add(sR).multiplyScalar(0.5).addScaledVector(fwd, arm * 0.62); mid.y -= arm * 0.42;
+    const side = _hs.copy(sL).sub(sR).normalize().multiplyScalar(arm * 0.30);
+    return { L: _hl.copy(mid).add(side), R: _hr.copy(mid).sub(side) };
+  }
+
+  _applyReach(dt) {
+    let want = this._reachAge < 0.25 ? this._reach : null;
+    if (!want && this.carryMode && this.item && !this.hidden) want = { hold: true, k: 1, lean: 0 };
+    this._reachAge += dt;
+    const target = want ? 1 : 0;
+    this._reachK += (target * (want?.k ?? 1) - this._reachK) * Math.min(1, dt * (want ? 9 : 6));
+    if (this._reachK < 0.01 || this.arms.length < 2 || this.hidden) { this._reachK = Math.max(0, this._reachK); if (this._reachK < 0.01) return; }
+    if (!want) want = this._lastWant; else this._lastWant = want;
+    if (!want) return;
+    this.root.updateWorldMatrix(true, true);
+    let T = null;
+    if (want.hold) T = this._holdTargets();
+    else if (want.P) { const side = _hs.copy(this.arms[0].up.getWorldPosition(_v3a)).sub(this.arms[1].up.getWorldPosition(_v3b)).normalize().multiplyScalar(want.spread); T = { L: _hl.copy(want.P).add(side), R: _hr.copy(want.P).sub(side) }; }
+    else T = { L: _hl.copy(want.L || want.R), R: _hr.copy(want.R || want.L) };
+    if (!T) return;
+    if (want.pat) {                                                      // alternating pats / hammer blows: each hand presses in along `dir` in turn
+      const pt = want.pat, a = pt.amp ?? 0.05;
+      T.L.x += pt.dir.x * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate)); T.L.z += pt.dir.z * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate)); T.L.y += (pt.lift ?? 0) * Math.sin(this.t * pt.rate);
+      T.R.x += pt.dir.x * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate + Math.PI)); T.R.z += pt.dir.z * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate + Math.PI)); T.R.y += (pt.lift ?? 0) * Math.sin(this.t * pt.rate + Math.PI);
     }
+    // lean the chest toward the work (undone by the layering at the top of the next frame)
+    const pc = this.pitchBones.find((p) => p.b === this.bones.chest);
+    if (pc && want.lean) { const ang = want.lean * this._reachK; pc.b.rotateOnAxis(pc.ax.v, ang); this._applied.push({ b: pc.b, v: pc.ax.v, ang }); this.root.updateWorldMatrix(true, true); }
+    for (const arm of this.arms) solveArm(arm, arm.side === 'L' ? T.L : T.R, this._reachK, this.root);
   }
 
   setSkates(on) {
@@ -323,6 +382,7 @@ export class KayKitCharacter extends Character {
     }
     this.pitchOff += ((this.lookPitch || 0) - this.pitchOff) * Math.min(1, dt * 9);
     if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
+    this._applyReach(dt);                                                  // hands onto the work / the carried thing (after every layer that moves the torso)
     this._updateCarry(dt);
     for (const m of [this.item, this.hat]) {
       const pop = m?.userData?.pop;

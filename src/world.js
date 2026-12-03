@@ -140,7 +140,7 @@ export class World {
           : new Character(spec, outfit);
       ch.nightOwl = spec.name === owl;
       if (this.theme.charScale) ch.baseScale *= this.theme.charScale;
-      const p = this.randomPoint() || { x: 0, z: 0 };
+      const p = this.randomPoint(true) || { x: 0, z: 0 };                          // everyone starts in the village, never out in the woods
       ch.root.position.set(p.x, 0, p.z); ch.root.rotation.y = rnd(-3, 3);
       new Brain(ch, this); this.characters.push(ch); this.charGroup.add(ch.root);
     }
@@ -169,9 +169,12 @@ export class World {
     return p;
   }
   free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
-  randomPoint() {
+  randomPoint(front = false) {
     const b = this.theme.bounds;
-    for (let i = 0; i < 14; i++) { const p = { x: rnd(b.minX + 0.4, b.maxX - 0.4), z: rnd(b.minZ + 0.4, b.maxZ - 0.4) }; if (this.free(p)) return p; }
+    // a theme with a back country (deepZ) sends only some of the wandering out into it: most strolls stay near the village
+    const deep = !front && b.deepZ != null && Math.random() < 0.14;
+    const z0 = deep ? b.minZ + 0.4 : (b.deepZ ?? b.minZ) + 0.4, z1 = deep ? b.deepZ - 0.2 : b.maxZ - 0.4;
+    for (let i = 0; i < 14; i++) { const p = { x: rnd(b.minX + 0.4, b.maxX - 0.4), z: rnd(z0, z1) }; if (this.free(p)) return p; }
     return null;
   }
   hasFree(name) { const s = this.theme.spots[name]; return !!s && s.some((x) => x.shared || !x.by); }

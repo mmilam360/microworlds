@@ -8,6 +8,7 @@
 //   trails   every step presses the snow; busy routes stay worn, snowfall slowly heals them (the village is shaped by being used)
 //
 // Everything persistent (logs, snow folk, saplings) lives in Director.state.village, so the place is a little further along every day.
+import { patAt } from './handwork.js';
 import * as THREE from 'three';
 import { rbox, ball, cyl, rnd, pick, clamp } from './shapes.js';
 import { makePresent, makeSnowman } from './props.js';
@@ -18,6 +19,7 @@ const PARCEL_COLORS = [['#d9453f', '#fff6df'], ['#2f6f8f', '#ffe08a'], ['#4fb3a9
 
 export function makeVillage(o) {
   const { world, group, fire, snowman, snowObstacle, spots, obstacles, addGift, cabin, treeAt, woodpile, depot, slots, fireAt, tend, onIce } = o;
+  const worldBounds = () => world.theme?.bounds || o.bounds || { minX: -19, maxX: 19, minZ: -11.5, maxZ: 7.5 };   // the theme is not registered yet while the village is being built
   const dir = world.director, vg = dir.state.village;
   const st = { fuel: 0.85, parcels: 2, delivered: 0, stoked: 0, occupants: 0, site: 0, folkReadyAt: 0 };
   const updaters = [];
@@ -122,25 +124,27 @@ export function makeVillage(o) {
   // ---------------------------------------------------------------- snow folk (finished snowmen stay; the oldest melt when the village is full)
   const folkAt = new Map();                                              // slot index -> { f, obs }
   const slotSpots = () => {                                               // three places to stand around the site: open ground, on the floor, not too close together
-    const a = slots[st.site % slots.length], bd = world.theme?.bounds || { minX: -12.3, maxX: 12.3, minZ: -7.2, maxZ: 5.7 };
+    const a = slots[st.site % slots.length], bd = worldBounds();
     const blocked = (x, z) => {
       if (x < bd.minX + 0.4 || x > bd.maxX - 0.4 || z < bd.minZ + 0.4 || z > bd.maxZ - 0.4) return true;
       for (const o of obstacles) {
         if (o === snowObstacle || (o.type === 'circle' && o.x === a.x && o.z === a.z)) continue;              // the snow person itself
         const d = o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) - o.r : Math.hypot(x - Math.min(Math.max(x, o.x0), o.x1), z - Math.min(Math.max(z, o.z0), o.z1));
-        if (d < 0.6) return true;
+        if (d < 0.45) return true;
       }
       return onIce?.(x, z);
     };
     const out = [];
-    for (const base of [158, 60, 112]) {
+    let reachOnly = true;                                                  // stand where a hand can reach the base; only a cramped site settles for further out
+    const pick3 = () => { for (const base of [158, 60, 112]) {
       let found = null;
-      for (const r of [1.65, 2.05, 2.5]) { for (const dd of [0, 25, -25, 50, -50, 80, -80, 120, -120, 160, 180]) {
+      for (const r of reachOnly ? [1.1, 1.14, 1.2, 1.28] : [1.06, 1.18, 1.35, 1.55, 1.85]) { for (const dd of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100, 125, -125, 150, -150, 180]) {
         const ang = (base + dd) * Math.PI / 180, x = a.x + Math.cos(ang) * r, z = a.z + Math.sin(ang) * r;
-        if (blocked(x, z) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 1.15)) continue;
+        if (blocked(x, z) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 1.0)) continue;
         found = { x, z, yaw: faceYaw({ x, z }, a) }; break; } if (found) break; }
       if (found) out.push(found);
-    }
+    } };
+    pick3(); if (!out.length) { reachOnly = false; pick3(); }
     return out;
   };
   const removeFolk = (k) => {
@@ -153,7 +157,7 @@ export function makeVillage(o) {
     const f = makeSnowman(); f.set(1);
     f.group.position.set(a.x, 0, a.z); f.group.rotation.y = -0.45 + (((i * 0.77) % 1.2) - 0.6); f.group.scale.setScalar(1.6 * (0.9 + ((i * 37) % 17) / 85));
     group.add(f.group);
-    const obs = { type: 'circle', x: a.x, z: a.z, r: 0.85 }; obstacles.push(obs); folkAt.set(k, { f, obs });
+    const obs = { type: 'circle', x: a.x, z: a.z, r: 0.74 }; obstacles.push(obs); folkAt.set(k, { f, obs });
   };
   const retargetSite = () => {
     const k = st.site % slots.length, a = slots[k];
@@ -299,7 +303,7 @@ export function makeVillage(o) {
       for (const tier of tiers) for (let k = 0; k < 40; k++) {
         const a = rnd(0, Math.PI * 2), len = rnd(tier.len[0], tier.len[1]), s0 = { x: site.x + Math.cos(a) * len, z: site.z + Math.sin(a) * len * 0.7 };
         const ux = Math.cos(a), uz = Math.sin(a) * 0.7, ul = Math.hypot(ux, uz) || 1;
-        const end = { x: site.x + (ux / ul) * 1.9, z: site.z + (uz / ul) * 1.9 };                   // beside the snow person, not inside it
+        const end = { x: site.x + (ux / ul) * 1.12, z: site.z + (uz / ul) * 1.12 };                  // against the snow person's base, not inside it
         if (!clearLine(s0, end, tier.margin)) continue;
         const m1 = { x: s0.x + (end.x - s0.x) * 0.35, z: s0.z + (end.z - s0.z) * 0.35 }, m2 = { x: s0.x + (end.x - s0.x) * 0.7, z: s0.z + (end.z - s0.z) * 0.7 };
         br.st.len = Math.hypot(end.x - s0.x, end.z - s0.z); br.st.site = site;
@@ -313,15 +317,17 @@ export function makeVillage(o) {
       return null;
     },
     onReach(i, ch, w, br) {
-      if (i === 0) { const m = ball(1, '#fbfdff', { ws: 20, hs: 14 }); m.castShadow = true; br.st.ball = m; br.st.r = 0.32; { const P = ch.root.position, h = ch.root.rotation.y; m.scale.setScalar(0.32); m.position.set(P.x + Math.sin(h) * 1.2, 0.32, P.z + Math.cos(h) * 1.2); } group.add(m); br.st.rolled = 0; ch.speed = ch.pace() * 0.55; br.st.spin = 0; br.st.last = { x: ch.root.position.x, z: ch.root.position.z }; }
+      if (i === 0) { const m = ball(1, '#fbfdff', { ws: 20, hs: 14 }); m.castShadow = true; br.st.ball = m; br.st.r = 0.32; { const P = ch.root.position, h = ch.root.rotation.y; m.scale.setScalar(0.32); m.position.set(P.x + Math.sin(h) * 0.62, 0.32, P.z + Math.cos(h) * 0.62); } group.add(m); br.st.rolled = 0; ch.speed = ch.pace() * 0.55; br.st.spin = 0; br.st.last = { x: ch.root.position.x, z: ch.root.position.z }; }
     },
     travelUpdate(dt, ch, w, br) {
       const m = br.st.ball; if (!m) return;
       const p = ch.root.position, h = ch.root.rotation.y, L = br.st.last || p, step = Math.hypot(p.x - L.x, p.z - L.z); br.st.last = { x: p.x, z: p.z };
       br.st.rolled += step; const prog = clamp(br.st.rolled / Math.max(4, br.st.len), 0, 1);
       br.st.r = 0.32 + prog * 0.62; br.st.spin += step / br.st.r;
-      m.scale.setScalar(br.st.r); m.position.set(p.x + Math.sin(h) * (br.st.r + 0.85), br.st.r, p.z + Math.cos(h) * (br.st.r + 0.85));
+      m.scale.setScalar(br.st.r); m.position.set(p.x + Math.sin(h) * (br.st.r + 0.28), br.st.r, p.z + Math.cos(h) * (br.st.r + 0.28));
       m.rotation.x = br.st.spin; m.rotation.y = h;
+      // both hands on the back of the ball, leaning into the push
+      ch.reachAt({ x: p.x + Math.sin(h) * 0.28, y: Math.min(0.62, br.st.r * 0.85 + 0.08), z: p.z + Math.cos(h) * 0.28 }, { spread: 0.1 + br.st.r * 0.1, lean: 0.42 });
       if (step > 0.001) stamp(m.position.x, m.position.z, br.st.r * 1.05, 0.8, trailSprite);   // the ball picks up snow and leaves bare ground behind it
     },
     enter(ch, w, br) {
@@ -329,6 +335,7 @@ export function makeVillage(o) {
       if (m) { snowman.set(Math.max(snowman.progress, 0.36)); puff(snowman.group.position.x, 1.0, snowman.group.position.z, 8); group.remove(m); br.st.ball = null; }
       looks(ch, snowman.group.position);
     },
+    update(dt, ch, w, br) { br.st.t += dt; patAt(ch, snowman.group.position, { r: 0.66, y: 0.62, amp: 0.05, rate: 5.2, lean: 0.5 }); },
     exit(ch, w, br) { if (br.st.ball) { group.remove(br.st.ball); br.st.ball = null; } },
   };
 

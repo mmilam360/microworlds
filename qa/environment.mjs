@@ -124,16 +124,16 @@ const evs = await R(() => {
     out[id] = { triggered: ok, peakExtra: peak, leftover: base() - b0, running: w.theme.happenings.playing(id), seen: +seen.toFixed(2) };
   };
   const aur = () => w.theme.group.children.find((o) => o.userData?.aurora)?.material.opacity ?? 0;
-  run('fox', 'day', 45); run('birds', 'day', 40); run('snowSlide', 'day', 4); run('balloon', 'day', 130); run('shootingStar', 'night', 6);
+  run('birds', 'day', 40); run('snowSlide', 'day', 4); run('balloon', 'day', 130); run('shootingStar', 'night', 6);
   const gifts0 = d.state.gifts; run('giftDrop', 'day', 3); out.giftDrop.giftsBefore = gifts0; out.giftDrop.giftsAfter = d.state.gifts;
   run('aurora', 'night', 25, aur); w.setTimeMode('day'); mw.advance(60); d.nextEventIn = 30;
   return out;
 });
-for (const id of ['fox', 'birds', 'snowSlide', 'balloon', 'shootingStar', 'giftDrop', 'aurora']) { const e = evs[id]; assert.ok(e.triggered, id + ' did not trigger'); assert.equal(e.running, false, `${id} still running at the end`); }
-for (const id of ['fox', 'birds', 'balloon', 'shootingStar']) assert.ok(evs[id].peakExtra >= 1 && evs[id].leftover === 0, `${id} should add scene objects and remove them again: ${JSON.stringify(evs[id])}`);
+for (const id of ['birds', 'snowSlide', 'balloon', 'shootingStar', 'giftDrop', 'aurora']) { const e = evs[id]; assert.ok(e.triggered, id + ' did not trigger'); assert.equal(e.running, false, `${id} still running at the end`); }
+for (const id of ['birds', 'balloon', 'shootingStar']) assert.ok(evs[id].peakExtra >= 1 && evs[id].leftover === 0, `${id} should add scene objects and remove them again: ${JSON.stringify(evs[id])}`);
 assert.equal(evs.giftDrop.giftsAfter, evs.giftDrop.giftsBefore + 1, 'a new present should be added');
 assert.ok(evs.aurora.seen > 0.25, 'the aurora should actually fade in at night: ' + JSON.stringify(evs.aurora));
-ok('fox, birds, snow slide, balloon, shooting star, present, aurora all run and clean up', JSON.stringify(evs).slice(0, 380));
+ok('birds, snow slide, balloon, shooting star, present, aurora all run and clean up', JSON.stringify(evs).slice(0, 380));
 
 // ---- 6. 30 simulated minutes untouched ------------------------------------------------------------------------
 const longRun = await R(() => {

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { rbox, cyl, cone, ball, glowMat, glowSprite, rnd, clamp } from './shapes.js';
 import { faceYaw } from './brain.js';
 import { firePoolTex } from './props.js';
+import { workAtPoint } from './handwork.js';
 
 export const WORK_PER_STAGE = 3, STAGES = 4, MAX_PER_DAY = 3, AWAY_MS = 6 * 3600 * 1000;
 const WORK_TOTAL = WORK_PER_STAGE * STAGES;
@@ -24,7 +25,7 @@ function buildGreenhouse(glass) {
   for (const x of [-1, 1]) st[3].push(pane(D, 0.95, x * W / 2, 0.75, 0, Math.PI / 2));
   for (const s of [-1, 1]) { const g = pane(W, 0.03, 0, 1.53, s * D / 4); g.geometry = new THREE.BoxGeometry(W, 0.03, Math.hypot(D / 2, 0.5)); g.rotation.set(s * Math.atan2(0.5, D / 2), 0, 0); st[3].push(g); }
   for (let i = 0; i < 7; i++) { const pl = ball(0.13 + (i % 3) * 0.03, i % 2 ? '#5fae6b' : '#7cc37c', { ws: 10, hs: 8 }); pl.position.set(-1.1 + i * 0.37, 0.3, (i % 2 ? 0.35 : -0.35)); st[3].push(pl); }
-  return { stages: st, r: 1.9, height: 2.0 };
+  return { stages: st, r: 1.9, height: 2.0, rect: { hw: 1.6, hd: 1.1 } };
 }
 function buildGazebo(glass) {
   const R = 1.45, st = [[], [], [], []], wood = '#a8794a', dark = '#7a5532';
@@ -37,7 +38,7 @@ function buildGazebo(glass) {
   const roof = cone(R * 1.38, 0.85, '#a4563f', 8); roof.position.y = 2.05; st[3].push(roof);
   const knob = ball(0.1, '#e8c26a', { ws: 10, hs: 8 }); knob.position.y = 2.55; st[3].push(knob);
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8, m = glowMat('#ffd27a', 0); m.userData.bulb = true; glass.push(m); const bulb = ball(0.06, '#ffd27a', { material: m, ws: 8, hs: 6 }); bulb.position.set(Math.cos(a) * R * 0.88, 1.5, Math.sin(a) * R * 0.88); bulb.castShadow = false; st[3].push(bulb); }
-  return { stages: st, r: 1.7, height: 2.6 };
+  return { stages: st, r: 1.7, height: 2.6, round: 1.4 };
 }
 const KINDS = [{ id: 'greenhouse', make: buildGreenhouse }, { id: 'gazebo', make: buildGazebo }];
 
@@ -63,7 +64,7 @@ export function makeProjects({ world, group, obstacles, updaters, avoid }) {
   const sites = pickSites(KINDS.length, avoid, obstacles);
   const glass = [];
   const built = KINDS.slice(0, sites.length).map((k, i) => {
-    const g = new THREE.Group(); g.position.set(sites[i].x, 0, sites[i].z); g.rotation.y = faceYaw(sites[i], { x: 0, z: 4 }); g.visible = false; g.userData.project = k.id; group.add(g);
+    const g = new THREE.Group(); g.position.set(sites[i].x, 0, sites[i].z); g.rotation.y = 0; g.visible = false; g.userData.project = k.id; group.add(g);
     const m = k.make(glass); m.stages.forEach((arr) => arr.forEach((o) => { o.visible = false; g.add(o); }));
     // the warmth inside: a light, and a pool of it on the snow (flat, so the floor can never slice it); both rise with the dark once the building is finished
     const lamp = new THREE.PointLight('#ffb866', 0, 7.5, 1.5); lamp.position.set(0, 1.0, 0); g.add(lamp);
@@ -75,7 +76,7 @@ export function makeProjects({ world, group, obstacles, updaters, avoid }) {
   const stageOf = (b) => (S.done.includes(b.id) ? STAGES : (built[currentIdx()] === b ? Math.min(STAGES, Math.floor(S.work / WORK_PER_STAGE)) : 0));
   const refresh = (pop) => built.forEach((b) => {
     const st = stageOf(b);
-    if (st > b.shown && !b.obs && st >= 1) { b.obs = { type: 'circle', x: b.site.x, z: b.site.z, r: b.r - 0.15 }; obstacles.push(b.obs); }
+    if (st > b.shown && !b.obs && st >= 1) { b.obs = b.rect ? { type: 'rect', x0: b.site.x - b.rect.hw, x1: b.site.x + b.rect.hw, z0: b.site.z - b.rect.hd, z1: b.site.z + b.rect.hd } : { type: 'circle', x: b.site.x, z: b.site.z, r: b.round }; obstacles.push(b.obs); }
     b.g.visible = st >= 1; b.stages.forEach((arr, k) => arr.forEach((o) => { o.visible = k < st; }));
     if (pop && st > b.shown) { b.g.userData.pop = 1; for (let i = 0; i < 9; i++) world.fx.puff(b.site.x + rnd(-1.2, 1.2), rnd(0.2, 1.4), b.site.z + rnd(-1, 1), { color: '#ffffff', size: 0.26, grow: 1.7, life: 1.3, vy: 0.45, opacity: 0.7, gravity: 0.2 }); }
     b.shown = st;
@@ -93,7 +94,10 @@ export function makeProjects({ world, group, obstacles, updaters, avoid }) {
   if (away) { const b = built.find((x) => stageOf(x) > 0 && (stageOf(x) < STAGES || true)) || null; if (b) pulse.position.set(b.site.x, 1.1, b.site.z); else pulseT = 0; }
   S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true;
 
-  const ring = (b) => { const out = []; for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2, r = b.r + 0.85, q = { x: b.site.x + Math.cos(a) * r, z: b.site.z + Math.sin(a) * r }; out.push(q); } return out; };
+  // where a wall is, along a bearing from its centre: builders stand a hand's reach from it and press on that spot
+  const edge = (b, a) => { const dx = Math.cos(a), dz = Math.sin(a), t = b.rect ? Math.min(b.rect.hw / (Math.abs(dx) + 1e-6), b.rect.hd / (Math.abs(dz) + 1e-6)) : b.round; return { x: b.site.x + dx * t, z: b.site.z + dz * t, dx, dz }; };
+  const ring = (b) => { const out = []; for (let k = 0; k < 16; k++) { const e = edge(b, (k / 16) * Math.PI * 2); out.push({ x: e.x + e.dx * 0.2, z: e.z + e.dz * 0.2, ex: e.x, ez: e.z }); } return out; };
+  const workY = (b) => [0.3, 0.7, 0.95, 0.8][Math.min(3, Math.floor(S.work / WORK_PER_STAGE))];
   const task = {
     id: 'buildProject', errand: true, pose: 'decorate', dur: [7, 10], outdoor: true, micro: false,
     weight: (c) => (cur() && workToday() < MAX_PER_DAY && builders.size < 2 && c.daylight > 0.45 && c.pI < 0.5 && !c.ch.skatesOn ? 5.5 : 0),
@@ -101,11 +105,12 @@ export function makeProjects({ world, group, obstacles, updaters, avoid }) {
       const b = cur(); if (!b) return null;
       const spots = ring(b).filter((q) => w.free(q)).sort((p, q) => Math.hypot(p.x - ch.x, p.z - ch.z) - Math.hypot(q.x - ch.x, q.z - ch.z));
       const q = spots.find((s) => !w.characters.some((o) => o !== ch && !o.hidden && Math.hypot(o.x - s.x, o.z - s.z) < 1.0)); if (!q) return null;
-      br.st.proj = b; builders.add(ch); return [{ x: q.x, z: q.z, yaw: faceYaw(q, b.site), tol: 0.4 }];
+      br.st.proj = b; builders.add(ch); return [{ x: q.x, z: q.z, yaw: faceYaw(q, b.site), tol: 0.08 }];
     },
     enter(ch, w, br) { br.st.t = 0; br.st.done = false; },
     update(dt, ch, w, br) {
-      br.st.t += dt; ch.lookAtYaw(faceYaw(ch.root.position, br.st.proj.site));
+      br.st.t += dt; const b = br.st.proj; ch.lookAtYaw(faceYaw(ch.root.position, b.site));
+      if (!br.st.done) { const e = edge(b, Math.atan2(ch.root.position.z - b.site.z, ch.root.position.x - b.site.x)); workAtPoint(ch, { x: e.x, y: workY(b), z: e.z }, { rate: 6.4, amp: 0.05, lean: 0.5, lift: 0.025 }); }
       if (!br.st.done && br.st.t > 5) { br.st.done = true; contribute(br.st.proj, ch); }
       else if (!br.st.done && Math.random() < dt * 1.4) w.fx.puff(br.st.proj.site.x + rnd(-1, 1), rnd(0.5, 1.5), br.st.proj.site.z + rnd(-0.8, 0.8), { color: '#f1e3c4', size: 0.1, grow: 0.9, life: 0.5, vy: 0.3, opacity: 0.55 });   // sawdust
     },

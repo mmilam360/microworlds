@@ -235,7 +235,7 @@ export class Brain {
     ch.root.position.set(g.far.x, 0, g.far.z); ch.root.rotation.y = faceYaw(g.far, g.edge);
     ch.nextLeaveAt = w.t + rnd(60, 130);
     const cg = ch.cargo; ch.cargo = null;
-    const dest = cg?.dest ? cg.dest(w, ch) : (w.randomPoint() || g.approach);
+    const dest = cg?.dest ? cg.dest(w, ch) : (w.randomPoint(true) || g.approach);
     this.begin(w.theme.arriveTask, [{ ...g.edge, tight: true }, { ...g.approach }, dest]);
     if (cg) { ch.holdItem(cg.item?.(ch) ?? null, 'both'); this.cargo = cg; }
   }
@@ -368,7 +368,7 @@ export class Brain {
       const score = Math.hypot(goal.x - q.x, goal.z - q.z) + r * 0.15 + (fwd < -0.3 ? 2 : 0);
       if (score < bestScore) { bestScore = score; best = q; }
     }
-    return best || w.randomPoint();
+    return best || w.randomPoint(true);
   }
 
   /** Body footprint radius in world units, and a stable priority for settling who gives way. */

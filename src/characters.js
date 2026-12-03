@@ -125,6 +125,9 @@ export class Character {
   pace() { return (this.kid ? 1.05 : 0.92) * this.baseScale * 0.85; }
   /** Bare-foot stub: the procedural rig has no skate boots; the Kenney rig dresses the feet. */
   setSkates(on) { this.skatesOn = on; }
+  /** Hands onto the work (the animated rigs solve their arms onto the point; this procedural rig ignores it). */
+  reachAt() {}
+  reachClear() {}
   get x() { return this.root.position.x; }
   get z() { return this.root.position.z; }
 

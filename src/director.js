@@ -3,7 +3,7 @@
 //   - drifting PERSONALITIES (energy / sociable / brave / tidy) that wander a little every day
 //   - MEMORY, so a character does not fall into a loop (recent activities become less likely, untried ones more)
 //   - RELATIONSHIPS: friends seek each other out, rivals have snowball fights, and it all persists
-//   - RANDOM HAPPENINGS (shooting stars, a fox visiting, birds, snow sliding off the roof, an aurora, ...), spaced irregularly
+//   - RANDOM HAPPENINGS (shooting stars, birds, snow sliding off the roof, an aurora, ...), spaced irregularly
 //   - things that PERSIST between visits (presents pile up under the tree, small snow folk are left standing)
 //
 // Storage + RNG are injectable so all of this is unit-tested (tests/director.test.js).

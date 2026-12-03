@@ -3,6 +3,7 @@
 //              every day it survives (persisted), so the village is visibly further along from one visit to the next
 //   set dressing  each day a seeded pick of a few scene items is placed on free ground (bird feeder, bench, fence, rocks, ...), so the
 //              makeup of the scenery differs from day to day; the same day always looks the same on every screen
+import { workAtPoint } from './handwork.js';
 import * as THREE from 'three';
 import { rbox, ball, cyl, cone, rnd, clamp, lerp } from './shapes.js';
 import { makePine } from './props.js';
@@ -109,19 +110,23 @@ export function makeEvolution({ world, group, obstacles, sites, treeAt, keepClea
       // kneel on the side facing the village; the exact kneel spot must be open ground (search, don't assume)
       let from = { x: site.x, z: site.z + 1.35 };
       const dirF = Math.atan2(-site.z, -site.x);
-      for (const r of [1.35, 1.7, 2.1]) for (let k = 0; k < 12; k++) {
+      search: for (const r of [0.66, 0.85, 1.1, 1.5]) for (let k = 0; k < 12; k++) {
         const a = dirF + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.3, q = { x: site.x + Math.cos(a) * r, z: site.z + Math.sin(a) * r };
         const bd = world.theme?.bounds || { minX: -19, maxX: 19, minZ: -11.5, maxZ: 7.5 };
         if (q.x < bd.minX + 0.4 || q.x > bd.maxX - 0.4 || q.z < bd.minZ + 0.4 || q.z > bd.maxZ - 0.4) continue;
         if (!reserved.size && 0) continue;
         const blocked = obstacles.some((o) => (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) - o.r : 9) < 0.4);
-        if (!blocked && world.free(q)) { from = q; break; }
+        if (!blocked && world.free(q)) { from = q; break search; }                // the nearest open spot wins (a plain break only left the inner loop and let a farther spot overwrite it)
       }
-      return [{ x: from.x, z: from.z, tol: 0.2, yaw: faceYaw(from, site) }];
+      return [{ x: from.x, z: from.z, tol: 0.1, yaw: faceYaw(from, site) }];
     },
     enter(ch, w, br) { br.st.t = 0; ch.holdItem(sproutItem(), 'A'); },
     update(dt, ch, w, br) {
       br.st.t += dt;
+      if (!br.st.done) {                                                    // both hands in the snow at the foot of where it goes
+        const S = SITES_FOR_SAP[br.st.idx], P = ch.root.position, dx = P.x - S.x, dz = P.z - S.z, d = Math.hypot(dx, dz) || 1;
+        workAtPoint(ch, { x: S.x + (dx / d) * 0.3, y: 0.2, z: S.z + (dz / d) * 0.3 }, { rate: 3.2, amp: 0.035, lean: 0.55, lift: 0.01 });
+      }
       if (!br.st.done && br.st.t > 2.0) {
         br.st.done = true; ch.holdItem(null); const s = vg.saplings[br.st.idx]; s.planted = true; s.born = dir.state.days; reserved.delete(br.st.idx); dir.dirty = true;
         const e = makeSapling(br.st.idx, s); if (e) { e.p.group.scale.setScalar(0.001); e.grow = 0; }
@@ -143,7 +148,7 @@ export function makeEvolution({ world, group, obstacles, sites, treeAt, keepClea
 
   // somewhere to stand and look at each item: the first of a few candidate sides that is really open right now
   const visitPoints = () => {
-    const out = [], bd = world.theme?.bounds || { minX: -12.3, maxX: 12.3, minZ: -7.2, maxZ: 5.7 };
+    const out = [], bd = world.theme?.bounds || { minX: -19, maxX: 19, minZ: -11.5, maxZ: 7.5 };
     for (const p of pois) {
       const { site, dist } = p;
       for (const [dx, dz] of [[0, dist], [-dist, 0.5], [dist, 0.5], [0, -dist]]) {

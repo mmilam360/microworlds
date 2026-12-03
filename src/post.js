@@ -112,7 +112,7 @@ export class MiniaturePost {
     const r = this.r;
     if (!this.ok || this.level === 0) { r.render(scene, camera); return; }
     this.t += dt; const c = this.cfg, u = this.qComp.m.uniforms;
-    if (this.dirty) this._focus(camera, theme.bounds || { minZ: -11, maxZ: 7 });
+    if (this.dirty) { const b = theme.bounds || { minZ: -11, maxZ: 7 }; this._focus(camera, { minZ: (b.deepZ ?? b.minZ) - 3, maxZ: b.maxZ }); }   // the back country (deep woods) is the soft distance: people can walk there, but it sits out of focus like a real miniature's far end
     const prev = r.getRenderTarget();
     r.setRenderTarget(this.scene); r.clear(); r.render(scene, camera);
     const px = this.H / 1080;                                                       // blur sizes are defined at 1080p and scale with the screen

@@ -1,4 +1,4 @@
-// Things that happen in the snow world on their own: a fox wandering through, birds crossing the sky, a shooting star,
+// Things that happen in the snow world on their own: birds crossing the sky, a shooting star,
 // the aurora, snow sliding off the cabin roof, a balloon drifting past, and presents that appear under the tree and
 // stay there from day to day. The Director decides WHEN (irregular, mood- and time-aware); this file only knows HOW.
 import * as THREE from 'three';
@@ -62,47 +62,6 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
     }
     auroraLife = rnd(40, 75); auroraT = 0;
     world.notice({ x: 0, z: BACK_Z }, { radius: 99, prob: 0.5, emote: 'star' });
-  }
-
-  // ---------------------------------------------------------------- fox
-  function makeFox() {
-    const g = new THREE.Group(), O = '#e8823a', W = '#fff6ea', D = '#3a2a22';
-    const body = ball(0.2, O, { ws: 14, hs: 10 }); body.scale.set(1.45, 0.82, 0.8); body.position.y = 0.34; g.add(body);
-    const chest = ball(0.12, W, { ws: 10, hs: 8 }); chest.position.set(0.18, 0.31, 0); g.add(chest);
-    const head = new THREE.Group(); head.position.set(0.36, 0.45, 0); g.add(head);
-    const skull = ball(0.14, O, { ws: 12, hs: 10 }); skull.scale.set(1.05, 0.9, 0.95); head.add(skull);
-    const snout = cone(0.07, 0.17, W, 10); snout.rotation.z = -Math.PI / 2; snout.position.set(0.14, -0.03, 0); head.add(snout);
-    const nose = ball(0.02, D, { ws: 6, hs: 6 }); nose.position.set(0.23, -0.03, 0); head.add(nose);
-    for (const z of [-0.07, 0.07]) { const ear = cone(0.045, 0.14, O, 8); ear.position.set(-0.02, 0.15, z); head.add(ear); const eye = ball(0.014, D, { ws: 6, hs: 6 }); eye.position.set(0.1, 0.04, z * 0.9); head.add(eye); }
-    const tail = new THREE.Group(); tail.position.set(-0.28, 0.36, 0); g.add(tail);
-    const tb = ball(0.12, O, { ws: 10, hs: 8 }); tb.scale.set(2.3, 0.8, 0.8); tb.position.x = -0.2; tail.add(tb);
-    const tip = ball(0.08, W, { ws: 8, hs: 6 }); tip.scale.set(1.2, 0.9, 0.9); tip.position.x = -0.46; tail.add(tip); tail.rotation.z = 0.25;
-    const legs = [];
-    for (const [x, z] of [[0.2, 0.08], [0.2, -0.08], [-0.16, 0.08], [-0.16, -0.08]]) { const l = new THREE.Group(); l.position.set(x, 0.24, z); const c = cyl(0.026, 0.022, 0.24, D, 6); c.position.y = -0.12; l.add(c); g.add(l); legs.push(l); }
-    g.userData = { head, tail, legs }; return g;
-  }
-  function fox() {
-    const f = add(makeFox()); f.scale.setScalar(2.0);
-    const left = Math.random() < 0.5; const lane = gates[left ? 1 : 0], other = gates[left ? 0 : 1];
-    const sniff = { x: lane.approach.x + rnd(-0.5, 0.9), z: rnd(0.4, 1.4) };
-    const route = [{ ...lane.far }, { ...lane.edge }, { ...lane.approach }, sniff, { x: (sniff.x + other.approach.x) / 2, z: rnd(0.2, 0.9) }, { ...other.approach }, { ...other.edge }, { ...other.far }];
-    f.position.set(route[0].x, 0, route[0].z);
-    let i = 1, pause = 0, paused = false, t = 0, told = false;
-    run('fox', (dt) => {
-      t += dt; const U = f.userData, tgt = route[i]; if (!tgt) return true;
-      if (pause > 0) { pause -= dt; U.head.rotation.z = Math.sin(t * 7) * 0.35 - 0.25; U.head.rotation.y = Math.sin(t * 2.1) * 0.5; for (const l of U.legs) l.rotation.z = 0; }
-      else {
-        const dx = tgt.x - f.position.x, dz = tgt.z - f.position.z, d = Math.hypot(dx, dz), step = 3.4 * dt;   // the hamlet is wide; the fox trots
-        f.rotation.y = THREE.MathUtils.lerp(f.rotation.y, Math.atan2(-dz, dx), 1 - Math.exp(-8 * dt));
-        U.head.rotation.z = Math.sin(t * 7) * 0.05; U.head.rotation.y = 0;
-        U.legs.forEach((l, k) => { l.rotation.z = Math.sin(t * 12 + (k % 2 ? Math.PI : 0) + (k > 1 ? Math.PI / 2 : 0)) * 0.7; });
-        f.position.y = Math.abs(Math.sin(t * 12)) * 0.03;
-        if (d <= step) { f.position.x = tgt.x; f.position.z = tgt.z; if (tgt === sniff && !paused) { paused = true; pause = rnd(2.2, 4.2); } i++; } else { f.position.x += dx / d * step; f.position.z += dz / d * step; }
-      }
-      U.tail.rotation.y = Math.sin(t * 3.4) * 0.35;
-      if (!told && Math.abs(f.position.z) < 2 && f.position.z > -1.6) { told = true; world.notice({ x: f.position.x, z: f.position.z }, { radius: 8, prob: 0.8, emote: pick(['heart', '!', 'heart', '?']) }); }
-      return false;
-    }, () => kill(f));
   }
 
   // ---------------------------------------------------------------- birds
@@ -184,7 +143,6 @@ export function makeWinterEvents({ world, group, CX, CZ, TX, TZ, BACK_Z, OPEN_W,
   // ---------------------------------------------------------------- what the Director can choose from
   const calm = (c) => (c.precip === 'none' || c.precip === undefined) && c.overcast < 0.6;
   const events = [
-    { id: 'fox',          cooldown: 400, weight: (c) => (c.daylight > 0.2 && c.precip !== 'rain' ? 2.2 : 0), start: () => fox() },
     { id: 'birds',        cooldown: 260, weight: (c) => (c.daylight > 0.55 && calm(c) ? 2.4 : 0), start: () => birds() },
     { id: 'shootingStar', cooldown: 200, weight: (c) => (c.night > 0.65 && c.overcast < 0.5 ? 3 : 0), start: () => shootingStar() },
     { id: 'aurora',       cooldown: 1200, weight: (c) => (c.night > 0.8 && c.overcast < 0.35 ? 1.1 : 0), start: () => aurora() },

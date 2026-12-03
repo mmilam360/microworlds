@@ -38,7 +38,7 @@ for (const [W, H] of SIZES) {
       w.render();
     }, mode);
     await p.waitForTimeout(250);
-    const png = await p.screenshot();
+    const png = await p.screenshot({ timeout: 150000 });   // the software renderer is slow with the full woods + post chain on a loaded machine
     const name = `${W}x${H}-${mode}`;
     fs.writeFileSync(path.join(here, 'out', `visual-${name}.png`), png);
     results.push({ name, png });

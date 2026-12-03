@@ -180,9 +180,12 @@ export function buildForest({ group, obstacles, updaters, hazeMats, laneX = [10.
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT; uniform float uWind; uniform float uQuake;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
-          float ph = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23; float hh = max(position.y, 0.0); float k = hh * hh * 0.035;
-          transformed.x += (sin(uT * 1.1 + ph) * 0.35 + sin(uT * 2.3 + ph * 1.7) * 0.2 * uWind) * k * (1.0 + uWind * 2.2) + sin(uT * 36.0 + ph) * uQuake * k * 1.6;
-          transformed.z += (cos(uT * 0.9 + ph * 1.3) * 0.3) * k * (1.0 + uWind * 1.6) + cos(uT * 41.0 + ph) * uQuake * k * 1.6;
+          float ph = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23; float hh = max(position.y, 0.0); float k = hh * hh * 0.03;
+          // still by default: a tree only stirs when its own slow clocks line up (a gust finds it), and real wind from the weather moves them all
+          float gust = pow(max(0.0, sin(uT * 0.173 + ph * 3.1) * sin(uT * 0.109 + ph * 1.7)), 3.0) * 6.0;
+          float amt = 0.015 + min(gust, 1.0) * 0.55 + uWind * 0.8;
+          transformed.x += sin(uT * 1.5 + ph) * k * amt + sin(uT * 36.0 + ph) * uQuake * k * 1.6;
+          transformed.z += cos(uT * 1.2 + ph * 1.3) * k * amt * 0.7 + cos(uT * 41.0 + ph) * uQuake * k * 1.6;
         #endif`);
     };
     const mesh = new THREE.InstancedMesh(geo, mat, list.length); mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false; mesh.userData.forest = kind;

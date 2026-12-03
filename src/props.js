@@ -121,8 +121,9 @@ export function makePine(h = 2.8, { snow = false, color = '#3f8f66', topColor = 
     group, caps,
     update(dt, env) {
       t += dt;
-      sway.rotation.z = Math.sin(t * 1.2 + ph) * 0.012 * (1 + env.wind * 3) + Math.sin(t * 36) * 0.025 * env.quake;
-      sway.rotation.x = Math.cos(t * 0.95 + ph) * 0.01 * (1 + env.wind * 3) + Math.cos(t * 41) * 0.025 * env.quake;
+      const g = Math.pow(Math.max(0, Math.sin(t * 0.173 + ph * 3.1) * Math.sin(t * 0.109 + ph * 1.7)), 3) * 6, still = 0.12 + Math.min(g, 1) * 1.2;       // a tree stirs only when a gust finds it
+      sway.rotation.z = Math.sin(t * 1.2 + ph) * 0.009 * (still + env.wind * 3) + Math.sin(t * 36) * 0.025 * env.quake;
+      sway.rotation.x = Math.cos(t * 0.95 + ph) * 0.007 * (still + env.wind * 3) + Math.cos(t * 41) * 0.025 * env.quake;
     },
   };
 }

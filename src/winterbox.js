@@ -318,7 +318,10 @@ export function buildWinterBox(world) {
   let smokeT = 0;
   updaters.push((dt, env) => {
     smokeT -= dt;
-    if (smokeT <= 0) { smokeT = 0.55; world.fx.puff(smokeAt.x, smokeAt.y, smokeAt.z, { color: '#f4f6fa', size: 0.3, grow: 2.4, life: 4.2, vx: 0.15 + env.wind * 0.9, vy: 0.5, vz: 0, opacity: 0.4 }); }
+    if (smokeT <= 0) {                                                                       // irregular: a puff when it feels like it, and the fire sometimes dies down for a while
+      smokeT = Math.random() < 0.1 ? rnd(14, 40) : rnd(0.9, 2.8);
+      world.fx.puff(smokeAt.x, smokeAt.y, smokeAt.z, { color: '#f4f6fa', size: 0.3, grow: 2.4, life: 4.2, vx: 0.15 + env.wind * 0.9, vy: 0.5, vz: 0, opacity: 0.32 });
+    }
   });
   const skyTop = new THREE.Color('#bcd6ea'), skyBot = new THREE.Color('#f7ead9');
   updaters.push((dt, env) => {

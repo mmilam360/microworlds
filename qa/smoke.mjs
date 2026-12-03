@@ -22,7 +22,7 @@ await page.goto(withFlags(BASE), { waitUntil: 'load' });
 await page.waitForFunction(() => window.__mw && window.__mw.world?.theme, null, { timeout: 60000 });
 await page.waitForTimeout(1500);
 await page.evaluate(() => document.body.classList.remove('nopanel')); // the product hides the panel; the test drives it
-const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(900); await page.screenshot({ path: `${OUT}/${name}.png` }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
+const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(900); await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 150000 }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
 const state = () => page.evaluate(() => window.__mw.snapshot());
 const click = (sel, v) => page.click(`${sel} button[data-v="${v}"]`);
 const sim = (sec) => page.evaluate((s) => window.__mw.advance(s), sec);

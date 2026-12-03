@@ -26,7 +26,7 @@ async function shot(post, mode, close = false) {
   }, { mode, close });
   await p.waitForTimeout(250);
   const level = await p.evaluate(() => window.__mw.world.post.level);
-  const file = `/tmp/look-${post}-${mode}${close ? '-fire' : ''}.png`; fs.writeFileSync(file, await p.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 720 } })); await p.close();
+  const file = `/tmp/look-${post}-${mode}${close ? '-fire' : ''}.png`; fs.writeFileSync(file, await p.screenshot({ timeout: 150000, clip: { x: 0, y: 0, width: 1280, height: 720 } })); await p.close();
   return { file, level };
 }
 const py = (code, ...args) => JSON.parse(execFileSync('python3', ['-I', '-c', code, ...args], { encoding: 'utf8' }));

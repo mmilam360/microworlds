@@ -2,7 +2,8 @@
 // the camera is the fixed window, the picture is not blank. Exit 0 = healthy.   node qa/live-check.mjs [url]
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
-const URL = (process.argv[2] || 'https://microworlds.159.195.14.37.sslip.io/') + '?sensors=0&live=0';
+const THEME = process.env.THEME || 'victorian';          // what the live site shows by default; THEME=winterbox checks the old box
+const URL = (process.argv[2] || 'https://microworlds.159.195.14.37.sslip.io/') + `?theme=${THEME}&sensors=0&live=0`;
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_ABORTED/.test(m.text())) errs.push(m.text().slice(0, 160)); });
@@ -19,7 +20,8 @@ const stat = JSON.parse(execFileSync('python3', ['-I', '-c', "import json;from P
 console.log(JSON.stringify({ ...r, ...stat, errs: errs.slice(0, 3), bad: bad.slice(0, 3) }));
 assert.equal(errs.length, 0, 'page errors: ' + errs.join(' | '));
 assert.equal(bad.length, 0, 'failed requests: ' + bad.join(' | '));
-assert.ok(r.cabins && r.chars === 12, 'the world did not build');
-assert.ok(r.cam[1] > 30 && r.cam[2] > 60, 'the camera is not the fixed window: ' + r.cam);
+assert.ok((THEME === 'victorian' || r.cabins) && r.chars === 12, 'the world did not build');
+if (THEME === 'victorian') assert.deepEqual(r.cam, [1.6, 5, 19], 'the camera is not the plate window: ' + r.cam);
+else assert.ok(r.cam[1] > 30 && r.cam[2] > 60, 'the camera is not the fixed window: ' + r.cam);
 assert.ok(stat.std > 18, `the picture is blank-ish (std ${stat.std})`);
 console.log('LIVE_OK');

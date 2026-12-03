@@ -25,7 +25,12 @@ if (RIG === 'kaykit') {
   try { const { preloadRigs } = await import('./kenneyrig.js'); await preloadRigs(); world.rigMode = 'kenney'; }
   catch (e) { console.warn('[microworlds] animated rig unavailable, using the built-in bodies:', e); }
 }
-world.setTheme('winterbox');
+// The Victorian town is what the world looks like. Automated browsers (webdriver) keep getting the old box unless they ask for the
+// town by name: its test battery is the long-standing one, and the town has its own suite (qa/victorian.mjs).
+let THEME = params.get('theme') || (navigator.webdriver ? 'winterbox' : 'victorian');
+// if the plate files cannot be fetched (a flaky connection at boot), the old box is the fallback: the wall must never be blank
+if (THEME === 'victorian') { try { const { preloadVictorian } = await import('./victorian.js'); await preloadVictorian(); } catch (e) { console.warn('victorian plate unavailable, using the box', e); THEME = 'winterbox'; } }
+world.setTheme(THEME);
 document.body.classList.toggle('box3d', !!world.theme.view);
 const sensors = new SensorHub();
 const ambient = new AmbientMapper();

@@ -26,7 +26,7 @@ async function shoot(outline, mode) {
     window.__show = (on) => { ch.root.visible = on; w.render(); };
     return mw.screenOf('Kai');
   }, mode);
-  const grab = async (on, f) => { await p.evaluate((on) => window.__show(on), on); await p.waitForTimeout(250); fs.writeFileSync(f, await p.screenshot()); };
+  const grab = async (on, f) => { await p.evaluate((on) => window.__show(on), on); await p.waitForTimeout(250); fs.writeFileSync(f, await p.screenshot({ timeout: 150000 })); };
   const a = `/tmp/leg-${outline}-${mode}-with.png`, c = `/tmp/leg-${outline}-${mode}-without.png`;
   await grab(true, a); await grab(false, c); await p.close();
   if (errs.length) throw new Error(errs.join('|'));

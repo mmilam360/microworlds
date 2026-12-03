@@ -6,6 +6,7 @@ import { Stage } from './stage.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { THEMES } from './themes.js';
+import { buildVictorian } from './victorian.js';
 import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
@@ -104,8 +105,9 @@ export class World {
 
   // ---------------------------------------------------------------- theme / cast
   setTheme(id) {
-    const def = id === 'winterbox' ? { build: buildWinterBox } : THEMES[id];
+    const def = id === 'winterbox' ? { build: buildWinterBox } : id === 'victorian' ? { build: buildVictorian } : THEMES[id];
     if (!def) return;
+    this.onResizeTheme = null;
     if (this.theme) { this.diorama.remove(this.theme.group); }
     for (const c of this.characters) this.charGroup.remove(c.root);
     this.characters = []; this.obstacles = [];
@@ -121,7 +123,8 @@ export class World {
     this.cloudDay = cloudDay || this.theme.cloudColor;
     // camera + environment mode: shadow-box themes look through a perspective lens at a deep box
     this.camera = this.theme.view ? this.persp : this.ortho;
-    this.renderer.toneMapping = this.theme.toneMapping === 'neutral' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = this.theme.toneMapping === 'neutral' ? THREE.NeutralToneMapping : this.theme.toneMapping === 'none' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    if (this.post) { this.post.cfg = { ...this.post.baseCfg, ...(this.theme.postCfg || {}) }; this.post.dirty = true; }
     const se = this.theme.shadowExtent || 11;
     Object.assign(this.sun.shadow.camera, { left: -se, right: se, top: se, bottom: -se });
     this.sun.shadow.camera.updateProjectionMatrix();
@@ -325,6 +328,7 @@ export class World {
       const halfH = v.fit === 'width' ? v.frameW / 2 / Math.max(aspect, v.minAspect ?? 1.25)
         : v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
       this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
+      this.onResizeTheme?.();
       return;
     }
     const HW = 9.15, HH = 7.3;

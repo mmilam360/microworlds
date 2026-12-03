@@ -218,7 +218,7 @@ export class Brain {
     const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1], [0.8, 1.9], [-0.8, 1.9], [2.2, 0.4], [-2.2, 0.4], [1.9, 1.9], [-1.9, 1.9], [0, 2.6]];
     const clear = ([ox, oz], r) => !this.w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - (h.x + ox), c.root.position.z - (h.z + oz)) < r) && this.w.free({ x: h.x + ox, z: h.z + oz });
     const o = offs.find((q) => clear(q, 0.95)) || offs.find((q) => clear(q, 0.6)) || offs[0];
-    ch.root.position.set(h.x + o[0], 0, h.z + o[1]); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
+    ch.root.position.set(h.x + o[0], this.w.groundY(h.x + o[0], h.z + o[1]), h.z + o[1]); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
     this.task = null; this.w.release(ch); this.state = 'idle'; this.timer = rnd(0.5, 3); this.hiddenKind = null;
     this.w.theme.onExitHome?.(ch);
   }
@@ -232,7 +232,7 @@ export class Brain {
     const ch = this.ch, w = this.w, g = this.gate || w.theme.gates?.[0];
     if (!g) { this.exitHome(); return; }
     ch.hidden = false; ch.root.visible = true; this.hiddenKind = null; this.task = null;
-    ch.root.position.set(g.far.x, 0, g.far.z); ch.root.rotation.y = faceYaw(g.far, g.edge);
+    ch.root.position.set(g.far.x, w.groundY(g.far.x, g.far.z), g.far.z); ch.root.rotation.y = faceYaw(g.far, g.edge);
     ch.nextLeaveAt = w.t + rnd(60, 130);
     const cg = ch.cargo; ch.cargo = null;
     const dest = cg?.dest ? cg.dest(w, ch) : (w.randomPoint(true) || g.approach);

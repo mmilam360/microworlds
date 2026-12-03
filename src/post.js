@@ -67,7 +67,7 @@ void main() {
 
 export class MiniaturePost {
   constructor(renderer, opts = {}) {
-    this.r = renderer; this.level = 2; this.forced = false; this.cfg = { focusPad: 0.02, falloff: 0.24, maxBlur: 5.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts };
+    this.r = renderer; this.level = 2; this.forced = false; this.cfg = { focusPad: 0.02, falloff: 0.24, maxBlur: 5.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts }; this.baseCfg = { ...this.cfg };
     this.ok = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
     this.focus = [0.2, 0.7]; this.dirty = true; this.slow = 0; this.t = 0;
     if (!this.ok) { this.level = 0; return; }
@@ -112,7 +112,7 @@ export class MiniaturePost {
     const r = this.r;
     if (!this.ok || this.level === 0) { r.render(scene, camera); return; }
     this.t += dt; const c = this.cfg, u = this.qComp.m.uniforms;
-    if (this.dirty) { const b = theme.bounds || { minZ: -11, maxZ: 7 }; this._focus(camera, { minZ: (b.deepZ ?? b.minZ) - 3, maxZ: b.maxZ }); }   // the back country (deep woods) is the soft distance: people can walk there, but it sits out of focus like a real miniature's far end
+    if (this.dirty) { const b = theme.bounds || { minZ: -11, maxZ: 7 }, f = theme.focus; this._focus(camera, f ? { minZ: f.minZ - 1.5, maxZ: f.maxZ - 0.5 } : { minZ: (b.deepZ ?? b.minZ) - 3, maxZ: b.maxZ }); }   // the back country (deep woods) is the soft distance: people can walk there, but it sits out of focus like a real miniature's far end
     const prev = r.getRenderTarget();
     r.setRenderTarget(this.scene); r.clear(); r.render(scene, camera);
     const px = this.H / 1080;                                                       // blur sizes are defined at 1080p and scale with the screen

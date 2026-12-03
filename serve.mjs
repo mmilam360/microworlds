@@ -10,10 +10,10 @@ const port = Number(process.env.PORT || 5173);
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.tflite': 'application/octet-stream',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.map': 'application/json',
 };
 // Only these top-level paths are served; everything else (tests, package files, .git) is not exposed.
-const allowed = ['/index.html', '/styles.css', '/src/', '/models/', '/vendor/', '/docs/art-reference.png'];
+const allowed = ['/index.html', '/styles.css', '/src/', '/models/', '/vendor/', '/assets/', '/docs/art-reference.png'];
 
 http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);

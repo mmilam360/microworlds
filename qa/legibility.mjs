@@ -13,7 +13,14 @@ const BASE = process.env.MW_URL || 'http://127.0.0.1:5173/';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 async function shoot(outline, mode) {
   const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.addInitScript(() => { let s = 0x1234567; Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 1e9) / 1e9; }; });
+  await p.addInitScript(() => {
+    let s = 0x1234567; Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 1e9) / 1e9; };
+    // the date is part of the fixture too: today's outfit colours (hat, scarf) are seeded from it, and a scarf that is nearer or farther from the night
+    // snow in colour moves the measured area by 5-10% without anything about the outline changing. Freeze the clock at a fixed noon.
+    const FIXED = new Date(2026, 11, 3, 12, 0, 0).getTime(), RD = Date;
+    class FakeDate extends RD { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } }
+    window.Date = FakeDate;
+  });
   await p.goto(`${BASE}?sensors=0&live=0&post=2&outline=${outline}`, { waitUntil: 'load' });
   await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
   const pos = await p.evaluate((mode) => {

@@ -178,7 +178,7 @@ export class World {
     const th = this.theme; if (!th.pathfind) return wps;
     const sig = th.obstacles.length;
     if (!this._nav || this._nav.sig !== sig || this._nav.theme !== th) { this._nav = { sig, theme: th, grid: buildGrid(th.bounds, th.obstacles) }; }
-    try { return planRoute(this._nav.grid, from, wps); } catch (e) { console.warn('[nav]', e.message); return wps; }
+    try { return planRoute(this._nav.grid, from, wps, th.trampleAt ? { trample: th.trampleAt } : undefined); } catch (e) { console.warn('[nav]', e.message); return wps; }
   }
   randomPoint(front = false) {
     const b = this.theme.bounds;

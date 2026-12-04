@@ -106,6 +106,66 @@ assert.ok(sim.maxTravel < 110, `somebody walked for ${sim.maxTravel} s on one er
 assert.equal(sim.nBad, 0, 'villagers in solid places / off the street: ' + JSON.stringify(sim.bad));
 assert.ok(sim.tasks.length >= 8, 'the village should be doing a spread of things, saw ' + sim.tasks.join(','));
 assert.ok(sim.areas.length >= 4, 'people should use the whole town (square, green, market, streets), but only ' + sim.areas.join(',') + ' saw anyone');
+
+// ---- 6. the living layer: snow remembers, the wall clock has appointments, stories unfold through props
+const living = await p.evaluate(() => {
+  const w = window.__mw.world, th = w.theme, P = th.props, T = P.trample, dir = w.director, out = {};
+  const realNow = dir.nowFn;                                                  // the test sets a fake wall clock and must put the real one back
+  w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
+  // (a) the snow remembers: five minutes of everyone walking about left paths (the earlier sim already ran) and they are concentrated, not smeared
+  out.trample = { mean: +T.mean().toFixed(4), gini: +T.gini().toFixed(2), maxCell: +T.data.reduce((m, v) => (v > m ? v : m), 0).toFixed(2) };
+  const before = T.mean(); T.decay(3600, 1); out.snowfallCut = +(1 - T.mean() / before).toFixed(2);
+  w.update(0.05); for (let i = 0; i < 700; i++) w.update(0.05);                                  // long enough for the 30 s save
+  out.saved = (localStorage.getItem('mw-trample-v1') || '').length;
+  // (b) appointments: Sunday 18:05 the village gathers at the fire; Monday 07:50 Nana feeds the birds
+  const names = (ids, secs, setup) => { const seen = new Map(); for (let t = 0; t < secs * 20; t++) { w.update(0.05); if (t % 20) continue; for (const c of w.characters) { const id = c.brain.task?.id; if (id && ids.includes(id)) { (seen.get(c.name) || seen.set(c.name, new Set()).get(c.name)).add(id); } } } return [...seen.keys()]; };
+  w.setTimeMode('dusk'); dir.nowFn = () => new Date(2026, 11, 6, 18, 5, 0); for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; }
+  out.sundayAtFire = names(['warm', 'cocoa', 'roast', 'fire-warm-trol', 'fire-crouch-xw38'], 240).length;
+  w.setTimeMode('day'); dir.nowFn = () => new Date(2026, 11, 7, 7, 52, 0); for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
+  out.nanaBirds = names(['bird-feeding'], 200).includes('Nana');
+  dir.nowFn = () => new Date(2026, 11, 7, 13, 0, 0);
+  // (c) the soup story: Bram keeps in, neighbours carry bowls to the step, the stack grows
+  const day = dir.state.days || 0; P.arcs.active = [{ id: 'soup', start: day - 1, gave: {}, meetings: 0, count: 0 }];
+  for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
+  const seen = {}; for (let t = 0; t < 20 * 420; t++) { w.update(0.05); if (t % 20) continue; for (const c of w.characters) { const id = c.brain.task?.id; if (id === 'convalesce' || id === 'bringSoup') seen[id] = (seen[id] || 0) + 1; } }
+  const bram = w.characters.find((c) => c.name === 'Bram');
+  out.soup = { seen, bowls: P.bowlStack.children.length, lamp: P.stepLamp.visible, bramHidden: bram.hidden, arc: P.arcs.active[0] && { count: P.arcs.active[0].count, gave: Object.keys(P.arcs.active[0].gave).length } };
+  P.arcs.active[0].start = day - 5; for (let t = 0; t < 40; t++) w.update(0.05);
+  out.soupEnds = { recovered: !!P.arcs.active[0]?.recovered, lamp: P.stepLamp.visible };
+  // (d) the lantern story: the fourth meeting hangs it
+  P.arcs.active = [{ id: 'lantern', start: day, meetings: 4, gave: {} }]; for (let t = 0; t < 40; t++) w.update(0.05);
+  out.lantern = th.group.children.some((o) => o.userData?.halo);
+  dir.nowFn = realNow; return out;
+});
+console.log('living', JSON.stringify(living));
+assert.ok(living.trample.mean > 0.001 && living.trample.maxCell > 0.25, 'five minutes of life should have worn paths: ' + JSON.stringify(living.trample));
+assert.ok(living.trample.gini > 0.5, 'the wear should be concentrated in paths, not smeared: ' + living.trample.gini);
+assert.ok(living.snowfallCut >= 0.7, `an hour of heavy snowfall must smooth over at least 70% of the paths (${living.snowfallCut})`);
+assert.ok(living.saved > 500, 'the trample map must be saved for the next visit');
+assert.ok(living.sundayAtFire >= 6, `Sunday at six the village should gather at the fire (${living.sundayAtFire} did)`);
+assert.ok(living.nanaBirds, 'Nana feeds the birds in the morning');
+assert.ok((living.soup.seen.bringSoup || 0) >= 1 && living.soup.bowls >= 1 && living.soup.lamp, 'neighbours carry soup to Bram and the bowls pile up: ' + JSON.stringify(living.soup));
+assert.ok((living.soup.seen.convalesce || 0) >= 1 || living.soup.bramHidden, 'Bram keeps indoors while poorly');
+assert.ok(living.soupEnds.recovered && !living.soupEnds.lamp, 'the story ends: Bram is up again and the step lamp goes out: ' + JSON.stringify(living.soupEnds));
+assert.ok(living.lantern, 'the fourth meeting hangs the lantern');
+
+
+// ---- 7. legibility at a modest screen: villagers in the middle of the action must stay big enough to read (1366 x 768), and the plate must carry its cobble mask
+await p.setViewportSize({ width: 1366, height: 768 }); await p.waitForTimeout(600);
+const leg = await p.evaluate(async () => {
+  const w = window.__mw.world, THREE = window.__mw.THREE; w.resize(); w.setTimeMode('day'); for (let i = 0; i < 400; i++) w.update(0.05);
+  const hs = [], R = w.renderer.domElement, lay = await (await fetch('./assets/victorian/layout.json')).json();
+  for (const c of w.characters) {
+    if (c.hidden) continue; const z = c.root.position.z, x = c.root.position.x; if (z < -32 || z > 12 || Math.abs(x) > 24) continue;
+    const box = new THREE.Box3().setFromObject(c.root); const top = new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2).project(w.camera), bot = new THREE.Vector3(top.x * 0 + (box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2).project(w.camera);
+    hs.push(Math.abs(top.y - bot.y) * 0.5 * R.height);
+  }
+  hs.sort((a, b) => a - b); return { n: hs.length, med: hs.length ? +hs[hs.length >> 1].toFixed(1) : 0, min: hs.length ? +hs[0].toFixed(1) : 0, slabs: (lay.slabs || []).length };
+});
+console.log('legibility', JSON.stringify(leg));
+assert.ok(leg.n >= 4 && leg.med >= 22, `villagers in the middle of the action are too small to read at 1366x768 (median ${leg.med} px, ${leg.n} measured)`);
+assert.ok(leg.slabs >= 6, 'layout.json must list the cobbled slabs (the snow-wear overlay is masked with them)');
+
 assert.equal(errs.length, 0, 'page errors: ' + errs.slice(0, 3).join(' | '));
 await b.close();
 console.log('VICTORIAN_OK'); console.log('VICTORIAN_PASS');

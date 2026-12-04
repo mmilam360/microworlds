@@ -11,7 +11,14 @@ const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-un
 
 async function run(stage, mode, seed) {
   const p = await b.newPage({ viewport: { width: 640, height: 360 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.addInitScript((seed) => { let s = seed * 2654435761 >>> 0 || 1; Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 1e9) / 1e9; }; }, seed);
+  await p.addInitScript((seed) => {
+    let s = seed * 2654435761 >>> 0 || 1; Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 1e9) / 1e9; };
+    // the date is part of the fixture: the director's mood of the day (and every outfit) is seeded from it, and some moods simply favour fewer, larger
+    // scenes at night. Freeze the clock so the same code scores the same on every day of the year.
+    const FIXED = new Date(2026, 11, 3, 12, 0, 0).getTime(), RD = Date;
+    class FakeDate extends RD { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } }
+    window.Date = FakeDate;
+  }, seed);
   await p.goto(`${BASE}?sensors=0&live=0&post=0&stage=${stage}`, { waitUntil: 'load' });
   await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
   const r = await p.evaluate(({ mode, minutes }) => {

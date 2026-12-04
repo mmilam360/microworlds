@@ -17,6 +17,9 @@ import LIBRARY from './activities-data.js';
 import { compileActivity, PROPS } from './activities.js';
 import { rbox, cyl, ball, rnd, pick, clamp, glowSprite } from './shapes.js';
 import { CAST } from './characters.js';
+import { makeTrampleMap, makeTrampleOverlay } from './snowmemory.js';
+import { ritualMul } from './rituals.js';
+import { makeArcState, tickArcs, arcOf, soupPhase, canBringSoup, noteBowl, bowlsToday, noteMeeting, lanternHung, ARCS } from './arcs.js';
 
 export const STREET_Y = 0.05;                                        // the cobbles stand 5 cm above the (flat) snow: people walk on top of them
 export const PLATE_CAM = { pos: [0, 17, 56], target: [0, 3.62, -10], frameW: 62.53, frameH: 35.17 };   // engine coordinates; matches the Blender camera + shift lens
@@ -94,6 +97,24 @@ export function buildVictorian(world) {
   const obstacles = [];
   for (const r of layout.rects) obstacles.push({ type: 'rect', x0: r.x0, x1: r.x1, z0: -r.y1, z1: -r.y0 });
   for (const c of layout.circles) { const p = toEngine(c); obstacles.push({ type: 'circle', x: p.x, z: p.z, r: c.r }); }
+
+  // ------------------------------------------------------------------ snow that remembers (paths wear in where people walk; snowfall smooths them away; kept between visits)
+  const dir = world.director, VIC = (dir.state.vic ||= { angels: [], folk: [], lantern: 0 });
+  const trample = makeTrampleMap();
+  for (const s of layout.slabs || []) trample.block(s[0], s[2], -s[3], -s[1]);
+  for (const r of layout.rects) trample.block(r.x0 - 0.1, r.x1 + 0.1, -r.y1 - 0.1, -r.y0 + 0.1);
+  if (layout.pond) trample.blockEllipse(layout.pond.x, -layout.pond.y, layout.pond.rx, layout.pond.ry);
+  const trampleView = makeTrampleOverlay(trample); group.add(trampleView.mesh);
+  const TKEY = 'mw-trample-v1';
+  try { const raw = typeof localStorage !== 'undefined' && localStorage.getItem(TKEY); if (raw) { const j = JSON.parse(raw); trample.decode(j.b, Math.max(0, (Date.now() - j.t) / 1000)); } } catch { /* first visit, or storage blocked */ }
+  let tAcc = 0, tShow = 0, tSave = 0;
+  updaters.push((dt, env) => {
+    for (const c of world.characters) { if (c.hidden) continue; const p = c.root.position; if (p.y > 0.2) continue; trample.stamp(p.x, p.z, dt * (c.moving ? 0.6 : 0.1) * (c.skatesOn ? 0.1 : 1)); }
+    tAcc += dt; tShow += dt; tSave += dt;
+    if (tAcc > 0.5) { trample.decay(tAcc, env.precipKind === 'snow' ? env.precipI : 0); tAcc = 0; }
+    if (tShow > 0.5) { tShow = 0; trampleView.upload(); trampleView.setNight(env.night); }
+    if (tSave > 30) { tSave = 0; try { localStorage.setItem(TKEY, JSON.stringify({ t: Date.now(), b: trample.encode() })); } catch { /* storage full or blocked */ } }
+  });
 
   // ------------------------------------------------------------------ the spots the plate was built around (benches, ice, stalls, the tree...)
   const S = {};
@@ -192,6 +213,8 @@ export function buildVictorian(world) {
 
   const folk = spots.snowman.map((s) => { const sm = makeSnowman(); sm.group.position.set(s.x, STREET_Y, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(1.45); sm.group.visible = false; group.add(sm.group); sm.set(0); updaters.push(sm.update);
     return { sm, x: s.x, z: s.z, ob: null, doneAt: 0 }; });
+  folk.forEach((f, i) => { const sv = VIC.folk[i]; if (sv && sv.p >= 1 && Date.now() - sv.t < 36 * 3600 * 1000) { f.sm.group.visible = true; f.sm.set(1); f.doneAt = world.t; f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.74 }; obstacles.push(f.ob); } });
+  const saveFolk = () => { folk.forEach((f, i) => { VIC.folk[i] = { p: f.sm.progress >= 1 ? 1 : 0, t: Date.now() }; }); dir.dirty = true; };
   const snowmanTask = {
     id: 'snowman', pose: 'crouch', dur: [14, 24], outdoor: true, micro: false,
     weight: (c) => (c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn && folk.some((f) => f.sm.progress < 1) ? (c.kid ? 3.4 : 1.4) : 0),
@@ -203,16 +226,64 @@ export function buildVictorian(world) {
     update(dt, ch, w, br) {
       const f = br.st.folk; if (!f) return;
       f.sm.set(f.sm.progress + dt * 0.06); ch.lookAtYaw(faceYaw(ch.root.position, f));
-      if (f.sm.progress >= 1 && !br.st.done) { br.st.done = true; f.doneAt = world.t; ch.pose = 'cheer'; ch.say('star', 2); br.timer = Math.min(br.timer ?? 9, 2.2); }
+      if (f.sm.progress >= 1 && !br.st.done) { br.st.done = true; f.doneAt = world.t; saveFolk(); ch.pose = 'cheer'; ch.say('star', 2); br.timer = Math.min(br.timer ?? 9, 2.2); }
     },
     exit(ch, w, br) { if (br.st.folk) br.st.folk.by = null; },
   };
   // a finished snow-person stays for a while, then the sun (and the next game) takes it
-  updaters.push(() => { for (const f of folk) if (f.sm.progress >= 1 && world.t - f.doneAt > 420 && !f.by) { f.sm.set(0); f.sm.group.visible = false; if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } } });
+  updaters.push(() => { for (const f of folk) if (f.sm.progress >= 1 && world.t - f.doneAt > 420 && !f.by) { f.sm.set(0); f.sm.group.visible = false; saveFolk(); if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } } });
 
   // ------------------------------------------------------------------ over several days the village raises a greenhouse, then a gazebo, on open ground in the front meadow
   const keepOpen = [{ x: 0, z: 6, r: 9 }, { x: 0, z: -20, r: 5 }, ...spots.snowman.map((s) => ({ x: s.x, z: s.z, r: 3.2 })), ...spots.sledSpot.map((s) => ({ x: s.x, z: s.z, r: 2.6 })), { x: -15, z: 10.5, r: 3.4 }, { x: 14, z: 8.5, r: 3 }, { x: 0.5, z: -6, r: 5 }];
   const projects = makeProjects({ world, group, obstacles, updaters, avoid: keepOpen, scan: { x0: -21, x1: 21, z0: 2.5, z1: 12.5, sep: 14 } });
+
+  // ------------------------------------------------------------------ story arcs (soup for a neighbour, a lantern on the bench) - persisted, told only by props and poses
+  const ARCSTATE = (dir.state.arcs = makeArcState(dir.state.arcs));
+  const today = () => dir.state.days || 0;
+  const doorStep = stepOut(homeDoor, 1.15), stepYaw = outward(homeDoor);
+  const bowlStack = new THREE.Group(); bowlStack.position.set(doorStep.x, STREET_Y, doorStep.z); group.add(bowlStack);
+  const stepLamp = new THREE.Group(); { const lb = cyl(0.09, 0.1, 0.2, '#3a3f4d', 8); lb.position.y = 0.1; const gl = glowSprite('#ffb866', 1.3); gl.position.y = 0.32; stepLamp.add(lb, gl); stepLamp.userData.glow = gl; stepLamp.position.set(doorStep.x + 0.35, STREET_Y, doorStep.z + 0.75); stepLamp.visible = false; group.add(stepLamp); }
+  const showBowls = (n) => { while (bowlStack.children.length > n) bowlStack.remove(bowlStack.children[bowlStack.children.length - 1]); while (bowlStack.children.length < n) { const k = bowlStack.children.length, b = new THREE.Group(); const bowl = cyl(0.19, 0.14, 0.16, '#b86a4a', 14), cloth = ball(0.19, '#f7f1e4', { ws: 12, hs: 8 }); cloth.scale.set(1, 0.55, 1); cloth.position.y = 0.12; b.add(bowl, cloth); b.position.set((k % 2) * 0.42 - 0.2, 0.08 + Math.floor(k / 2) * 0.22, (k % 3 - 1) * 0.12); bowlStack.add(b); } };
+  const sickBram = () => { const a = arcOf(ARCSTATE, 'soup'); return a && soupPhase(a, today()) === 'sick' ? a : null; };
+  let lastArcDay = -1, lanternMesh = null;
+  const hangLantern = () => {
+    if (lanternMesh || !spots.parkBench.length) return; const b = spots.parkBench[0];
+    const g = new THREE.Group(), post = cyl(0.045, 0.055, 2.2, '#2d3340', 8); post.position.y = 1.1; const lamp = rbox(0.28, 0.36, 0.28, '#ffd27a', { r: 0.06, material: new THREE.MeshBasicMaterial({ color: '#ffd9a0', toneMapped: false }) }); lamp.position.y = 2.3;
+    const halo = glowSprite('#ffb866', 3.2); halo.position.y = 2.3; g.add(post, lamp, halo); g.position.set(b.x + 1.1, STREET_Y, b.z + 0.2); g.userData.halo = halo; group.add(g); lanternMesh = g;
+  };
+  const arcTick = () => {
+    const d = today(); if (d === lastArcDay) return; lastArcDay = d;
+    const r = tickArcs(ARCSTATE, d, Math.random);
+    for (const id of r.finished) { if (id === 'soup') { showBowls(0); stepLamp.visible = false; } if (id === 'lantern') VIC.lantern = d + 8; }
+    dir.dirty = true;
+  };
+  updaters.push((dt, env) => {
+    arcTick();
+    const sa = sickBram(); stepLamp.visible = !!sa; if (sa) { showBowls(Math.min(6, sa.count || 0)); stepLamp.userData.glow.material.opacity = 0.35 + env.night * 0.6; }
+    const la = arcOf(ARCSTATE, 'lantern'); if ((la && lanternHung(la)) || VIC.lantern >= today()) hangLantern(); else if (lanternMesh) { group.remove(lanternMesh); lanternMesh = null; }
+    if (lanternMesh) lanternMesh.userData.halo.material.opacity = 0.2 + env.night * 0.8;
+    // the last day of the soup story: Bram is up, and everybody who helped goes to the fire
+    const a2 = arcOf(ARCSTATE, 'soup'); if (a2 && soupPhase(a2, today()) === 'recover' && !a2.recovered) {
+      a2.recovered = true; dir.dirty = true; const bram = world.characters.find((c) => c.name === 'Bram');
+      if (bram && !bram.hidden) bram.brain.reactTo('cheer');
+      for (const c of world.characters) if (!c.hidden && (a2.gave[c.name] != null || c.name === 'Bram')) c.brain.forceNext = c.name === 'Bram' ? 'cocoa' : 'warm';
+    }
+  });
+  const bowlItem = () => { const g = new THREE.Group(), bowl = cyl(0.14, 0.1, 0.12, '#b86a4a', 12), cloth = ball(0.14, '#f7f1e4', { ws: 10, hs: 8 }); cloth.scale.set(1, 0.55, 1); cloth.position.y = 0.09; g.add(bowl, cloth); g.position.set(0, 0.0, 0.22); return g; };
+  const arcTasks = [
+    { id: 'convalesce', spot: 'home', hide: true, dur: [150, 260], micro: false, weight: (c) => (c.ch.name === 'Bram' && sickBram() ? 95 : 0) },
+    { id: 'bringSoup', errand: true, pose: 'bow', travelPose: 'carry', dur: [2.6, 3.6], item: bowlItem, hand: 'both', outdoor: true, micro: false,
+      weight: (c) => { const a = sickBram(); return a && c.daylight > 0.3 && c.pI < 0.85 && !c.ch.skatesOn && canBringSoup(a, c.ch.name, today()) ? 45 : 0; },
+      waypoints: () => [{ x: doorStep.x, z: doorStep.z + 0.3, yaw: stepYaw + Math.PI, tol: 0.35 }],
+      enter(ch) { const a = sickBram(); if (a) { noteBowl(a, ch.name, today()); a.count = (a.count || 0) + 1; for (let i = 0; i < 4; i++) world.fx.puff(doorStep.x + rnd(-0.2, 0.2), 0.5 + rnd(0, 0.3), doorStep.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 1.0, life: 1.4, vy: 0.5, opacity: 0.6 }); dir.dirty = true; } ch.holdItem(null); },
+      exit(ch) { ch.pose = 'idle'; } },
+    { id: 'benchTalk', spot: 'parkBench', pose: 'sit', dur: [18, 30], outdoor: true, micro: false,
+      weight: (c) => { const a = arcOf(ARCSTATE, 'lantern'); return a && !lanternHung(a) && ARCS.lantern.cast.includes(c.ch.name) && c.daylight > 0.3 && c.pI < 0.6 ? 30 : 0; },
+      waypoints: (c, w, ch) => { const other = world.characters.find((o) => o !== ch && ARCS.lantern.cast.includes(o.name) && !o.hidden); const seats = spots.parkBench.filter((s) => w.spotClear(s, ch));
+        const near = other && seats.filter((s) => Math.hypot(s.x - other.root.position.x, s.z - other.root.position.z) < 2.2)[0]; const s = near || seats[Math.floor(Math.random() * seats.length)]; return s ? [s] : null; },
+      update(dt, ch, w, br) { br.st.t = (br.st.t || 0) + dt; const a = arcOf(ARCSTATE, 'lantern'), other = world.characters.find((o) => o !== ch && ARCS.lantern.cast.includes(o.name));
+        if (a && other && !br.st.met && br.st.t > 6 && other.brain.task?.id === 'benchTalk' && Math.hypot(other.x - ch.x, other.z - ch.z) < 2.6) { br.st.met = true; noteMeeting(a, today()); dir.dirty = true; ch.say('heart', 1.6); } } },
+  ];
 
   // ------------------------------------------------------------------ tasks
   const mug = () => { const g = new THREE.Group(); g.add(cyl(0.055, 0.05, 0.1, '#fffaf0', 12)); g.position.set(0, -0.02, 0.07); return g; };
@@ -243,11 +314,13 @@ export function buildVictorian(world) {
     },
   });
   const angelPatches = [];
+  for (const a of VIC.angels) { const age = (Date.now() - a.t) / 1000; if (age > 3600) continue; const patch = ball(1, '#f6fafd', { ws: 18, hs: 10 }); patch.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.4 }); patch.scale.set(0.75, 0.06, 1.05); patch.position.set(a.x, STREET_Y + 0.02, a.z); patch.castShadow = false; group.add(patch); angelPatches.push({ mesh: patch, life: 3600 - age }); }
   const tasks = [
     ...commonTasks(),
     ...libTasks,
     ...setpieces.tasks,
     projects.task,
+    ...arcTasks,
     { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.4 + c.nightness * 3.2 + (c.ch.nightOwl ? 10 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => (1.8 + c.nightness * 1.6 + (c.ch.nightOwl ? 8 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
     { id: 'readClock', spot: 'clockLook', pose: 'look', dur: [5, 9], outdoor: true, weight: (c) => (c.daylight > 0.2 ? 1.1 : 0.5) * (c.ch.skatesOn ? 0.2 : 1),
@@ -268,7 +341,7 @@ export function buildVictorian(world) {
     snowball.leader,
     { id: 'snowAngel', pose: 'angel', dur: [6, 10], micro: false, outdoor: true, weight: (c) => (c.daylight > 0.35 && c.pI < 0.85 && !c.ch.skatesOn ? (c.kid ? 1.8 : 0.9) : 0),
       waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; },
-      enter(ch) { const patch = ball(1, '#f6fafd', { ws: 18, hs: 10 }); patch.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.5 }); patch.scale.set(0.75, 0.06, 1.05); patch.position.set(ch.x, STREET_Y + 0.02, ch.z); patch.castShadow = false; group.add(patch); angelPatches.push({ mesh: patch, life: 30 }); },
+      enter(ch) { const patch = ball(1, '#f6fafd', { ws: 18, hs: 10 }); patch.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.5 }); patch.scale.set(0.75, 0.06, 1.05); patch.position.set(ch.x, STREET_Y + 0.02, ch.z); patch.castShadow = false; group.add(patch); angelPatches.push({ mesh: patch, life: 3600 }); VIC.angels.push({ x: ch.x, z: ch.z, t: Date.now() }); if (VIC.angels.length > 12) VIC.angels.shift(); dir.dirty = true; },
       exit(ch) { ch.say('heart', 1.4); } },
     { id: 'stargaze', pose: 'idle', dur: [8, 15], outdoor: true, micro: false, weight: (c) => (c.nightness > 0.75 && c.pI < 0.6 ? 1.1 : 0),
       waypoints: (c, w) => { const p = w.randomPoint(); return p ? [p] : null; },
@@ -277,6 +350,10 @@ export function buildVictorian(world) {
       waypoints: (c, w) => { for (const [x, z] of [[1.0, 6.4], [-1.6, 6.0], [3.0, 5.0], [-0.6, 3.6], [4.4, 6.2]]) if (w.free({ x, z })) return [{ x, z, yaw: 0 }]; const p = w.randomPoint(); return p ? [p] : null; },
       enter(ch) { ch.pose = 'wave'; }, update(dt, ch, w) { ch.lookAtYaw(w.camYaw); }, exit(ch) { ch.pose = 'idle'; } },
   ];
+
+  // ------------------------------------------------------------------ rituals on the wall clock: habits that belong to a time of day or a day of the week
+  const rightNow = () => world.director.nowFn();
+  for (const t of tasks) { if (typeof t.weight !== 'function') continue; const w0 = t.weight; t.weight = function (c, ...rest) { const base = w0.call(t, c, ...rest); return base > 0 ? base * ritualMul(c.ch.name, c.ch.kid, t.id, rightNow()) : base; }; }
 
   // ------------------------------------------------------------------ the time of day: which plate shows
   const weights = (d) => { if (d >= 0.5) { const t = sstep((d - 0.5) / 0.5); return [t, 1 - t, 0]; } const t = sstep(d / 0.5); return [0, t, 1 - t]; };
@@ -294,7 +371,7 @@ export function buildVictorian(world) {
     const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark + fl, 1 - dark * 0.7 + fl); plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
     const fc = d > 0.5 ? [0.82, 0.86, 0.92] : d > 0.2 ? [0.48, 0.44, 0.58] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
     const n = env.night; for (const l of lampLights) l.intensity = clamp(n * 1.4 + (d > 0.15 && d < 0.55 ? 0.6 : 0), 0, 1.6) * 7;
-    for (let i = angelPatches.length - 1; i >= 0; i--) { const a = angelPatches[i]; a.life -= dt; a.mesh.material.opacity = Math.min(0.5, (a.life / 30) * 0.6); if (a.life <= 0) { group.remove(a.mesh); angelPatches.splice(i, 1); } }
+    for (let i = angelPatches.length - 1; i >= 0; i--) { const a = angelPatches[i]; a.life -= dt; a.mesh.material.opacity = Math.min(0.5, (a.life / 600) * 0.5); if (a.life <= 0) { group.remove(a.mesh); angelPatches.splice(i, 1); } }
     tickClock();
   };
 
@@ -321,11 +398,11 @@ export function buildVictorian(world) {
       { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 },
       { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
         enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } }],
-    pathfind: true, bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
+    pathfind: true, trampleAt: (x, z) => trample.at(x, z), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
     splashZones: [{ x0: -3.4, x1: 3.4, z0: -62, z1: 8, y: STREET_Y + 0.02, w: 0.5 }, { x0: -12, x1: 12, z0: -16, z1: 4, y: STREET_Y + 0.02, w: 0.5 }, { x0: -30, x1: 30, z0: -50, z1: 6, y: 0.03, w: 0.3 }],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
-    props: { fire, home, clock, setpieces, folk, shed, projects }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
+    props: { fire, home, clock, setpieces, folk, shed, projects, trample, arcs: ARCSTATE, bowlStack, stepLamp }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
     onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
     cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 8, charScale: 0.92, toneMapping: 'none',

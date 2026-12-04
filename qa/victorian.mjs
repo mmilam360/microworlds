@@ -89,7 +89,7 @@ await p.evaluate(() => { delete window.__mw.world.update; });
 const sim = await p.evaluate(() => {
   const w = window.__mw.world; w.setTimeMode('dusk'); const bad = [], rects = w.theme.obstacles, minY = w.theme.groundY(0, 0);
   // (a builder may lean right up against the wall they are working on, so "inside" means more than a hand's depth into it)
-  const inside = (c) => rects.some((o) => o.type === 'rect' ? (c.x > o.x0 + 0.2 && c.x < o.x1 - 0.2 && c.z > o.z0 + 0.2 && c.z < o.z1 - 0.2) : Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.2);
+  const inside = (c) => rects.some((o) => o.soft ? false : o.type === 'rect' ? (c.x > o.x0 + 0.2 && c.x < o.x1 - 0.2 && c.z > o.z0 + 0.2 && c.z < o.z1 - 0.2) : Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.2);
   let samples = 0, maxTravel = 0; const kinds = new Set(), areas = new Set();
   const area = (x, z) => (x < -12 && z > -28 ? 'green' : x > 12 && z > -28 ? 'market' : z < -34 ? 'uptown' : Math.abs(x) <= 12 && z > -16 ? 'square' : 'streets');
   for (let t = 0; t < 6000; t++) {
@@ -165,6 +165,96 @@ const leg = await p.evaluate(async () => {
 console.log('legibility', JSON.stringify(leg));
 assert.ok(leg.n >= 4 && leg.med >= 22, `villagers in the middle of the action are too small to read at 1366x768 (median ${leg.med} px, ${leg.n} measured)`);
 assert.ok(leg.slabs >= 6, 'layout.json must list the cobbled slabs (the snow-wear overlay is masked with them)');
+
+
+// ---- 8. how people look and move: never the bind pose (T-pose), never through furniture, real conversations, errands with a purpose, snow-people built by hand
+await p.setViewportSize({ width: 800, height: 450 }); await p.waitForTimeout(300);
+const motion = await p.evaluate(() => {
+  const w = window.__mw.world, THREE = window.__mw.THREE, th = w.theme, out = {};
+  const runW = (c) => { let s = 0; for (const a of c.actions.values()) if (a.isRunning()) s += a.getEffectiveWeight(); return s; };
+  // (a) every pose the town uses, entered from every other kind of pose, is a running animation 3 seconds later (the old LoopOnce bug dropped people into the bind pose)
+  const real = w.update; w.update = () => {};
+  for (const c of w.characters) { c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
+  const kai = w.characters.find((c) => c.name === 'Kai'); kai.hidden = false; kai.root.visible = true; kai.brain.hiddenKind = null; kai.brain.state = 'idle'; kai.brain.timer = 1e9; kai.root.position.set(2, 0.05, -4);
+  const poses = ['idle', 'sit', 'warm', 'look', 'talk', 'shrug', 'cocoa', 'read', 'crouch', 'decorate', 'poke', 'bow', 'shiver', 'checkWatch', 'carry', 'cheer', 'wave', 'dance'];
+  const bad = [];
+  for (const from of poses) for (const to of ['idle', 'look', 'talk', 'sit', 'read', 'shiver', 'warm']) {
+    for (let i = 0; i < 24; i++) { kai.pose = from; kai.update(0.05); }
+    for (let i = 0; i < 60; i++) { kai.pose = to; kai.update(0.05); }
+    const s = runW(kai); if (s < 0.97) bad.push([from, to, +s.toFixed(2)]);
+  }
+  out.poseBad = bad.slice(0, 6); out.poseChecked = poses.length * 7;
+  delete w.update;
+  for (const c of w.characters) { c.hidden = false; c.root.visible = true; c.brain.state = 'idle'; c.brain.hiddenKind = null; c.brain.timer = 0.2; }
+  // (b) twelve simulated minutes of everybody: nobody in the bind pose, nobody walking through a bench, how the time is spent
+  w.setTimeMode('day'); const soft = th.obstacles.filter((o) => o.soft), tasks = {}, hid = { visits: 0 }; let bindFrames = 0, samples = 0, benchWalk = [], wanderish = 0;
+  for (let i = 0; i < 12 * 60 * 20; i++) {
+    w.update(0.05); if (i % 10) continue;
+    for (const c of w.characters) {
+      if (c.hidden) { if (c.brain.hiddenKind === 'home' && c.brain.task?.id === 'stepInside') hid.visits++; continue; }
+      samples++; const id = c.brain.task?.id || c.brain.state; tasks[id] = (tasks[id] || 0) + 1; if (id === 'wander' || (id === 'idle' && c.brain.state === 'idle')) wanderish++;
+      if (runW(c) < 0.9) bindFrames++;
+      if (c.brain.state === 'travel') { const wp = c.brain.wps?.[c.brain.wpi], p = c.root.position;
+        for (const o of soft) if (Math.hypot(p.x - o.x, p.z - o.z) < o.r - 0.12 && (!wp || Math.hypot(wp.x - o.x, wp.z - o.z) > o.r + 1.5) && benchWalk.length < 5) benchWalk.push([c.name, +p.x.toFixed(2), +p.z.toFixed(2), id]); }
+    }
+  }
+  out.bindFrames = bindFrames; out.samples = samples; out.benchWalk = benchWalk; out.benches = soft.length / 3;
+  out.visits = tasks.callOnNeighbour || 0; out.visitsInside = hid.visits; out.runs = tasks.marketRun || 0; out.toTown = tasks.toTown || 0; out.wanderShare = +(wanderish / samples).toFixed(3); out.tasks = Object.keys(tasks).length;
+  return out;
+});
+console.log('motion', JSON.stringify(motion));
+assert.equal(motion.poseBad.length, 0, 'these poses ended up in the bind pose (T-pose): ' + JSON.stringify(motion.poseBad));
+assert.ok(motion.bindFrames <= motion.samples * 0.002, `${motion.bindFrames} of ${motion.samples} villager-samples were in the bind pose (T-pose)`);
+assert.equal(motion.benchWalk.length, 0, 'villagers walked through a bench: ' + JSON.stringify(motion.benchWalk));
+assert.ok(motion.benches >= 7, 'the benches must be solid for walkers (found ' + motion.benches + ')');
+assert.ok(motion.visits >= 2 && motion.visitsInside >= 1, `people should call on neighbours and go in (calls ${motion.visits}, inside ${motion.visitsInside})`);
+assert.ok(motion.runs >= 1, 'somebody should carry something from the market to a door');
+assert.ok(motion.wanderShare < 0.32, `too much standing about / aimless wandering (${(motion.wanderShare * 100).toFixed(0)}% of the time)`);
+
+// (c) a conversation: they walk up to each other, stop, face each other and talk for a good while, taking turns
+const talk = await p.evaluate(() => {
+  const w = window.__mw.world, th = w.theme, T = th.tasks.find((t) => t.id === 'chat'); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
+  for (const c of w.characters) { c.brain.endTask?.(); c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
+  const A = w.characters.find((c) => c.name === 'Mara'), B = w.characters.find((c) => c.name === 'Otto');
+  for (const [c, x, z] of [[A, -4, -6], [B, 6, -9]]) { c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.brain.state = 'idle'; c.brain.timer = 1e9; c.brain.frozen = true; c.root.position.set(x, 0.05, z); c.holdItem(null); c.pose = 'idle'; }
+  A.brain.begin(T); let together = 0, started = 0, ended = -1; const poses = new Set(), pitch = []; let dMin = 99, faceErr = [];
+  for (let i = 0; i < 20 * 100; i++) {
+    w.update(0.05); const linked = A.brain.state === 'perform' && B.brain.state === 'perform' && A.brain.partner === B;
+    if (linked) { together += 0.05; if (!started) started = i; poses.add(A.pose + '/' + B.pose); pitch.push(A.lookPitch, B.lookPitch);
+      const d = Math.hypot(A.x - B.x, A.z - B.z); dMin = Math.min(dMin, d); const ya = Math.atan2(B.x - A.x, B.z - A.z), yb = Math.atan2(A.x - B.x, A.z - B.z); const e = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+      faceErr.push(Math.max(e(A.root.rotation.y, ya), e(B.root.rotation.y, yb))); }
+    else if (started && ended < 0) ended = i;
+  }
+  faceErr.sort((a, b) => a - b); const pa = [...poses]; const p01 = pitch.filter((v) => v > 0.1).length / Math.max(1, pitch.length);
+  return { together: +together.toFixed(1), dMax: +dMin.toFixed(2), faceMed: faceErr.length ? +faceErr[faceErr.length >> 1].toFixed(2) : 9, kinds: pa.length, hasGesture: pa.some((x) => /shrug/.test(x)), hasTalk: pa.some((x) => /talk/.test(x)), nods: +p01.toFixed(2) };
+});
+console.log('talk', JSON.stringify(talk));
+assert.ok(talk.together >= 24, `a conversation should last a good while (they were together ${talk.together} s)`);
+assert.ok(talk.dMax <= 2.0, `they should stand close enough to talk (${talk.dMax} m)`);
+assert.ok(talk.faceMed <= 0.7, `they should face each other (${talk.faceMed} rad off)`);
+assert.ok(talk.hasTalk && talk.hasGesture && talk.nods > 0.05, 'talking should show turns, a hand gesture and a nodding listener: ' + JSON.stringify(talk));
+
+// (d) building a snow-person: scoop, carry, lift, press; every piece eases in (no popping), the hands are on the piece when it grows, the figure is finished after the last piece
+const build = await p.evaluate(() => {
+  const w = window.__mw.world, th = w.theme, f = th.props.folk[0], sm = f.sm, THREE = window.__mw.THREE, out = { jumps: 0, maxStep: 0, handFar: 0, stages: [] }, RAD = [0.21, 0.15, 0.11, 0.04, 0.12, 0.12];
+  sm.melt(); for (let i = 0; i < 400; i++) sm.update(0.1); f.by = null;
+  for (const c of w.characters) { c.brain.endTask?.(); c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
+  const ch = w.characters.find((c) => c.name === 'Mara'); ch.hidden = false; ch.root.visible = true; ch.brain.hiddenKind = null; ch.brain.state = 'idle'; ch.brain.timer = 0.1; ch.brain.frozen = true; ch.root.position.set(f.x + 3.2, 0.05, f.z + 3.0);
+  const pos = (o) => o.getWorldPosition(new THREE.Vector3()); const prev = new Map(); let last = 0;
+  for (let t = 0; t < 20 * 150 && sm.stage < 6; t++) {
+    if (ch.brain.state === 'idle' && !ch.brain.task) { const id = ch.brain.forceNext || 'snowScoop'; ch.brain.forceNext = null; ch.brain.begin(th.tasks.find((t) => t.id === id)); }   // (a frozen brain starts nothing by itself: the test starts each step the way the village would)
+    w.update(0.05);
+    for (const pt of sm.parts) { const s = pt.mesh.scale.x, p0 = prev.get(pt); if (p0 !== undefined) { const d = Math.abs(s - p0); out.maxStep = Math.max(out.maxStep, d); if (d > 0.14) out.jumps++; } prev.set(pt, s); }
+    if (ch.brain.task?.id === 'snowPlace' && ch.brain.st.t > 0.9 && ch.brain.st.t < 1.2 && ch.brain.st.target) { const T = ch.brain.st.target, hs = [pos(ch.bones.handL), pos(ch.bones.handR)].map((h) => h.distanceTo(T)); out.handFar = Math.max(out.handFar, Math.min(...hs) - RAD[ch.brain.st.stage]); }
+    if (sm.stage !== last) { last = sm.stage; out.stages.push([sm.stage, +w.t.toFixed(0)]); }
+  }
+  out.final = sm.stage; return out;
+});
+console.log('build', JSON.stringify(build));
+assert.equal(build.final, 6, 'the snow-person should get finished by hand, piece by piece: ' + JSON.stringify(build.stages));
+assert.equal(build.jumps, 0, `pieces must ease in, not pop (biggest single-frame change ${build.maxStep.toFixed(2)})`);
+assert.ok(build.maxStep < 0.14, 'smooth growth: ' + build.maxStep);
+assert.ok(build.handFar < 0.4, `the hands should be on the figure when a piece goes on (nearest hand ${build.handFar.toFixed(2)} m from its surface)`);
 
 assert.equal(errs.length, 0, 'page errors: ' + errs.slice(0, 3).join(' | '));
 await b.close();

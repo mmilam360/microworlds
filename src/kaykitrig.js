@@ -412,7 +412,7 @@ export class KayKitCharacter extends Character {
     }
     if (!this.cur) { next.reset().play(); next.time = Math.random() * next.getClip().duration; this.cur = name; return; }
     next.reset().fadeIn(fade).play();
-    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; next.setLoop(2200, Infinity); }
+    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; next.setLoop(THREE.LoopRepeat, Infinity); }   // (2200 is LoopOnce: after one pass the action disabled itself and the body dropped to the bind pose - the T-pose)
     this.actions.get(this.cur)?.fadeOut(fade);
     this.cur = name;
   }

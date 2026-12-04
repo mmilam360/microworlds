@@ -52,7 +52,7 @@ export function makePairTask({ id, weight, dur, gap = 1.1, pose = 'idle', perfor
   const leader = {
     ...shared, id, weight,
     waypoints(c, w, ch, br) {
-      const p = partnerPick ? partnerPick(ch, w, br) : findPartner(w, ch, { kidOnly: partnerFilter === 'kid' });
+      const p = partnerPick ? partnerPick(ch, w, br) : findPartner(w, ch, { kidOnly: partnerFilter === 'kid', maxDist: w.theme.pairReach ?? 10 });
       if (!p || p === ch) return null;
       const A = ch.root.position, B = p.root.position;
       const mid = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 };
@@ -79,13 +79,19 @@ const chat = makePairTask({
   enter(ch, w, br) { br.st.turn = rnd(1.4, 2.6); br.st.speaker = Math.random() < 0.5; },
   perform(dt, ch, other, w, br, leader) {
     // the pair shares the leader's turn clock so only one talks at a time
-    const lb = leader ? br : other.brain;
-    if (leader) { lb.st.turn -= dt; if (lb.st.turn <= 0) { lb.st.turn = rnd(1.6, 3.2); lb.st.speaker = !lb.st.speaker; if (Math.random() < 0.45) (lb.st.speaker ? ch : other).say(pick(['?', '!', 'heart', 'star']), 1.2); } }
+    const lb = leader ? br : other.brain, len = w.theme.chatLen;
+    if (leader && len && !lb.st.lenSet) { lb.st.lenSet = true; lb.timer = rnd(len[0], len[1]); other.brain.timer = lb.timer + 0.5; }       // a town stops and talks: the conversation is as long as it is
+    if (leader) { lb.st.turn -= dt; if (lb.st.turn <= 0) { lb.st.turn = len ? rnd(3.2, 7.0) : rnd(1.6, 3.2); lb.st.speaker = !lb.st.speaker; lb.st.gestureAt = rnd(0.6, 2.2); if (!len && Math.random() < 0.45) (lb.st.speaker ? ch : other).say(pick(['?', '!', 'heart', 'star']), 1.2); } lb.st.gestureAt = (lb.st.gestureAt ?? 1) - dt; }
     const iSpeak = leader ? lb.st.speaker : !lb.st.speaker;
-    ch.pose = iSpeak ? 'talk' : (Math.sin(ch.t * 0.9) > 0.6 ? 'shrug' : 'idle');
-    ch.lookAtYaw(faceYaw(ch.root.position, other.root.position));
+    if (!len) { ch.pose = iSpeak ? 'talk' : (Math.sin(ch.t * 0.9) > 0.6 ? 'shrug' : 'idle'); ch.lookAtYaw(faceYaw(ch.root.position, other.root.position)); return; }
+    const face = faceYaw(ch.root.position, other.root.position), parting = lb.timer < 2.2, k = ch.t * (iSpeak ? 1.3 : 0.9);
+    // the one talking: an open hand now and then, the head moving with the thought; the one listening: still, nodding, now and then a shrug or a laugh of the shoulders
+    const gest = iSpeak ? (Math.sin(k * 1.7 + ch.name.length) > 0.55 ? 'shrug' : 'talk') : (Math.sin(k * 0.8 + 2) > 0.93 ? 'shrug' : 'idle');
+    ch.pose = parting ? 'bow' : gest;
+    ch.lookAtYaw(face + (iSpeak ? Math.sin(ch.t * 0.9) * 0.2 : Math.sin(ch.t * 0.4) * 0.07));
+    ch.lookPitch = iSpeak ? 0.04 + Math.sin(ch.t * 1.5) * 0.05 : 0.05 + Math.max(0, Math.sin(ch.t * 2.6 + ch.name.length)) * 0.12;      // listeners nod
   },
-  exit(ch) { ch.lookAtYaw(null); },
+  exit(ch) { ch.lookAtYaw(null); ch.lookPitch = 0; },
 });
 
 // ---- tasks every theme has ----------------------------------------------------------

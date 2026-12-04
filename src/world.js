@@ -154,7 +154,7 @@ export class World {
 
   // ---------------------------------------------------------------- world queries used by Brain
   groundY(x, z) { return this.theme.groundY(x, z); }
-  resolve(p, rad = 0.16) {
+  resolve(p, rad = 0.16, to = null) {
     const b = this.theme.bounds;
     // walkways run off the slab edge to beyond the frame: inside one, only the cross-axis is constrained
     let lane = null;
@@ -162,6 +162,7 @@ export class World {
     if (lane) { if (lane.axis === 'x') p.z = clamp(p.z, lane.z0 + rad, lane.z1 - rad); else p.x = clamp(p.x, lane.x0 + rad, lane.x1 - rad); }
     else { p.x = clamp(p.x, b.minX + rad, b.maxX - rad); p.z = clamp(p.z, b.minZ + rad, b.maxZ - rad); }
     for (const o of this.obstacles) {
+      if (o.soft && ((to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.3) || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // furniture people sit on: not a wall to the one sitting down or getting up
       if (o.type === 'circle') {
         let dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz); const m = o.r + rad;
         if (d < m) { if (d < 1e-4) { dx = 1; dz = 0; d = 1; } p.x = o.x + (dx / d) * m; p.z = o.z + (dz / d) * m; }

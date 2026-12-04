@@ -13,6 +13,8 @@ import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from
 import { faceYaw } from './brain.js';
 import { makeSetPieces } from './setpieces.js';
 import { makeProjects } from './projects.js';
+import { makeSnowBuilding } from './snowbuild.js';
+import { makeTownLife } from './townlife.js';
 import LIBRARY from './activities-data.js';
 import { compileActivity, PROPS } from './activities.js';
 import { rbox, cyl, ball, rnd, pick, clamp, glowSprite } from './shapes.js';
@@ -192,6 +194,17 @@ export function buildVictorian(world) {
   const spots = { home: [home], fireStand, fireSeat: S.fireSeat || [], clockLook, parkBench: S.parkBench || [], skateBench: S.skateBench || [], iceFish: S.iceFish || [], pondEdge: S.pondEdge || [],
     tree: S.tree || [], birdFeeder: S.birdFeeder || [], stall: S.stall || [], well: S.well || [], snowman: S.snowman || [], sledSpot: S.sledSpot || [] };
 
+  // every bench is three soft circles along its length (found from its seats): walked around, but never blocking the seats themselves
+  for (const kind of ['fireSeat', 'parkBench', 'skateBench']) {
+    const seats = spots[kind], used = new Set();
+    for (let i = 0; i < seats.length; i++) {
+      if (used.has(i)) continue; let j = -1, best = 1.2;
+      for (let k = i + 1; k < seats.length; k++) { const d = Math.hypot(seats[i].x - seats[k].x, seats[i].z - seats[k].z); if (!used.has(k) && d < best) { best = d; j = k; } }
+      const a = seats[i], b = j >= 0 ? seats[j] : a; used.add(i); used.add(j);
+      const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, dx = j >= 0 ? (b.x - a.x) / best : 1, dz = j >= 0 ? (b.z - a.z) / best : 0;
+      for (const k of [-0.6, 0, 0.6]) obstacles.push({ type: 'circle', x: cx + dx * k, z: cz + dz * k, r: 0.36, soft: true });
+    }
+  }
   const P = layout.pond, pondAt = { x: P.x, z: -P.y }, onIce = (x, z) => ((x - pondAt.x) / (P.rx + 0.15)) ** 2 + ((z - pondAt.z) / (P.ry + 0.15)) ** 2 < 1;
   const pois = [...fireStand.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...clockLook.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...spots.pondEdge, ...spots.stall, ...spots.well, ...spots.tree,
     ...house.map((d) => { const p = stepOut(d, 0.8); return { x: p.x, z: p.z, yaw: outward(d) }; }),
@@ -211,27 +224,8 @@ export function buildVictorian(world) {
   const fireCrowd = (me) => (world.characters.filter((o) => o !== me && !o.hidden && AT_FIRE.has(o.brain.task?.id)).length >= 5 ? 0.1 : 1);
   const setpieces = makeSetPieces({ world, group, obstacles, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry }, benchAt: null, fireAt: { x: FP.x, z: FP.z }, shed, trail: () => {}, fireCrowd });
 
-  const folk = spots.snowman.map((s) => { const sm = makeSnowman(); sm.group.position.set(s.x, STREET_Y, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(1.45); sm.group.visible = false; group.add(sm.group); sm.set(0); updaters.push(sm.update);
-    return { sm, x: s.x, z: s.z, ob: null, doneAt: 0 }; });
-  folk.forEach((f, i) => { const sv = VIC.folk[i]; if (sv && sv.p >= 1 && Date.now() - sv.t < 36 * 3600 * 1000) { f.sm.group.visible = true; f.sm.set(1); f.doneAt = world.t; f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.74 }; obstacles.push(f.ob); } });
-  const saveFolk = () => { folk.forEach((f, i) => { VIC.folk[i] = { p: f.sm.progress >= 1 ? 1 : 0, t: Date.now() }; }); dir.dirty = true; };
-  const snowmanTask = {
-    id: 'snowman', pose: 'crouch', dur: [14, 24], outdoor: true, micro: false,
-    weight: (c) => (c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn && folk.some((f) => f.sm.progress < 1) ? (c.kid ? 3.4 : 1.4) : 0),
-    waypoints: (c, w, ch, br) => {
-      const f = folk.filter((q) => q.sm.progress < 1 && !q.by).sort((a, b) => Math.hypot(a.x - ch.x, a.z - ch.z) - Math.hypot(b.x - ch.x, b.z - ch.z))[0]; if (!f) return null;
-      f.by = ch; br.st.folk = f; const p = { x: f.x + 0.95, z: f.z + 0.85 }; return [{ ...p, yaw: faceYaw(p, f) }];
-    },
-    enter(ch, w, br) { const f = br.st.folk; if (!f) { br.endTask(); return; } f.sm.group.visible = true; if (!f.ob) { f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.74 }; obstacles.push(f.ob); } },
-    update(dt, ch, w, br) {
-      const f = br.st.folk; if (!f) return;
-      f.sm.set(f.sm.progress + dt * 0.06); ch.lookAtYaw(faceYaw(ch.root.position, f));
-      if (f.sm.progress >= 1 && !br.st.done) { br.st.done = true; f.doneAt = world.t; saveFolk(); ch.pose = 'cheer'; ch.say('star', 2); br.timer = Math.min(br.timer ?? 9, 2.2); }
-    },
-    exit(ch, w, br) { if (br.st.folk) br.st.folk.by = null; },
-  };
-  // a finished snow-person stays for a while, then the sun (and the next game) takes it
-  updaters.push(() => { for (const f of folk) if (f.sm.progress >= 1 && world.t - f.doneAt > 420 && !f.by) { f.sm.set(0); f.sm.group.visible = false; saveFolk(); if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } } });
+  const snow = makeSnowBuilding({ world, group, obstacles, updaters, sites: spots.snowman, streetY: STREET_Y, saved: VIC.folk, save: (arr) => { VIC.folk = arr; dir.dirty = true; } });
+  const folk = snow.folk;
 
   // ------------------------------------------------------------------ over several days the village raises a greenhouse, then a gazebo, on open ground in the front meadow
   const keepOpen = [{ x: 0, z: 6, r: 9 }, { x: 0, z: -20, r: 5 }, ...spots.snowman.map((s) => ({ x: s.x, z: s.z, r: 3.2 })), ...spots.sledSpot.map((s) => ({ x: s.x, z: s.z, r: 2.6 })), { x: -15, z: 10.5, r: 3.4 }, { x: 14, z: 8.5, r: 3 }, { x: 0.5, z: -6, r: 5 }];
@@ -285,6 +279,10 @@ export function buildVictorian(world) {
         if (a && other && !br.st.met && br.st.t > 6 && other.brain.task?.id === 'benchTalk' && Math.hypot(other.x - ch.x, other.z - ch.z) < 2.6) { br.st.met = true; noteMeeting(a, today()); dir.dirty = true; ch.say('heart', 1.6); } } },
   ];
 
+  // ------------------------------------------------------------------ errands with a purpose (visits, market runs, a walk up the street and away)
+  const doorList = house.map((d) => { const p = stepOut(d, 0.95); return { x: p.x, z: p.z, yaw: outward(d) }; });
+  const townLife = makeTownLife({ world, doors: doorList, ownDoor: doorList[house.indexOf(homeDoor)], stalls: spots.stall, gates, bounds: BOUNDS });
+
   // ------------------------------------------------------------------ tasks
   const mug = () => { const g = new THREE.Group(); g.add(cyl(0.055, 0.05, 0.1, '#fffaf0', 12)); g.position.set(0, -0.02, 0.07); return g; };
   const bookItem = () => PROPS.storyBook(THREE, { cyl, rbox });
@@ -335,7 +333,8 @@ export function buildVictorian(world) {
     { id: 'sled', spot: 'sledSpot', pose: 'sit', dur: [10, 18], outdoor: true, weight: (c) => (c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn ? (c.kid ? 2.4 : 0.8) : 0), exit(ch) { ch.say('star', 1.2); } },
     { id: 'wellChat', spot: 'well', pose: 'idle', dur: [6, 12], outdoor: true, weight: (c) => (c.daylight > 0.25 && c.pI < 0.7 && !c.ch.skatesOn ? 0.9 : 0) },
     { id: 'decorate', spot: 'tree', pose: 'decorate', dur: [8, 15], weight: (c) => (c.daylight > 0.25 && c.pI < 0.85 && !c.ch.skatesOn ? 2.0 : 0) },
-    snowmanTask,
+    ...snow.tasks,
+    ...townLife.tasks,
     { id: 'dance', pose: 'dance', dur: [4, 8], outdoor: true, weight: (c) => (c.kid ? 2.2 : 0.5) + (c.audience === 'kid' ? 2 : 0) + c.lively * 6,
       waypoints: (c, w) => { for (let i = 0; i < 12; i++) { const a = rnd(0, 6.28), r = rnd(3.2, 5.2), p = { x: FP.x + Math.cos(a) * r, z: FP.z + Math.sin(a) * r }; if (w.free(p)) return [p]; } return null; } },
     snowball.leader,
@@ -353,6 +352,11 @@ export function buildVictorian(world) {
 
   // ------------------------------------------------------------------ rituals on the wall clock: habits that belong to a time of day or a day of the week
   const rightNow = () => world.director.nowFn();
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (t.id === 'wander') tasks[i] = { ...t, weight: () => 0.3 };                                    // a stroll is the exception: people go somewhere
+    if (t.id === 'chat') { const w0 = t.weight; tasks[i] = { ...t, weight: (c, ...r) => w0(c, ...r) * 2.6 }; }   // ...and stop to talk
+  }
   for (const t of tasks) { if (typeof t.weight !== 'function') continue; const w0 = t.weight; t.weight = function (c, ...rest) { const base = w0.call(t, c, ...rest); return base > 0 ? base * ritualMul(c.ch.name, c.ch.kid, t.id, rightNow()) : base; }; }
 
   // ------------------------------------------------------------------ the time of day: which plate shows
@@ -398,7 +402,7 @@ export function buildVictorian(world) {
       { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 },
       { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
         enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } }],
-    pathfind: true, trampleAt: (x, z) => trample.at(x, z), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
+    chatLen: [26, 58], pairReach: 26, pathfind: true, trampleAt: (x, z) => trample.at(x, z), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
     splashZones: [{ x0: -3.4, x1: 3.4, z0: -62, z1: 8, y: STREET_Y + 0.02, w: 0.5 }, { x0: -12, x1: 12, z0: -16, z1: 4, y: STREET_Y + 0.02, w: 0.5 }, { x0: -30, x1: 30, z0: -50, z1: 6, y: 0.03, w: 0.3 }],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },

@@ -208,12 +208,13 @@ export class Brain {
 
   // ---- hiding: inside the home, or offstage beyond the frame ---------------------------
   enterHome(sleep) {
+    if (this.task?.id !== 'stepInside') this.visitAt = null;                                    // only a visit leaves from a neighbour's door
     const ch = this.ch; ch.restoreHat(); this.errand = null;
     ch.hidden = true; ch.root.visible = false; this.state = 'hidden'; this.hiddenKind = 'home'; ch.moving = false;
     this.w.theme.onEnterHome?.(ch, sleep);
   }
   exitHome() {
-    const ch = this.ch, h = this.w.theme.spots.home[0];
+    const ch = this.ch, h = this.visitAt || this.w.theme.spots.home[0]; this.visitAt = null;      // a neighbour's door if that is where they went in
     ch.hidden = false; ch.root.visible = true;
     // the first free spot on the porch, then a ring around it: however many come out at once, nobody appears inside anyone
     const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1], [0.8, 1.9], [-0.8, 1.9], [2.2, 0.4], [-2.2, 0.4], [1.9, 1.9], [-1.9, 1.9], [0, 2.6]];
@@ -298,6 +299,7 @@ export class Brain {
     let px = 0, pz = 0;
     for (const o of w.obstacles) {
       let ox, oz, d, m;
+      if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 1.3 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going
       if (o.type === 'circle') {
         ox = p.x - o.x; oz = p.z - o.z; d = Math.hypot(ox, oz); m = o.r + 0.5;
       } else {
@@ -351,7 +353,7 @@ export class Brain {
       const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.82;
       if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
     }
-    w.resolve(p, 0.2);
+    w.resolve(p, 0.2, { x: tx, z: tz });
     ch.moving = true;
     return Math.hypot(tx - p.x, tz - p.z);
   }

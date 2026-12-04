@@ -14,7 +14,7 @@ const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-un
 const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push(m.text().slice(0, 200)); });
 await p.goto(URL, { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 120000 });
+await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 120000 });
 
 // ---- 1. it built, and the camera is the fixed window
 const boot = await p.evaluate(() => { const w = window.__mw.world; w._camera(); return { id: w.theme.id, cam: [w.camera.position.x, w.camera.position.y, w.camera.position.z], q: w.camera.quaternion.toArray(), fov: w.camera.fov }; });

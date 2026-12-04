@@ -16,6 +16,7 @@ import { makeProjects } from './projects.js';
 import LIBRARY from './activities-data.js';
 import { compileActivity, PROPS } from './activities.js';
 import { rbox, cyl, ball, rnd, pick, clamp, glowSprite } from './shapes.js';
+import { CAST } from './characters.js';
 
 export const STREET_Y = 0.05;                                        // the cobbles stand 5 cm above the (flat) snow: people walk on top of them
 export const PLATE_CAM = { pos: [0, 17, 56], target: [0, 3.62, -10], frameW: 62.53, frameH: 35.17 };   // engine coordinates; matches the Blender camera + shift lens
@@ -305,7 +306,12 @@ export function buildVictorian(world) {
     Rudi: O('#6a5a46', '#5a4c3a', '#3a3f55', '#b04a52', 'beanie', '#c9833a', '#f1e6c9'), Bram: O('#5b4a7f', '#4d3f6d', '#3a3f55', '#d9b04a', 'top', '#2b2b36', '#c9833a'),
     Otto: O('#7f5a2f', '#6d4c27', '#3a3f55', '#c8d6e6', 'top', '#3a2c28', '#e8c05a'), Vera: O('#7a3f6a', '#6a345b', '#3a3f55', '#f1d98a', 'beanie', '#e8c05a', '#fff6e0'),
     Milo: O('#3f7f9a', '#356f87', '#4b3f38', '#f0c64a', 'beanie', '#d9453f', '#fff6e0'), Ivy: O('#c9833a', '#b5732f', '#3a3f55', '#4a7f5f', 'beanie', '#4a7f5f', '#fff6e0'),
+    Hugo: O('#6a4a35', '#5a3f2d', '#3a3f55', '#e8d0a0', 'top', '#3a2c28', '#c9833a'), Elsie: O('#b5527a', '#a24468', '#3a3f55', '#f1e6c9', 'beanie', '#6a4aa0', '#fff6e0'), Tilly: O('#4f8fc0', '#3f7aa8', '#4b3f38', '#f0c64a', 'beanie', '#d9453f', '#fff6e0'),
+    Wren: O('#4a8a5a', '#3f764d', '#3a3f55', '#d9b04a', 'beanie', '#e8c05a', '#fff6e0'), Fenn: O('#8a6a3a', '#755830', '#3a3f55', '#c8d6e6', 'top', '#2b2b36', '#e8c05a'), Dot: O('#a85a9a', '#934b85', '#4b3f38', '#f1d98a', 'beanie', '#f1c3d6', '#fff6e0'),
   };
+  const cast = [...CAST,
+    { name: 'Hugo', kid: false, skin: '#e0a878', hair: '#2a1d14', hairStyle: 'short' }, { name: 'Elsie', kid: false, skin: '#f3cfae', hair: '#8a5a2a', hairStyle: 'bun' }, { name: 'Tilly', kid: true, skin: '#f2c8a0', hair: '#4a2a1a', hairStyle: 'long' },
+    { name: 'Wren', kid: false, skin: '#a8714a', hair: '#1a1410', hairStyle: 'short' }, { name: 'Fenn', kid: false, skin: '#e8b890', hair: '#9a9a9f', hairStyle: 'short' }, { name: 'Dot', kid: true, skin: '#f0c4a0', hair: '#6a3a1a', hairStyle: 'bun' }];
 
   return {
     id: 'victorian', name: 'Victorian town', group, obstacles, spots, gates, walkways, arriveTask, pois, tasks,
@@ -322,7 +328,7 @@ export function buildVictorian(world) {
     props: { fire, home, clock, setpieces, folk, shed, projects }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
     onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
-    stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',
+    cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 8, charScale: 0.92, toneMapping: 'none',
     fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 2.2, rainW: 2.6, rainL: 1.5 }, noClouds: true, wallBg: '#0a1148',
     outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 1.9,       // a fine dark line: the plate behind is rich enough that a pale rim only reads as a sticker edge
     sunPos: () => [-26, 38, 14], sunTarget: [0, 0, -22], shadowExtent: 42, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },

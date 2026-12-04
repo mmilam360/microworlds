@@ -9,7 +9,7 @@ const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_ABORTED/.test(m.text())) errs.push(m.text().slice(0, 160)); });
 const bad = []; p.on('response', (r) => { if (r.status() >= 400 && !/favicon/.test(r.url())) bad.push(r.status() + ' ' + r.url().slice(-60)); });
 await p.goto(URL, { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 90000 });
 await p.waitForTimeout(2500);
 const r = await p.evaluate(() => { const w = window.__mw.world, c = w.camera; w._camera(); const px = w.renderer.domElement; return { chars: w.characters.length, cabins: !!w.theme.props.cabin, cam: [c.position.x, c.position.y, c.position.z].map((v) => +v.toFixed(3)), hidden: w.characters.filter((x) => x.hidden).length, t: +w.t.toFixed(1), w: px.width, h: px.height }; });
 const png = await p.screenshot(); await b.close();
@@ -20,7 +20,7 @@ const stat = JSON.parse(execFileSync('python3', ['-I', '-c', "import json;from P
 console.log(JSON.stringify({ ...r, ...stat, errs: errs.slice(0, 3), bad: bad.slice(0, 3) }));
 assert.equal(errs.length, 0, 'page errors: ' + errs.join(' | '));
 assert.equal(bad.length, 0, 'failed requests: ' + bad.join(' | '));
-assert.ok((THEME === 'victorian' || r.cabins) && r.chars === 12, 'the world did not build');
+assert.ok((THEME === 'victorian' || r.cabins) && r.chars >= 12, 'the world did not build');
 if (THEME === 'victorian') assert.deepEqual(r.cam, [0, 17, 56], 'the camera is not the plate window: ' + r.cam);
 else assert.ok(r.cam[1] > 30 && r.cam[2] > 60, 'the camera is not the fixed window: ' + r.cam);
 assert.ok(stat.std > 18, `the picture is blank-ish (std ${stat.std})`);

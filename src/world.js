@@ -135,7 +135,7 @@ export class World {
     this.container.style.background = this.theme.wallBg || '';
     this.resize();
     const owl = pick(CAST.filter((c) => !c.kid)).name;
-    for (const spec of CAST) {
+    for (const spec of (this.theme.cast || CAST)) {                               // a wide town can have a bigger population than the box
       const outfit = this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]);
       const ch = (this.rigMode === 'kaykit' && kaykitReady(spec.name))
         ? new KayKitCharacter(spec, outfit)

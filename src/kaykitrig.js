@@ -31,6 +31,9 @@ export const KAYKIT_CAST = {
   Rudi: { model: 'Barbarian', tint: 0xffd0b0 }, Bram: { model: 'Mage', tint: 0xd9ffd9 },
   Otto: { model: 'Knight', tint: 0xe8e2cf }, Vera: { model: 'Rogue', tint: 0xf0d6ff },
   Milo: { model: 'Rogue_Hooded', tint: 0xd6ecff }, Ivy: { model: 'Rogue', tint: 0xffe8c9 },
+  // the town's extra villagers (src/victorian.js)
+  Hugo: { model: 'Barbarian', tint: 0xf0e0cc }, Elsie: { model: 'Mage', tint: 0xffd6e8 }, Tilly: { model: 'Rogue', tint: 0xd8f0ff },
+  Wren: { model: 'Knight', tint: 0xe2ffe0 }, Fenn: { model: 'Rogue_Hooded', tint: 0xffe9d0 }, Dot: { model: 'Mage', tint: 0xe6e0ff },
 };
 
 const REGISTRY = new Map(); // model -> { scene, clips, height, stride }

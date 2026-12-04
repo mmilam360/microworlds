@@ -20,7 +20,7 @@ await p.route('**/api.open-meteo.com/**', (r) => r.fulfill({ contentType: 'appli
 await p.route('**/wttr.in/**', (r) => r.abort());
 await p.route('**/get.geojs.io/**', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ latitude: '41.4993', longitude: '-81.6944', city: 'Cleveland' }) }));
 await p.goto(BASE + '?theme=victorian&sensors=0', { waitUntil: 'load' });              // live weather ON (no live=0)
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 120000 });
+await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 120000 });
 await p.waitForFunction(() => window.__mw.live?.data?.weather, null, { timeout: 30000 });
 
 const sim = (sec) => p.evaluate((s) => { const w = window.__mw.world; w.setTimeMode('day'); const up = w.update.bind(w); for (let i = 0; i < Math.round(s / 0.05); i++) up(0.05); return null; }, sec);

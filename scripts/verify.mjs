@@ -16,9 +16,9 @@ if (probe.stdout.trim() !== '200') { console.error('VERIFY_RED: the local server
 
 const UNIT = ['--test', '--test-reporter=tap', ...fs.readdirSync(path.join(root, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => `tests/${f}`)];   // explicit files: works on every Node
 const SUITES = quick
-  ? [['unit', 'node', UNIT], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']], ['smoke', 'node', ['qa/smoke.mjs']]]
-  : [['unit', 'node', UNIT], ['layout', 'node', ['qa/layout.mjs']], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']],
-     ['victorian', 'node', ['qa/victorian.mjs']], ['weather-live', 'node', ['qa/weather-live.mjs']], ['feedback', 'node', ['qa/feedback.mjs']], ['smoke', 'node', ['qa/smoke.mjs']], ['behaviors', 'node', ['qa/behaviors.mjs']], ['gates', 'node', ['qa/gates.mjs']],
+  ? [['unit', 'node', UNIT], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']], ['kiosk', 'node', ['qa/kiosk.mjs']], ['smoke', 'node', ['qa/smoke.mjs']]]
+  : [['unit', 'node', UNIT], ['layout', 'node', ['qa/layout.mjs']], ['boot', 'node', ['qa/boot.mjs']], ['camera-lock', 'node', ['qa/camera-lock.mjs']], ['kiosk', 'node', ['qa/kiosk.mjs']], ['rollover', 'node', ['qa/rollover.mjs']],
+     ['victorian', 'node', ['qa/victorian.mjs']], ['living2', 'node', ['qa/living2.mjs']], ['weather-live', 'node', ['qa/weather-live.mjs']], ['feedback', 'node', ['qa/feedback.mjs']], ['smoke', 'node', ['qa/smoke.mjs']], ['behaviors', 'node', ['qa/behaviors.mjs']], ['gates', 'node', ['qa/gates.mjs']],
      ['environment', 'node', ['qa/environment.mjs']], ['village', 'node', ['qa/village.mjs']], ['look-check', 'node', ['qa/look-check.mjs']], ['legibility', 'node', ['qa/legibility.mjs']], ['stage', 'node', ['qa/stage.mjs']], ['motion', 'node', ['qa/motion.mjs']], ['projects', 'node', ['qa/projects.mjs']], ['reach', 'node', ['qa/reach.mjs']], ['handwork', 'node', ['qa/handwork.mjs']], ['sound', 'node', ['qa/sound.mjs']], ['visual', 'node', ['qa/visual.mjs']],
      ...(fs.existsSync(path.join(root, 'qa/extra.list')) ? fs.readFileSync(path.join(root, 'qa/extra.list'), 'utf8').split('\n').filter(Boolean).map((n) => [n, 'node', [`qa/${n}.mjs`]]) : [])];
 

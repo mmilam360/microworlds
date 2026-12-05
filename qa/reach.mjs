@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 640, height: 360 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-await p.goto((process.env.MW_URL || 'http://127.0.0.1:5173/') + '?sensors=0&live=0&post=0', { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+await p.goto((process.env.MW_URL || 'http://127.0.0.1:5173/') + '?sensors=0&live=0&post=0', { waitUntil: 'load' }); // post=0: pure two-bone IK math, no rendering
+await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18, null, { timeout: 120000 });
 const r = await p.evaluate(async () => {
   const THREE = await import('three');
   const w = window.__mw.world, up = w.update.bind(w); w.update = () => {}; w.render = () => {};
@@ -21,7 +21,7 @@ const r = await p.evaluate(async () => {
   const step = (n, f) => { for (let i = 0; i < n; i++) { f?.(); ch.update(0.05); } };
   const hands = () => ({ L: pos(ch.bones.handL), R: pos(ch.bones.handR) });
   const finite = () => { let ok = true; ch.model.traverse((o) => { if (o.isBone && !Number.isFinite(o.quaternion.x + o.quaternion.y + o.quaternion.z + o.quaternion.w)) ok = false; }); return ok; };
-  const out = {};
+  const out = { theme: w.themeId };
   step(20);
   const sh = pos(ch.bones.armL), arm = sh.distanceTo(pos(ch.bones.foreL)) + pos(ch.bones.foreL).distanceTo(pos(ch.bones.handL)); out.arm = +arm.toFixed(3);   // full arm length
   // 1) reachable: in front of the chest, a hand-span either side
@@ -48,6 +48,7 @@ const r = await p.evaluate(async () => {
   return out;
 });
 console.log(JSON.stringify(r));
+assert.equal(r.theme, 'victorian');
 assert.ok(r.finite1 && r.finite2 && r.finite4, 'bones went non-finite');
 assert.ok(r.reach.every((d) => d < 0.06), 'a hand missed a reachable target by more than 6 cm: ' + JSON.stringify(r.reach));
 assert.ok(r.movedFromFree > 0.1, 'the hands never moved off the authored pose: ' + r.movedFromFree);

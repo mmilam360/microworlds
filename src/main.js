@@ -25,9 +25,9 @@ if (RIG === 'kaykit') {
   try { const { preloadRigs } = await import('./kenneyrig.js'); await preloadRigs(); world.rigMode = 'kenney'; }
   catch (e) { console.warn('[microworlds] animated rig unavailable, using the built-in bodies:', e); }
 }
-// The Victorian town is what the world looks like. Automated browsers (webdriver) keep getting the old box unless they ask for the
-// town by name: its test battery is the long-standing one, and the town has its own suite (qa/victorian.mjs).
-let THEME = params.get('theme') || (navigator.webdriver ? 'winterbox' : 'victorian');
+// Everyone — real visitors and automated QA alike — gets the Victorian town by default.
+// ?theme=winterbox stays available only as an explicit opt-in until Stage 4 deletes legacy themes.
+let THEME = params.get('theme') || 'victorian';
 // if the plate files cannot be fetched (a flaky connection at boot), the old box is the fallback: the wall must never be blank
 if (THEME === 'victorian') { try { const { preloadVictorian } = await import('./victorian.js'); await preloadVictorian(); } catch (e) { console.warn('victorian plate unavailable, using the box', e); THEME = 'winterbox'; } }
 world.setTheme(THEME);
@@ -40,6 +40,7 @@ const events = []; let dev = null;
 function log(msg, detail = '') { events.push({ t: Date.now(), msg, detail }); if (events.length > 200) events.shift(); console.debug('[mw]', msg, detail); dev?.log(msg, detail); }
 world.onEvent = (e) => {
   if (e.type === 'theme') document.body.classList.toggle('box3d', !!world.theme.view);
+  if (e.type === 'dayRoll' && live.loc) { const st = sunTimes(live.loc.lat, live.loc.lon); if (st) world.setLiveSun(st); log('New day', `${e.dayKey} (day ${e.days}, ${e.mood})`); }
   if (e.type === 'quake') log('Heavy thump');
   else if (e.type === 'gust') log('Gust', `${e.dir > 0 ? 'blowing right' : 'blowing left'}, force ${e.level.toFixed(2)}`);
   else if (e.type === 'lightning') log('Lightning');
@@ -100,19 +101,45 @@ sensors.on('lightStep', (e) => { log('Light switched', `${e.dir > 0 ? 'on' : 'of
 sensors.on('presence', (p) => { log('Presence', p.present ? `someone is here (${p.people})` : 'nobody'); world.setViewer({ present: p.present, people: p.people }); });
 sensors.on('audience', (a) => { log('Audience', a.value); world.setViewer({ audience: a.value }); });
 
-async function enableCamera() { try { await sensors.startCamera({ vision: true }); log('Camera', 'started'); return true; } catch (e) { log('Camera unavailable', e.message || e.name); return false; } }
-async function enableMic() { try { await sensors.startMic(); log('Microphone', 'started'); return true; } catch (e) { log('Microphone unavailable', e.message || e.name); return false; } }
+const isPermissionDenied = (e) => !!e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError' || /denied|not allowed/i.test(String(e.message || '')));
+let camPending = null, micPending = null;
+async function enableCamera({ manual = false } = {}) {
+  if (!manual && sensors.state.cameraDenied) return false;
+  if (manual) sensors.state.cameraDenied = false;
+  if (camPending) return camPending;
+  camPending = (async () => {
+    try { await sensors.startCamera({ vision: true }); sensors.state.cameraDenied = false; log('Camera', 'started'); return true; }
+    catch (e) { if (isPermissionDenied(e)) sensors.state.cameraDenied = true; log('Camera unavailable', e.message || e.name); return false; }
+    finally { camPending = null; }
+  })();
+  return camPending;
+}
+async function enableMic({ manual = false } = {}) {
+  if (!manual && sensors.state.micDenied) return false;
+  if (manual) sensors.state.micDenied = false;
+  if (micPending) return micPending;
+  micPending = (async () => {
+    try { await sensors.startMic(); sensors.state.micDenied = false; log('Microphone', 'started'); return true; }
+    catch (e) { if (isPermissionDenied(e)) sensors.state.micDenied = true; log('Microphone unavailable', e.message || e.name); return false; }
+    finally { micPending = null; }
+  })();
+  return micPending;
+}
 
 // ------------------------------------------------------------------ start by itself
 const audioState = () => sensors.audioCtx?.state || 'none';
 // Browsers will not run audio until the page has had one user gesture. The first touch/click/key anywhere arms it silently;
 // a kiosk Chrome launched with --autoplay-policy=no-user-gesture-required never needs this.
 const arm = () => {
-  sensors.primeAudio();
-  const retry = [];
-  if (SENSORS && !sensors.state.camera) retry.push(enableCamera());
-  if (SENSORS && !sensors.state.mic) retry.push(enableMic());
-  Promise.allSettled(retry).then(() => { if (audioState() === 'running') for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) removeEventListener(ev, arm); });
+  const pending = [sensors.primeAudio()];
+  if (SENSORS && !sensors.state.camera && !sensors.state.cameraDenied) pending.push(enableCamera());
+  if (SENSORS && !sensors.state.mic && !sensors.state.micDenied) pending.push(enableMic());
+  Promise.allSettled(pending).then(() => {
+    const sensorsSettled = !SENSORS || ((sensors.state.camera || sensors.state.cameraDenied) && (sensors.state.mic || sensors.state.micDenied));
+    const needAudio = SOUND || sensors.state.mic;
+    const soundSettled = !needAudio || !sensors.audioCtx || audioState() === 'running';
+    if (soundSettled && sensorsSettled) for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) removeEventListener(ev, arm);
+  });
 };
 for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListener(ev, arm, { passive: true });
 (async function boot() {
@@ -121,31 +148,96 @@ for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListen
   if (SENSORS) await Promise.allSettled([enableCamera(), enableMic()]);
   await setWeatherMode(LIVE ? 'live' : 'clear').catch((e) => log('Weather', e.message));
 })();
-navigator.wakeLock?.request?.('screen').catch(() => {}); // a wall frame should never go to sleep
+
+// ------------------------------------------------------------------ kiosk resilience: wake lock, hidden-tab pause, pagehide flush
+const kiosk = { wakeRequests: 0, wakeActive: false, sensorTicksWhileHidden: 0, catchups: 0, lastCatchupSec: 0, sensorLoopRunning: false, rafRunning: false };
+let wakeSentinel = null, wakePending = false, wakeRetryTimer = null;
+async function requestWakeLock() {
+  if (document.hidden || wakeSentinel || wakePending || !navigator.wakeLock?.request) return;
+  wakePending = true;
+  try {
+    kiosk.wakeRequests++;
+    const s = await navigator.wakeLock.request('screen');
+    wakeSentinel = s; kiosk.wakeActive = true;
+    s.addEventListener?.('release', () => {
+      if (wakeSentinel === s) { wakeSentinel = null; kiosk.wakeActive = false; }
+      if (!document.hidden) { clearTimeout(wakeRetryTimer); wakeRetryTimer = setTimeout(() => { requestWakeLock(); }, 250); }
+    }, { once: true });
+  } catch { kiosk.wakeActive = false; }
+  finally { wakePending = false; }
+}
+requestWakeLock();
 
 if (DEV) {
   const { mountDevPanel } = await import('./devpanel.js');
-  dev = mountDevPanel({ world, sensors, ambient, setWeatherMode, enableCamera, enableMic, log, audioContextState: audioState });
+  dev = mountDevPanel({ world, sensors, ambient, setWeatherMode, enableCamera: () => enableCamera({ manual: true }), enableMic: () => enableMic({ manual: true }), log, audioContextState: audioState });
 }
 
 // ------------------------------------------------------------------ main loop
-let last = performance.now();
+const MAX_RETURN_CATCHUP_S = 0.5;
+let last = performance.now(), sensorTimer = null, rafId = 0, hiddenAt = null;
 // The room is sensed on its own clock, not the render's: a slow frame never delays noticing a light switch or a bang.
-setInterval(() => sensors.tick(performance.now()), 25);
+// Both the 25 ms sensor interval and rAF pause while the page is hidden so an occluded tab burns no CPU.
+function startSensorLoop() {
+  if (sensorTimer || document.hidden) return;
+  sensorTimer = setInterval(() => {
+    if (document.hidden) { kiosk.sensorTicksWhileHidden++; return; }
+    sensors.tick(performance.now());
+  }, 25);
+  kiosk.sensorLoopRunning = true;
+}
+function stopSensorLoop() {
+  if (!sensorTimer) return;
+  clearInterval(sensorTimer); sensorTimer = null; kiosk.sensorLoopRunning = false;
+}
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now; // a long stall (hidden tab) must not teleport anyone
+  rafId = 0;
+  if (document.hidden) { kiosk.rafRunning = false; return; }
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now; // a long stall (hidden tab) must not teleport anyone
   // The picture NEVER changes perspective: the camera is a fixed window into the world. People in the room affect the
   // villagers (wind, noise, light, greetings) but nothing the sensors see ever steers the view.
   for (let left = dt; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));   // keep real time on a slow screen
   sound?.update(dt);
   world.render(); dev?.tick(now);
-  requestAnimationFrame(frame);
+  rafId = requestAnimationFrame(frame);
+  kiosk.rafRunning = true;
 }
-requestAnimationFrame(frame);
+function startRenderLoop() {
+  if (rafId || document.hidden) return;
+  last = performance.now();
+  rafId = requestAnimationFrame(frame);
+  kiosk.rafRunning = true;
+}
+function stopRenderLoop() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  kiosk.rafRunning = false;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    clearTimeout(wakeRetryTimer);
+    stopSensorLoop();
+    stopRenderLoop();
+    world.flushSave?.();
+  } else {
+    const awaySec = hiddenAt != null ? Math.max(0, (performance.now() - hiddenAt) / 1000) : 0;
+    hiddenAt = null;
+    const catchup = Math.min(MAX_RETURN_CATCHUP_S, awaySec);
+    if (catchup > 1e-4) {
+      for (let left = catchup; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));
+      kiosk.catchups++; kiosk.lastCatchupSec = +catchup.toFixed(3);
+    }
+    requestWakeLock();
+    startSensorLoop();
+    startRenderLoop();
+  }
+});
+window.addEventListener('pagehide', () => { world.flushSave?.(); });
+if (!document.hidden) { startSensorLoop(); startRenderLoop(); }
 
 // test / debug hook (read-only helpers for the QA harnesses; there is no way to control anyone from the page)
 window.__mw = { THREE, 
-  world, sensors, ambient, events, live, snapshot: () => world.snapshot(),
+  world, sensors, ambient, events, live, kiosk, snapshot: () => world.snapshot(),
   // deterministic fast-forward for tests (no rendering): advance(seconds) steps the sim in 50 ms ticks
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.05); i++) world.update(0.05); },
   extent() { // projected bounds of the diorama in NDC (-1..1), for framing checks

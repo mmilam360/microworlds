@@ -10,7 +10,7 @@ export class SensorHub {
     this.handlers = {};
     this.settings = { motionThreshold: 22, lightOff: 38, lightOn: 58, blowSens: 1, audienceMode: 'auto', kidFaceY: 0.62 };
     this.state = {
-      camera: false, mic: false, vision: 'off', visionError: null,
+      camera: false, mic: false, cameraDenied: false, micDenied: false, vision: 'off', visionError: null,
       presence: false, people: 0, head: { valid: false, x: 0.5, y: 0.5, size: 0 },
       motion: { energy: 0, cx: 0.5, cy: 0.5 }, lightsOn: true, brightness: 0,
       blow: 0, volume: 0, audience: 'unknown', lastGesture: null, faceBoxes: [],
@@ -38,8 +38,9 @@ export class SensorHub {
   primeAudio() {
     try {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+      if (this.audioCtx.state === 'suspended') return this.audioCtx.resume().catch(() => {});
     } catch { /* no audio on this device */ }
+    return Promise.resolve();
   }
 
   async startCamera({ vision = true } = {}) {
@@ -92,17 +93,19 @@ export class SensorHub {
     try {
       for (;;) {
         const { value: frame, done } = await reader.read(); if (done) break;
+        if (typeof document !== 'undefined' && document.hidden) { frame.close(); sum = low = n = 0; clock = null; continue; }
         const len = frame.numberOfFrames, sr = frame.sampleRate, a = 1 - Math.exp(-2 * Math.PI * 180 / sr);
         if (!buf || buf.length < len) buf = new Float32Array(len);
         try { frame.copyTo(buf, { planeIndex: 0, format: 'f32-planar' }); } catch { frame.close(); continue; }
         frame.close();
         const now = performance.now();
-        if (clock == null || now - clock > 1500) clock = now;            // anchor, or catch up after dropped audio; never runs backwards
+        if (clock == null || now - clock > 4000) clock = now;            // anchor, or catch up after a real multi-second drop; never runs backwards
         win = Math.round(sr * 0.04);
         for (let i = 0; i < len; i++) {
           const x = buf[i]; sum += x * x; lp += a * (x - lp); low += lp * lp;
           if (++n >= win) {
             clock += (n / sr) * 1000;
+            if (now - clock > 120) clock += Math.min(4, (now - clock) * 0.02); // gently slew startup/crystal drift without wiping ambient.ahist
             const rms = Math.sqrt(sum / n); this.state.level = rms; this.state.volume = Math.min(1, rms * 4);
             this.emit('audio', { t: clock, level: rms, low: sum > 0 ? low / sum : 0 });
             sum = low = n = 0;
@@ -119,6 +122,7 @@ export class SensorHub {
 
   /** Call once per animation frame. Work is internally throttled. */
   tick(now) {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const s = this.state, v = this.video;
     if (s.camera && v && v.readyState >= 2) {
       if (now - this._lastMotionAt >= 55) { this._lastMotionAt = now; this._motionStep(now); }

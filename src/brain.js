@@ -41,10 +41,14 @@ export class Brain {
     const w = this.w, c = this.ctx(), pool = [];
     const shed = w.theme.props?.setpieces?.state, shedUrgent = !!shed && !shed.standing && w.t - (shed.downAt ?? w.t) > 90;   // a long-fallen shed outranks settling a snowball score
     if (this.revenge && this.revenge.until > w.t && !shedUrgent) {
-      const t = w.theme.tasks.find((x) => x.id === 'snowball');
-      if (t && this.revenge.who && !this.revenge.who.hidden) { this.forceTarget = this.revenge.who; this.revenge = null; return t; }
+      const who = this.revenge.who;
+      const busy = !who || who.hidden || who.dragged || who.brain?.task?.errand || who.brain?.task?.noAbort || who.brain?.cargo || who.item || who.brain?.partner;
+      if (!busy) {
+        const t = w.theme.tasks.find((x) => x.id === 'snowball');
+        if (t) { this.forceTarget = who; this.revenge = null; return t; }
+      }
     }
-    this.revenge = null;
+    if (this.revenge && this.revenge.until <= w.t) this.revenge = null;
     if (this.forceNext) { const t = w.theme.tasks.find((x) => x.id === this.forceNext); this.forceNext = null; if (t && (!t.spot || w.hasFree(t.spot)) && t.weight(c, w) > -1) return t; }
     for (const t of w.theme.tasks) {
       let wt = t.weight(c, w);
@@ -61,6 +65,29 @@ export class Brain {
     return pool[0][0];
   }
 
+  /** If currently inside a soft bench (just stood up from sitting), prepend a short step-off waypoint so the villager walks smoothly off the front of the bench instead of snapping out on distant travel. */
+  _stepOffBench(wps) {
+    const ch = this.ch, w = this.w, p = ch.root.position;
+    if (!wps?.length || !w.obstacles?.length) return wps;
+    const hits = w.obstacles.filter((o) => o.soft && Math.hypot(p.x - o.x, p.z - o.z) < o.r + 0.2);
+    if (!hits.length) return wps;
+    if (hits.every((h) => Math.hypot(wps[0].x - h.x, wps[0].z - h.z) < h.r + 1.5)) return wps;
+    const yaw = ch.root.rotation.y;
+    const tryPt = (q) => w.free(q) && hits.every((h) => Math.hypot(q.x - h.x, q.z - h.z) < h.r + 1.45);
+    const fwd = { x: p.x + Math.sin(yaw) * 0.75, z: p.z + Math.cos(yaw) * 0.75 };
+    let out = tryPt(fwd) ? fwd : null;
+    if (!out) {
+      for (const r of [0.75, 0.95, 1.15]) {
+        for (let k = 0; k < 16 && !out; k++) {
+          const a = yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
+          const q = { x: p.x + Math.sin(a) * r, z: p.z + Math.cos(a) * r };
+          if (tryPt(q)) out = q;
+        }
+      }
+    }
+    return out ? [{ x: out.x, z: out.z, detour: true, tol: 0.25 }, ...wps] : wps;
+  }
+
   /** Start a task. `forcedWps` overrides the task's own waypoint logic (used by arrivals). */
   begin(task, forcedWps = null) {
     const w = this.w, ch = this.ch;
@@ -72,7 +99,7 @@ export class Brain {
     else if (task.spot) { const s = w.claim(task.spot, ch); wps = s ? [s] : null; }
     else if (task.waypoints) wps = task.waypoints(c, w, ch, this);
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
-    wps = w.route(ch.root.position, wps);
+    wps = this._stepOffBench(w.route(ch.root.position, wps));
     this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
@@ -86,10 +113,11 @@ export class Brain {
   beginPartner(task, initiator, wps) {
     const ch = this.ch;
     if (this.state === 'hidden' || this.state === 'react' || ch.dragged) return false;
+    if (this.task?.errand || this.task?.noAbort || this.cargo || ch.item) return false; // never hijack a committed errand or carried load
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
-    this.task = task; this.lastTask = task.id; this.wps = this.w.route(ch.root.position, wps); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
+    this.task = task; this.lastTask = task.id; this.wps = this._stepOffBench(this.w.route(ch.root.position, wps)); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
     ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;
@@ -371,7 +399,8 @@ export class Brain {
       const score = Math.hypot(goal.x - q.x, goal.z - q.z) + r * 0.15 + (fwd < -0.3 ? 2 : 0);
       if (score < bestScore) { bestScore = score; best = q; }
     }
-    return best || w.randomPoint(true);
+    const b = w.theme.bounds, inBounds = p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ;
+    return best || (inBounds ? w.randomPoint(true) : null);
   }
 
   /** Body footprint radius in world units, and a stable priority for settling who gives way. */
@@ -398,9 +427,14 @@ export class Brain {
       }
       if (d < 1e-4) { this.sepA = this.sepA ?? Math.random() * 6.28; px += Math.cos(this.sepA); pz += Math.sin(this.sepA); } else { px += (ox / d) * k; pz += (oz / d) * k; }
     }
-    if (px || pz) { p.x += px * dt * 1.6; p.z += pz * dt * 1.6; w.resolve(p, 0.2); this.overlapT = (this.overlapT || 0) + dt; } else this.overlapT = 0;
+    if (px || pz) {
+      let vx = px * 1.6, vz = pz * 1.6;
+      const vm = Math.hypot(vx, vz), cap = ch.pace() * 0.85;
+      if (vm > cap) { vx *= cap / vm; vz *= cap / vm; }
+      p.x += vx * dt; p.z += vz * dt; w.resolve(p, 0.2); this.overlapT = (this.overlapT || 0) + dt;
+    } else this.overlapT = 0;
     // wedged (a corner, a crowd): after a moment the one with lower priority walks a few steps to open ground
-    if (this.overlapT > 2.5 && (this.state === 'idle' || this.state === 'micro' || (this.state === 'perform' && !this.task?.noAbort))) {
+    if (this.overlapT > 2.5 && (this.state === 'idle' || this.state === 'micro' || (this.state === 'perform' && !this.task?.noAbort && !this.task?.keepPlace))) {   // keepPlace: a reserved place in a group (the choir) - they ease apart, they do not walk off
       const other = w.characters.find((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - p.x, c.root.position.z - p.z) < (myR + c.brain.radius()) * 0.95);
       if (!other || this.pri() <= other.brain.pri()) {
         const q = this.localDetour({ x: p.x + (p.x - (other?.root.position.x ?? p.x - 1)) * 3, z: p.z + (p.z - (other?.root.position.z ?? p.z)) * 3 });

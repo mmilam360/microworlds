@@ -16,7 +16,7 @@ if (!existsSync(path.join(media, 'lights.y4m')) || !existsSync(path.join(media, 
   execFileSync('python3', [path.join(here, 'make-fakemedia.py'), media], { stdio: 'inherit' });
 }
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
-const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?dev=1&live=0';
+const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?live=0'; // default Victorian + default post=2
 const SECONDS = +(process.env.SECONDS || 26);
 const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl',
   '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
@@ -27,7 +27,7 @@ const ctx = await b.newContext({ viewport: { width: 640, height: 360 }, permissi
 const p = await ctx.newPage();
 const errs = []; p.on('pageerror', (e) => errs.push(e.message));
 await p.goto(URL, { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12 && window.__mw.sensors.state.camera, null, { timeout: 90000 });
+await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18 && window.__mw.sensors.state.camera && window.__mw.sensors.state.mic, null, { timeout: 120000 });
 await p.evaluate(() => {
   const mw = window.__mw, w = mw.world, s = mw.sensors, rec = (window.__fb = { steps: [], ev: [], audio: [], reacts: [], frames: 0 });
   w.setTimeMode('night');
@@ -39,13 +39,15 @@ await p.evaluate(() => {
   const ms = s._motionStep.bind(s); s._motionStep = (now) => { ms(now); rec.steps.push({ t: now, br: s.state.brightness }); };
   s.on('lights', (e) => stamp('lights', { on: e.on }));
   s.on('lightStep', (e) => stamp('lightStep', { dir: e.dir }));
-  s.on('audio', (a) => rec.audio.push({ t: performance.now(), level: a.level }));   // when the page had that 40 ms window in hand
+  // Record when the page had that 40 ms window in hand BEFORE main.js handles it: appending via s.on('audio') runs AFTER
+  // world.noise() finishes (which can exceed 1 ms on a cold first clap across 18 villagers), shifting t0 after world.noise.
+  (s.handlers.audio ||= []).unshift((a) => rec.audio.push({ t: performance.now(), level: a.level }));
   for (const fn of ['noise', 'lightStep', 'setRoomDark']) { const orig = w[fn]?.bind(w); if (orig) w[fn] = (...a) => { stamp('world.' + fn, { a: a[0] }); return orig(...a); }; }
   for (const c of w.characters) { const r = c.brain.reactTo.bind(c.brain); c.brain.reactTo = (type, o) => { rec.reacts.push({ type, t: performance.now(), sim: w.t, name: c.name }); return r(type, o); }; }
   const loop = () => { rec.frames++; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 });
 await p.waitForTimeout(SECONDS * 1000);
-const R = await p.evaluate(() => ({ ...window.__fb, mic: window.__mw.sensors.state.mic, micPath: window.__mw.sensors.state.micPath, ctxState: window.__mw.sensors.audioCtx?.state }));
+const R = await p.evaluate(() => ({ theme: window.__mw.world.themeId, ...window.__fb, mic: window.__mw.sensors.state.mic, micPath: window.__mw.sensors.state.micPath, ctxState: window.__mw.sensors.audioCtx?.state }));
 await b.close();
 
 // light: the first analysed camera frame whose brightness jumped >40% against the one before it
@@ -73,7 +75,7 @@ const clapRows = claps.map((t) => {
   const i = R.audio.findIndex((a) => a.t === t), base = R.audio.slice(Math.max(0, i - 30), Math.max(1, i - 5)).map((a) => a.level).sort((x, y) => x - y)[0] || 1e-5;
   let k = i; while (k > 0 && t - R.audio[k - 1].t < 200 && R.audio[k - 1].level / base > 3) k--;
   const t0 = R.audio[k].t;
-  const e = R.ev.find((x) => x.type === 'world.noise' && x.t >= t0 - 1 && x.t - t0 < 3000);
+  const e = R.ev.find((x) => x.type === 'world.noise' && x.t >= t0 && x.t - t0 < 3000);
   const r = e && R.reacts.find((x) => (x.type === 'startle' || x.type === 'notice') && x.t >= e.t);
   return { heardMs: e ? Math.round(e.t - t0) : null, reactSimMs: r ? Math.round((r.sim - e.sim) * 1000) : null };
 });
@@ -82,6 +84,7 @@ console.log(JSON.stringify({ fps, mic: R.mic, micPath: R.micPath, audioCtx: R.ct
 
 const med = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
 const frameMs = Math.min(100, 1000 / Math.max(0.5, fps));
+assert.equal(R.theme, 'victorian', 'expected victorian theme');
 assert.equal(errs.length, 0, 'page errors: ' + errs.join(' | '));
 const on = lightRows.filter((r) => r.dir === 'on'), off = lightRows.filter((r) => r.dir === 'off');
 assert.ok(on.length >= 2 && off.length >= 2, 'the fake room never switched its lights: ' + JSON.stringify(lightRows));

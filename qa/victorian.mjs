@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
+// post=0 keeps the pixel-exact depth-occlusion diff free of bloom/tilt-shift bleed and keeps the 12+ min soak fast under SwiftShader;
+// default post=2 Victorian rendering is gated by qa/boot.mjs, qa/kiosk.mjs, qa/camera-lock.mjs, qa/smoke.mjs, qa/look-check.mjs, qa/legibility.mjs, and qa/visual.mjs.
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian&sensors=0&live=0&post=0';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
@@ -120,9 +122,15 @@ const living = await p.evaluate(() => {
   // (b) appointments: Sunday 18:05 the village gathers at the fire; Monday 07:50 Nana feeds the birds
   const names = (ids, secs, setup) => { const seen = new Map(); for (let t = 0; t < secs * 20; t++) { w.update(0.05); if (t % 20) continue; for (const c of w.characters) { const id = c.brain.task?.id; if (id && ids.includes(id)) { (seen.get(c.name) || seen.set(c.name, new Set()).get(c.name)).add(id); } } } return [...seen.keys()]; };
   w.setTimeMode('dusk'); dir.nowFn = () => new Date(2026, 11, 6, 18, 5, 0); for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; }
-  out.sundayAtFire = names(['warm', 'cocoa', 'roast', 'fire-warm-trol', 'fire-crouch-xw38'], 240).length;
-  w.setTimeMode('day'); dir.nowFn = () => new Date(2026, 11, 7, 7, 52, 0); for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
+  out.sundayAtFire = names(['warm', 'cocoa', 'roast'], 240).length;
+  w.setTimeMode('day'); dir.nowFn = () => new Date(2026, 11, 7, 7, 52, 0); dir.nextEventIn = 1e9;
+  // everyone free at 07:52: no chain left over from the blocks above (a next snowman piece, the skating that follows putting skates on)
+  // and no gust or visitor halfway through. Before this the check missed when Nana was still mid-snowman or on skates from the Sunday block.
+  for (const c of w.characters) { c.brain.forceNext = null; c.brain.revenge = null; c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
+  const nanaC = w.characters.find((c) => c.name === 'Nana'), skateOff = th.tasks.find((t) => t.id === 'skateOff');
+  if (nanaC?.skatesOn && skateOff) { nanaC.brain.timer = 1e9; nanaC.brain.begin(skateOff); for (let t = 0; t < 60 * 20 && nanaC.skatesOn; t++) w.update(0.05); nanaC.brain.forceNext = null; nanaC.brain.endTask?.(); nanaC.brain.state = 'idle'; nanaC.brain.timer = 0.1; }   // she takes them off the proper way first
   out.nanaBirds = names(['bird-feeding'], 200).includes('Nana');
+  dir.nextEventIn = 20;
   dir.nowFn = () => new Date(2026, 11, 7, 13, 0, 0);
   // (c) the soup story: Bram keeps in, neighbours carry bowls to the step, the stack grows
   const day = dir.state.days || 0; P.arcs.active = [{ id: 'soup', start: day - 1, gave: {}, meetings: 0, count: 0 }];
@@ -214,10 +222,19 @@ assert.ok(motion.wanderShare < 0.32, `too much standing about / aimless wanderin
 // (c) a conversation: they walk up to each other, stop, face each other and talk for a good while, taking turns
 const talk = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, T = th.tasks.find((t) => t.id === 'chat'); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
-  for (const c of w.characters) { c.brain.endTask?.(); c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
+  // Clear all transient state left over from the 12-minute motion soak (micro-behaviors, reactions, revenge, skates, queued w._later notices, and any in-flight shed animation)
+  w._later = [];
+  for (const c of w.characters) {
+    c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.revenge = null; c.brain.cargo = null;
+    if (c.skatesOn) c.setSkates(false);
+    c.holdItem(null); w.release(c);
+    c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9;
+  }
+  const shedSt = th.props.setpieces?.state, blow0 = shedSt?.nextBlow; w.director.nextEventIn = 1e9;
+  if (shedSt) { shedSt.nextBlow = w.t + 1e6; if (shedSt.anim) shedSt.anim = null; }
   const A = w.characters.find((c) => c.name === 'Mara'), B = w.characters.find((c) => c.name === 'Otto');
   for (const [c, x, z] of [[A, -4, -6], [B, 6, -9]]) { c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.brain.state = 'idle'; c.brain.timer = 1e9; c.brain.frozen = true; c.root.position.set(x, 0.05, z); c.holdItem(null); c.pose = 'idle'; }
-  A.brain.begin(T); let together = 0, started = 0, ended = -1; const poses = new Set(), pitch = []; let dMin = 99, faceErr = [];
+  const began = A.brain.begin(T); let together = 0, started = 0, ended = -1; const poses = new Set(), pitch = []; let dMin = 99, faceErr = [];
   for (let i = 0; i < 20 * 100; i++) {
     w.update(0.05); const linked = A.brain.state === 'perform' && B.brain.state === 'perform' && A.brain.partner === B;
     if (linked) { together += 0.05; if (!started) started = i; poses.add(A.pose + '/' + B.pose); pitch.push(A.lookPitch, B.lookPitch);
@@ -225,10 +242,12 @@ const talk = await p.evaluate(() => {
       faceErr.push(Math.max(e(A.root.rotation.y, ya), e(B.root.rotation.y, yb))); }
     else if (started && ended < 0) ended = i;
   }
+  if (shedSt) shedSt.nextBlow = w.t + Math.max(30, (blow0 ?? w.t) - w.t); w.director.nextEventIn = 20;
   faceErr.sort((a, b) => a - b); const pa = [...poses]; const p01 = pitch.filter((v) => v > 0.1).length / Math.max(1, pitch.length);
-  return { together: +together.toFixed(1), dMax: +dMin.toFixed(2), faceMed: faceErr.length ? +faceErr[faceErr.length >> 1].toFixed(2) : 9, kinds: pa.length, hasGesture: pa.some((x) => /shrug/.test(x)), hasTalk: pa.some((x) => /talk/.test(x)), nods: +p01.toFixed(2) };
+  return { began, together: +together.toFixed(1), dMax: +dMin.toFixed(2), faceMed: faceErr.length ? +faceErr[faceErr.length >> 1].toFixed(2) : 9, kinds: pa.length, hasGesture: pa.some((x) => /shrug/.test(x)), hasTalk: pa.some((x) => /talk/.test(x)), nods: +p01.toFixed(2) };
 });
 console.log('talk', JSON.stringify(talk));
+assert.equal(talk.began, true, 'chat must start cleanly');
 assert.ok(talk.together >= 24, `a conversation should last a good while (they were together ${talk.together} s)`);
 assert.ok(talk.dMax <= 2.0, `they should stand close enough to talk (${talk.dMax} m)`);
 assert.ok(talk.faceMed <= 0.7, `they should face each other (${talk.faceMed} rad off)`);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGrid, findPath, planRoute, lineClear } from '../src/nav.js';
+import { buildGrid, findPath, planRoute, lineClear, clampToWalkable } from '../src/nav.js';
 
 const bounds = { minX: -20, maxX: 20, minZ: -40, maxZ: 5 };
 
@@ -53,4 +53,41 @@ test('on a long leg people lean toward worn snow: the route bends onto a path th
   assert.ok(mid.some((p) => p.x > 2.2), `the route leans onto the worn path (x up to ${Math.max(...mid.map((p) => p.x)).toFixed(1)})`);
   const pts = [a, ...mid, b]; for (let i = 0; i + 1 < pts.length; i++) assert.ok(lineClear(g, pts[i], pts[i + 1]));
   const len = pts.reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) : 0), 0); assert.ok(len < 36 * 1.45, `and the detour stays reasonable (${len.toFixed(1)} m for 36 m)`);
+});
+
+test('clampToWalkable: zero sideways snap when crossing walkway aprons inside town bounds, while keeping off-slab corridors open', () => {
+  const b = { minX: -34, maxX: 34, minZ: -66, maxZ: 16 };
+  const walkways = [
+    { axis: 'z', x0: 0.2, x1: 1.8, z0: 14.5, z1: 30 },
+    { axis: 'z', x0: -1.8, x1: -0.2, z0: -88, z1: -64.5 },
+  ];
+  const rad = 0.2;
+  // Sweep laterally across both front (z=15.0) and far (z=-65.0) walkway edges inside town bounds: zero snap anywhere
+  for (const z of [15.0, 15.79, -65.0, -65.79]) {
+    for (let x = -3; x <= 3; x += 0.05) {
+      const p = { x, z };
+      clampToWalkable(p, rad, b, walkways);
+      assert.ok(Math.abs(p.x - x) < 1e-9 && Math.abs(p.z - z) < 1e-9, `unexpected snap at (${x.toFixed(2)}, ${z}) -> (${p.x.toFixed(3)}, ${p.z.toFixed(3)})`);
+    }
+  }
+  // Brushing past the slab edge just outside the walkway throat does not teleport sideways into the lane
+  const outsideThroat = { x: 0.21, z: 15.85 };
+  clampToWalkable(outsideThroat, rad, b, walkways);
+  assert.ok(Math.abs(outsideThroat.x - 0.21) < 1e-9, `sideways snap at edge: ${outsideThroat.x}`);
+  assert.ok(Math.abs(outsideThroat.z - 15.8) < 1e-9, 'clamped cleanly to slab edge');
+
+  // Walking straight down the front and far gate corridors beyond slab bounds remains smooth and clamped to the corridor
+  for (const [x, z] of [[1.0, 15.85], [1.0, 20.5], [1.0, 28.0], [-1.0, -65.85], [-1.0, -74.0], [-1.0, -86.0]]) {
+    const p = { x, z };
+    clampToWalkable(p, rad, b, walkways);
+    assert.ok(Math.abs(p.x - x) < 1e-9 && Math.abs(p.z - z) < 1e-9, `corridor blocked at (${x}, ${z})`);
+  }
+  // Inside the off-slab corridor, lateral drift past the corridor wall clamps cleanly to [x0+rad, x1-rad]
+  const wallDrift = { x: 1.75, z: 22.0 };
+  clampToWalkable(wallDrift, rad, b, walkways);
+  assert.ok(Math.abs(wallDrift.x - 1.6) < 1e-9 && Math.abs(wallDrift.z - 22.0) < 1e-9);
+  // Returning from far gate diagonally along the corridor wall just outside minZ must clamp laterally to -1.6 (never forward-snap z to -65.8)
+  const farWallReturn = { x: -1.628, z: -66.14 };
+  clampToWalkable(farWallReturn, rad, b, walkways);
+  assert.ok(Math.abs(farWallReturn.x - (-1.6)) < 1e-9 && Math.abs(farWallReturn.z - (-66.14)) < 1e-9);
 });

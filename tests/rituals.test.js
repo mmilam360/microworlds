@@ -26,7 +26,7 @@ test('Sunday evening everybody gathers at the fire; on Monday nobody has to', ()
 
 test('Friday afternoon the children take the sleds out; the adults do not', () => {
   const fri = at(2026, 11, 4, 15, 45); assert.equal(fri.getDay(), 5);
-  assert.ok(ritualMul('Pip', true, 'sled', fri) >= 10); assert.equal(ritualMul('Mara', false, 'sled', fri), 1);
+  assert.ok(ritualMul('Pip', true, 'sledRun', fri) >= 10); assert.equal(ritualMul('Mara', false, 'sledRun', fri), 1);
 });
 
 test('rituals together fill a small part of the day (the surprise layer still dominates)', () => {

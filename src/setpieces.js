@@ -103,13 +103,6 @@ export function makeSetPieces(o) {
     lg.userData.ob = { x, z }; lg.userData.by = null;                           // marker only: loose logs are stepped over, never a wall
   };
   const lift = (lg) => { lg.userData.ob = null; };
-  const scatterLogs = () => {
-    for (let i = 0; i < shedState.needed; i++) {
-      const lg = logMesh(i); let x = shed.x, z = shed.z + 2.5;
-      for (let k = 0; k < 20; k++) { const a = rnd(-0.4, Math.PI + 0.4), r = rnd(2.3, 4.4), q = { x: shed.x + Math.cos(a) * r, z: shed.z + Math.sin(a) * r * 0.8 + 0.6 }; if (world.free(q) && !shedState.logs.some((l) => Math.hypot(l.position.x - q.x, l.position.z - q.z) < 0.8)) { x = q.x; z = q.z; break; } }
-      putDown(lg, x, z); shedState.logs.push(lg);
-    }
-  };
   // where the logs are set down: open ground on the shed's village side (measured, not assumed: pines and lamps stand around it)
   let drops = null;
   const findDrops = () => {
@@ -122,6 +115,20 @@ export function makeSetPieces(o) {
     return out.length ? out : [{ x: shed.x, z: shed.z + 3, yaw: Math.PI, tol: 0.6 }];
   };
   const dropOffAt = () => { drops ||= findDrops(); return { ...drops[shedState.placed % drops.length] }; };
+  const scatterLogs = () => {
+    drops ||= findDrops();
+    for (let i = 0; i < shedState.needed; i++) {
+      const lg = logMesh(i); let x = shed.x - 2.6, z = shed.z + 2.6;
+      if (!world.free({ x, z })) { x = shed.x; z = shed.z + 2.5; }
+      for (let k = 0; k < 48; k++) {
+        const a = rnd(-0.4, Math.PI + 0.4), r = rnd(2.3, k < 36 ? 4.4 : 5.0);
+        const q = { x: shed.x + Math.cos(a) * r, z: shed.z + Math.sin(a) * r * 0.8 + 0.6 };
+        const minDropDist = (k < 36 ? drops : drops.slice(0, 1)).some((d) => Math.hypot(d.x - q.x, d.z - q.z) < 1.8);
+        if (world.free(q) && !minDropDist && !shedState.logs.some((l) => Math.hypot(l.position.x - q.x, l.position.z - q.z) < 0.8)) { x = q.x; z = q.z; break; }
+      }
+      putDown(lg, x, z); shedState.logs.push(lg);
+    }
+  };
 
   const collapse = () => {
     if (!shedState.standing || shedState.anim) return;

@@ -18,25 +18,27 @@ page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') 
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 
-await page.goto(withFlags(BASE), { waitUntil: 'load' });
-await page.waitForFunction(() => window.__mw && window.__mw.world?.theme, null, { timeout: 60000 });
-await page.waitForTimeout(1500);
+await page.goto(withFlags(BASE), { waitUntil: 'load' }); // default Victorian + default post=2
+await page.waitForFunction(() => window.__mw && window.__mw.world?.characters?.length === 18, null, { timeout: 120000 });
+await page.waitForTimeout(1200);
 await page.evaluate(() => document.body.classList.remove('nopanel')); // the product hides the panel; the test drives it
-const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(900); await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 150000 }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
+const snap = async (name) => { await page.evaluate(() => { document.body.classList.add('nopanel'); window.__mw.world.render(); }); await page.waitForTimeout(600); await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 150000 }); await page.evaluate(() => document.body.classList.remove('nopanel')); };
 const state = () => page.evaluate(() => window.__mw.snapshot());
 const click = (sel, v) => page.click(`${sel} button[data-v="${v}"]`);
 const sim = (sec) => page.evaluate((s) => window.__mw.advance(s), sec);
-const hiddenCount = () => page.evaluate(() => window.__mw.world.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home').length); // asleep indoors (not just off on a walk beyond the hills)
+const hiddenCount = () => page.evaluate(() => window.__mw.world.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home' && c.brain.task?.sleep).length); // asleep indoors (not daytime neighbour visits)
 
 const stats = await page.evaluate(() => {
   window.__mw.world.render();
   const c = document.querySelector('#glass canvas'); const t = document.createElement('canvas'); t.width = 64; t.height = 48;
   const g = t.getContext('2d'); g.drawImage(c, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data;
   const seen = new Set(); for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-  return { distinctColors: seen.size, theme: window.__mw.world.themeId };
+  return { distinctColors: seen.size, theme: window.__mw.world.themeId, chars: window.__mw.world.characters.length, postLevel: window.__mw.world.post?.level ?? null };
 });
 console.log('canvas', JSON.stringify(stats));
-assert.equal(stats.theme, 'winterbox');
+assert.equal(stats.theme, 'victorian');
+assert.equal(stats.chars, 18);
+assert.equal(stats.postLevel, 2);
 assert.ok(stats.distinctColors > 40, 'canvas looks blank');
 
 await click('#timeSeg', 'day'); await click('#wxSeg', 'clear'); await sim(8); await snap('s01-day');
@@ -53,9 +55,9 @@ await click('#wxSeg', 'snow'); await sim(10); await snap('s04-snow');
 assert.equal((await state()).env.precipKind, 'snow');
 await click('#wxSeg', 'storm'); await sim(10); await snap('s05-storm');
 
-await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(70); await snap('s06-night');   // the hamlet is wide; give everyone time to walk home
+await click('#wxSeg', 'clear'); await click('#timeSeg', 'night'); await sim(120); await snap('s06-night');   // the Victorian town is wide; give sleepers time to walk home
 const hidden = await hiddenCount(); console.log('asleep indoors at night', hidden);
-assert.ok(hidden >= 3, `expected most characters asleep indoors at night, got ${hidden}`);
+assert.ok(hidden >= 3 && hidden <= 6, `expected 3..6 sleepers indoors at night, got ${hidden}`);
 await click('#timeSeg', 'day');
 // indoor stays are finite by design (a visit is up to ~20 s), so give everyone time to come out
 let hiddenDay = 0; for (let i = 0; i < 40; i += 2) { await sim(2); hiddenDay = await hiddenCount(); if (hiddenDay === 0) break; }

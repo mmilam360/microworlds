@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { THEMES } from './themes.js';
 import { buildVictorian } from './victorian.js';
-import { buildGrid, planRoute } from './nav.js';
+import { buildGrid, planRoute, clampToWalkable } from './nav.js';
 import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
@@ -15,7 +15,7 @@ import { Brain, faceYaw } from './brain.js';
 import { KenneyCharacter, rigReady as kenneyReady } from './kenneyrig.js';
 import { KayKitCharacter, rigReady as kaykitReady } from './kaykitrig.js';
 import { Director } from './director.js';
-import { fallbackSun, daylightFactor } from './live.js';
+import { fallbackSun, daylightFactor, isColdForBreath } from './live.js';
 import { clamp, lerp, damp, rnd, pick, smoothstep } from './shapes.js';
 
 const DEG = Math.PI / 180;
@@ -95,6 +95,7 @@ export class World {
       viewer: { present: false, people: 0, audience: 'unknown', x: 0.5, y: 0.5 }, windDir: 1, lively: 0, audio: 0,
     };
     this.director = new Director(this, { storage: (() => { try { return window.localStorage; } catch { return null; } })() });
+    this.director.onDayRoll = (info) => this._onDayRoll(info);
     this.onEvent = null; this._skyCss = '';
 
     this._resize = () => this.resize();
@@ -103,6 +104,23 @@ export class World {
   }
 
   emit(type, data = {}) { this.onEvent?.({ type, ...data }); }
+
+  _onDayRoll(info) {
+    if (this.theme?.outfits) {
+      for (const ch of this.characters) {
+        const base = this.theme.outfits[ch.name];
+        if (base) ch.applyOutfit?.(this.director.dayOutfit(ch.name, base));
+      }
+    }
+    this.theme?.onDayRoll?.(info);
+    this.director.save?.();
+    this.emit('dayRoll', info);
+  }
+
+  flushSave() {
+    this.theme?.flushSave?.();
+    this.director?.save?.();
+  }
 
   // ---------------------------------------------------------------- theme / cast
   setTheme(id) {
@@ -154,15 +172,11 @@ export class World {
 
   // ---------------------------------------------------------------- world queries used by Brain
   groundY(x, z) { return this.theme.groundY(x, z); }
-  resolve(p, rad = 0.16, to = null) {
-    const b = this.theme.bounds;
-    // walkways run off the slab edge to beyond the frame: inside one, only the cross-axis is constrained
-    let lane = null;
-    if (this.theme.walkways) for (const r of this.theme.walkways) if (p.x > r.x0 - rad && p.x < r.x1 + rad && p.z > r.z0 - rad && p.z < r.z1 + rad) { lane = r; break; }
-    if (lane) { if (lane.axis === 'x') p.z = clamp(p.z, lane.z0 + rad, lane.z1 - rad); else p.x = clamp(p.x, lane.x0 + rad, lane.x1 - rad); }
-    else { p.x = clamp(p.x, b.minX + rad, b.maxX - rad); p.z = clamp(p.z, b.minZ + rad, b.maxZ - rad); }
+  resolve(p, rad = 0.16, to = null, solidSoft = false) {
+    clampToWalkable(p, rad, this.theme.bounds, this.theme.walkways);
     for (const o of this.obstacles) {
-      if (o.soft && ((to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.3) || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // furniture people sit on: not a wall to the one sitting down or getting up
+      // Furniture people sit on: only skipped when walking directly to/from a seat on that bench (or standing idle on it after rising), never for free() checks or distant travel.
+      if (o.soft && !solidSoft && ((to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.5) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
       if (o.type === 'circle') {
         let dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz); const m = o.r + rad;
         if (d < m) { if (d < 1e-4) { dx = 1; dz = 0; d = 1; } p.x = o.x + (dx / d) * m; p.z = o.z + (dz / d) * m; }
@@ -173,7 +187,7 @@ export class World {
     }
     return p;
   }
-  free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
+  free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2, null, true); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
   /** Themes with real streets (theme.pathfind) get routes around houses and stalls; the open snow box walks straight as ever. */
   route(from, wps) {
     const th = this.theme; if (!th.pathfind) return wps;
@@ -375,7 +389,7 @@ export class World {
     this._breathT = (this._breathT ?? 0) - dt;
     if (this._breathT <= 0) {
       this._breathT = 0.3 + Math.random() * 0.4;
-      const cold = this.tempC != null ? this.tempC < 6 : (this.theme?.id === 'winterbox');
+      const cold = isColdForBreath(this.tempC, this.theme);
       const c = cold ? this.characters[(Math.random() * this.characters.length) | 0] : null;
       if (c && !c.hidden && !c.hatFlying && c.j?.head && c.brain.state !== 'react') {
         const v = c.j.head.getWorldPosition(this._bp || (this._bp = new THREE.Vector3())), yaw = c.root.rotation.y;

@@ -56,8 +56,9 @@ export function makePairTask({ id, weight, dur, gap = 1.1, pose = 'idle', perfor
       if (!p || p === ch) return null;
       const A = ch.root.position, B = p.root.position;
       const mid = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 };
-      for (let i = 0; i < 12; i++) {
-        const M = i ? { x: mid.x + rnd(-1.6, 1.6), z: mid.z + rnd(-1.6, 1.6) } : mid;
+      for (let i = 0; i < 16; i++) {
+        const rad = i < 6 ? 1.6 : 3.2;
+        const M = i ? { x: mid.x + rnd(-rad, rad), z: mid.z + rnd(-rad, rad) } : mid;
         const ang = i ? rnd(0, Math.PI * 2) : Math.atan2(B.x - A.x, B.z - A.z) + Math.PI / 2;
         const ox = Math.sin(ang) * gap / 2, oz = Math.cos(ang) * gap / 2;
         const MA = { x: M.x - ox, z: M.z - oz }, MB = { x: M.x + ox, z: M.z + oz };

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import url from 'node:url';
-import { screen } from './agent-rules.mjs';
+import { screen, SPOT_COMPAT, compatError } from './agent-rules.mjs';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '..');
 const LIB = path.join(ROOT, 'src', 'activities-data.js');
@@ -45,13 +45,15 @@ const FX = [
 function mutateCandidates(lib, n) {
   const ids = new Set(lib.map((a) => a.id));
   const out = [];
-  for (let i = 0; out.length < n && i < n * 8; i++) {
+  for (let i = 0; out.length < n && i < n * 24; i++) {
     const spot = SPOTS[Math.floor(Math.random() * SPOTS.length)];
-    const pose = POSES[Math.floor(Math.random() * POSES.length)];
-    const item = ITEMS[Math.floor(Math.random() * ITEMS.length)];
+    const rule = SPOT_COMPAT[spot]; if (!rule) continue;
+    const poses = [...rule.poses], items = [...rule.items];
+    const pose = poses[Math.floor(Math.random() * poses.length)];
+    const item = items[Math.floor(Math.random() * items.length)];
     const id = spot.split(/[A-Z]/)[0] + '-' + pose + '-' + Math.random().toString(36).slice(2, 6);
     if (ids.has(id)) continue;
-    out.push({
+    const cand = {
       id, title: 'A quiet moment: ' + pose + ' at the ' + spot, kind: 'spot', spot, pose,
       item: item || undefined, dur: [8 + Math.floor(Math.random() * 10), 16 + Math.floor(Math.random() * 12)],
       weight: +(0.8 + Math.random() * 1.2).toFixed(2), nightOk: Math.random() < 0.35,
@@ -59,7 +61,10 @@ function mutateCandidates(lib, n) {
       fx: FX[Math.floor(Math.random() * FX.length)],
       gives: { fun: 0.02, rest: 0.015 },
       author: 'agent-mutate',
-    });
+    };
+    if (compatError(cand)) continue;
+    ids.add(id);
+    out.push(cand);
   }
   return out;
 }
@@ -100,6 +105,10 @@ function simCheck(ids) {
 
 // ---- main -------------------------------------------------------------------
 const mode = process.argv.includes('--llm') ? 'llm' : 'mutate';
+if (mode === 'mutate' && !process.argv.includes('--allow-mutate')) {
+  console.error('activity-agent: offline --mutate mode is disabled by default to prevent nonsense prop/task pairings. Pass --allow-mutate explicitly if you really intend to generate compatible offline candidates.');
+  process.exit(2);
+}
 const N = parseInt(process.env.AGENT_COUNT || '3', 10);
 const lib = await library();
 log('activity agent round: mode=' + mode + ' library=' + lib.length + ' activities');

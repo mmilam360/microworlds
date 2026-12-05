@@ -84,3 +84,41 @@ test('trigger() runs an event on demand; unknown ids do nothing', () => {
 });
 
 test('seeded RNG is deterministic', () => { const a = seeded(hashStr('x')), b = seeded(hashStr('x')); assert.deepEqual([a(), a(), a()], [b(), b(), b()]); });
+
+test('Director.update() rolls the calendar across midnight without reloading and never double-fires', () => {
+  const store = mem();
+  let cur = new Date(2026, 11, 4, 23, 59, 0);
+  const rolls = [];
+  const d = new Director(world(), { storage: store, now: () => cur });
+  d.onDayRoll = (info) => rolls.push(info);
+  d.traits('Mara'); d.bond('Mara', 'Kai', 0.8); d.save();
+  assert.equal(d.dayKey, '2026-12-4'); assert.equal(d.state.days, 1);
+  const outfitDay1 = d.dayOutfit('Mara', { hat: { type: 'top', color: '#2b2b36' }, scarf: '#f0c64a' });
+  const traitsDay1 = JSON.stringify(d.state.traits.Mara);
+
+  // Same calendar day: multiple updates never roll
+  for (let i = 0; i < 10; i++) d.update(0.05, { night: 1 });
+  assert.equal(d.state.days, 1); assert.equal(rolls.length, 0);
+
+  // Cross first midnight -> Day 2
+  cur = new Date(2026, 11, 5, 0, 1, 0);
+  d.update(0.05, { night: 1 });
+  assert.equal(d.dayKey, '2026-12-5'); assert.equal(d.state.days, 2); assert.equal(rolls.length, 1);
+  assert.notEqual(JSON.stringify(d.state.traits.Mara), traitsDay1);
+  assert.ok(d.affinity('Mara', 'Kai') < 0.8, 'relationships cool at rollover');
+  const savedDay2 = JSON.parse(store.getItem('mw-world-v1'));
+  assert.equal(savedDay2.days, 2); assert.equal(savedDay2.lastDay, '2026-12-5');
+
+  // Repeated ticks on Day 2 must NOT double-fire rollover
+  for (let i = 0; i < 40; i++) d.update(0.05, { night: 0.5 });
+  assert.equal(d.state.days, 2); assert.equal(rolls.length, 1);
+
+  // Cross second midnight -> Day 3
+  cur = new Date(2026, 11, 6, 0, 2, 0);
+  d.update(0.05, { night: 1 });
+  assert.equal(d.dayKey, '2026-12-6'); assert.equal(d.state.days, 3); assert.equal(rolls.length, 2);
+  const savedDay3 = JSON.parse(store.getItem('mw-world-v1'));
+  assert.equal(savedDay3.days, 3); assert.equal(savedDay3.lastDay, '2026-12-6');
+  const outfitDay3 = d.dayOutfit('Mara', { hat: { type: 'top', color: '#2b2b36' }, scarf: '#f0c64a' });
+  assert.ok(outfitDay1.hat.color !== outfitDay3.hat.color || outfitDay1.scarf !== outfitDay3.scarf || d.mood, 'daily outfit/mood recomputes for new dayKey');
+});

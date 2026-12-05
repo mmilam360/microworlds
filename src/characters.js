@@ -94,22 +94,22 @@ export class Character {
     if (hat) {
       const g = pivot(0, 0.19, 0); head.add(g); this.hat = g; this.hatHome = { p: g.position.clone(), s: g.scale.clone() };
       if (hat.type === 'straw' || hat.type === 'sun') {
-        const brim = cyl(0.36, 0.36, 0.035, hat.color, 28); brim.position.y = 0.17; g.add(brim);
-        const dome = ball(0.2, hat.color); dome.scale.set(1, 0.7, 1); dome.position.y = 0.19; g.add(dome);
+        const brim = cyl(0.36, 0.36, 0.035, hat.color, 28); brim.position.y = 0.17; brim.userData.hatPrimary = true; g.add(brim);
+        const dome = ball(0.2, hat.color); dome.scale.set(1, 0.7, 1); dome.position.y = 0.19; dome.userData.hatPrimary = true; g.add(dome);
         const band = cyl(0.205, 0.205, 0.05, hat.band || '#ef6a5a', 24); band.position.y = 0.2; g.add(band);
       } else if (hat.type === 'beanie') {
-        const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.1, -0.015); g.add(dome);
+        const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.1, -0.015); dome.userData.hatPrimary = true; g.add(dome);
         const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); cuff.position.set(0, 0.0, -0.012); g.add(cuff);
         const pom = ball(0.065, hat.cuff || '#fffaf0'); pom.position.set(0, 0.31, -0.015); g.add(pom);
       } else if (hat.type === 'santa') {
-        const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.2, -0.04); body.rotation.x = -0.25; g.add(body);
+        const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.2, -0.04); body.rotation.x = -0.25; body.userData.hatPrimary = true; g.add(body);
         const trim = cyl(0.235, 0.235, 0.07, '#fffaf0', 24); trim.position.set(0, -0.005, -0.012); g.add(trim);
         const pom = ball(0.06, '#fffaf0'); pom.position.set(0, 0.42, -0.14); g.add(pom);
       }
     }
     if (outfit.scarf) {
-      const sc = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.052, 12, 28), mat(outfit.scarf)); sc.rotation.x = Math.PI / 2; sc.position.y = 0.01; sc.castShadow = true; head.add(sc);
-      const tail = rbox(0.07, 0.2, 0.04, outfit.scarf, { r: 0.02 }); tail.position.set(0.07, -0.1, 0.13); tail.rotation.z = 0.12; head.add(tail);
+      const sc = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.052, 12, 28), mat(outfit.scarf)); sc.rotation.x = Math.PI / 2; sc.position.y = 0.01; sc.castShadow = true; sc.userData.scarfPart = true; head.add(sc);
+      const tail = rbox(0.07, 0.2, 0.04, outfit.scarf, { r: 0.02 }); tail.position.set(0.07, -0.1, 0.13); tail.rotation.z = 0.12; tail.userData.scarfPart = true; head.add(tail);
     }
     // click/drag collider (invisible but raycastable)
     const hit = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.45, 4, 8), new THREE.MeshBasicMaterial({ visible: false }));
@@ -128,6 +128,19 @@ export class Character {
   /** Hands onto the work (the animated rigs solve their arms onto the point; this procedural rig ignores it). */
   reachAt() {}
   reachClear() {}
+  /** Refresh daily outfit colours in place on midnight rollover without rebuilding geometry, moving the character, or mutating shared cached materials. */
+  applyOutfit(outfit) {
+    if (!outfit) return;
+    this.outfit = outfit;
+    if (this.hat && outfit.hat?.color) {
+      const nextHatMat = mat(outfit.hat.color);
+      this.hat.traverse((o) => { if (o.isMesh && o.userData.hatPrimary) o.material = nextHatMat; });
+    }
+    if (outfit.scarf && this.j?.head) {
+      const nextScarfMat = mat(outfit.scarf);
+      this.j.head.traverse((o) => { if (o.isMesh && o.userData.scarfPart) o.material = nextScarfMat; });
+    }
+  }
   get x() { return this.root.position.x; }
   get z() { return this.root.position.z; }
 

@@ -77,6 +77,7 @@ export class Director {
       if (dr() < 0.65) this.s.gifts = Math.min(9, this.s.gifts + 1); // a new present appears most days
       const vg = this.s.village; vg.logs = Math.min(14, vg.logs + 3);  // firewood gets cut while nobody is watching
       if (vg.saplings.length < 14) vg.saplings.push({ born: this.s.days, u: dr(), v: dr() }); // and a young pine takes root somewhere new
+      this.memory?.clear();
       this.dirty = true;
     }
   }
@@ -173,6 +174,12 @@ export class Director {
     e.start(this.w, this); return true;
   }
   update(dt, ctx) {
+    if (this.dayStamp() !== this.dayKey) {
+      const prevDay = this.dayKey;
+      this._rollDay();
+      this.save();
+      this.onDayRoll?.({ prevDay, dayKey: this.dayKey, days: this.s.days, mood: this.mood });
+    }
     this.tickNeeds(dt, ctx);
     this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 15; this.save(); }
     this.nextEventIn -= dt;

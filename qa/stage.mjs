@@ -19,8 +19,8 @@ async function run(stage, mode, seed) {
     class FakeDate extends RD { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } }
     window.Date = FakeDate;
   }, seed);
-  await p.goto(`${BASE}?sensors=0&live=0&post=0&stage=${stage}`, { waitUntil: 'load' });
-  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+  await p.goto(`${BASE}?sensors=0&live=0&post=0&stage=${stage}`, { waitUntil: 'load' }); // post=0: 4 seeds x 2 modes x 6 min sim soak
+  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18, null, { timeout: 120000 });
   const r = await p.evaluate(({ mode, minutes }) => {
     const mw = window.__mw, w = mw.world, up = w.update.bind(w); w.update = () => {}; w.render = () => {};
     w.setTimeMode(mode); w.settleHour(); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.15 });
@@ -37,7 +37,7 @@ async function run(stage, mode, seed) {
       clSum += scenes; if (scenes >= 2) two++; if (scenes >= 3) three++; if (vis.length <= 1) dead++;
     }
     const mean = occ.reduce((a, c) => a + c, 0) / n, thinAt = mode === 'day' ? 3 : 2;
-    return { mean: +mean.toFixed(2), thin: +(occ.filter((o) => o < thinAt).length / n).toFixed(3), moments: +(withMoment / n).toFixed(3), scenes: +(clSum / n).toFixed(2), twoScenes: +(two / n).toFixed(3), threeScenes: +(three / n).toFixed(3), dead: +(dead / n).toFixed(3), max: Math.max(...occ) };
+    return { theme: w.themeId, mean: +mean.toFixed(2), thin: +(occ.filter((o) => o < thinAt).length / n).toFixed(3), moments: +(withMoment / n).toFixed(3), scenes: +(clSum / n).toFixed(2), twoScenes: +(two / n).toFixed(3), threeScenes: +(three / n).toFixed(3), dead: +(dead / n).toFixed(3), max: Math.max(...occ) };
   }, { mode, minutes: MINUTES });
   await p.close(); if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
   return r;

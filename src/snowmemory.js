@@ -64,6 +64,42 @@ void main() {
   gl_FragColor = vec4(uCol, a);
 }`;
 
+export const TRAMPLE_HEARTBEAT_S = 300;      // >= 5 min slow heartbeat when changed
+export const TRAMPLE_MIN_INTERVAL_S = 60;    // never write more often than once a minute on major change
+export const TRAMPLE_CHANGE_DELTA = 0.035;   // meaningful change (~snowfall wipe or heavy wear; normal daytime walking rides the 5 min heartbeat)
+
+/** Rate-limited persistence controller: writes on meaningful change, slow heartbeat (>= 5 min), or explicit pagehide flush. */
+export function makeTrampleSaver(trample, { storage = null, key = 'mw-trample-v1', now = () => Date.now(), heartbeatSec = TRAMPLE_HEARTBEAT_S, minIntervalSec = TRAMPLE_MIN_INTERVAL_S, changeDelta = TRAMPLE_CHANGE_DELTA } = {}) {
+  let sinceWrite = 0, dirtyAge = 0, checkAcc = 0, dirty = false, lastMean = trample.mean(), writes = 0;
+  const writeNow = () => {
+    if (!storage) return false;
+    try {
+      storage.setItem(key, JSON.stringify({ t: now(), b: trample.encode() }));
+      sinceWrite = 0; dirtyAge = 0; checkAcc = 0; dirty = false; lastMean = trample.mean(); writes++;
+      return true;
+    } catch { return false; }
+  };
+  return {
+    markDirty() { if (!dirty) { dirty = true; dirtyAge = 0; } },
+    tick(dt) {
+      sinceWrite += dt;
+      if (!dirty) return false;
+      dirtyAge += dt;
+      checkAcc += dt;
+      if (checkAcc < 5 && dirtyAge < heartbeatSec) return false;
+      checkAcc = 0;
+      const delta = Math.abs(trample.mean() - lastMean);
+      if ((delta >= changeDelta && sinceWrite >= minIntervalSec) || (dirtyAge >= heartbeatSec && sinceWrite >= heartbeatSec)) return writeNow();
+      return false;
+    },
+    flush() {
+      if (!dirty && Math.abs(trample.mean() - lastMean) < 1e-6) return false;
+      return writeNow();
+    },
+    get writes() { return writes; },
+  };
+}
+
 /** The overlay: a thin plane just above the snow, drawn only where somebody has walked; the plate's depth hides it behind houses and drifts. */
 export function makeTrampleOverlay(map, { y = 0.03, renderOrder = -800 } = {}) {
   const { nx, nz, g } = map, bytes = new Uint8Array(nx * nz);

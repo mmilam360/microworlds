@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
-const GOLD = path.join(here, 'golden'); fs.mkdirSync(GOLD, { recursive: true }); fs.mkdirSync(path.join(here, 'out'), { recursive: true });
+const GOLD = path.join(here, 'golden', 'victorian'); fs.mkdirSync(GOLD, { recursive: true }); fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?sensors=0&live=0' + '&post=' + (process.env.POST ?? '2');
 const UPDATE = !!process.env.UPDATE;
@@ -28,7 +28,9 @@ for (const [W, H] of SIZES) {
   });
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(URL, { waitUntil: 'load' });
-  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18, null, { timeout: 120000 });
+  const tid = await p.evaluate(() => window.__mw.world.themeId);
+  assert.equal(tid, 'victorian', 'visual regression must guard Victorian');
   for (const mode of MODES) {
     await p.evaluate((mode) => {
       const mw = window.__mw, w = mw.world; if (!window.__up) { window.__up = w.update.bind(w); w.update = () => {}; }
@@ -40,7 +42,7 @@ for (const [W, H] of SIZES) {
     await p.waitForTimeout(250);
     const png = await p.screenshot({ timeout: 150000 });   // the software renderer is slow with the full woods + post chain on a loaded machine
     const name = `${W}x${H}-${mode}`;
-    fs.writeFileSync(path.join(here, 'out', `visual-${name}.png`), png);
+    fs.writeFileSync(path.join(here, 'out', `visual-vic-${name}.png`), png);
     results.push({ name, png });
   }
   assert.equal(errs.length, 0, 'page errors: ' + errs.join(' | '));
@@ -57,14 +59,13 @@ import numpy as np
 mode, gold, out = sys.argv[1], sys.argv[2], sys.argv[3]
 res = []
 for name in json.loads(sys.argv[4]):
-    im = Image.open(f'${here}/out/visual-{name}.png').convert('RGB')
+    im = Image.open(f'${here}/out/visual-vic-{name}.png').convert('RGB')
     w, h = im.size; th = max(8, round(${TW} * h / w))
     t = im.resize((${TW}, th), Image.BOX); a = np.asarray(t, dtype=float)
     # composition: sky share = rows above the first row whose mean saturation drops (snow/hills start) ~ simple luminance rule; blank bands = any full-width row/col that is a constant colour
     g = np.asarray(im.convert('L'), dtype=float)
-    # no exposed backdrop: the page background (#1a2138) must not show in the left, right or bottom edge strips; a column with a
-    # single constant tone top to bottom would be a wall or a band (flat snow rows are legitimate, so rows are not judged)
-    arr = np.asarray(im, dtype=float); hh, ww = arr.shape[:2]; e = max(3, int(min(hh, ww) * 0.03)); bg = np.array([26.0, 33.0, 56.0])
+    # no exposed backdrop: Victorian wallBg (#0a1148 = [10,17,72]) must not show in lower edge strips
+    arr = np.asarray(im, dtype=float); hh, ww = arr.shape[:2]; e = max(3, int(min(hh, ww) * 0.03)); bg = np.array([10.0, 17.0, 72.0])
     lo = int(hh * 0.45); strips = np.concatenate([arr[lo:, :e].reshape(-1, 3), arr[lo:, -e:].reshape(-1, 3), arr[-e:, :].reshape(-1, 3)])   # lower part only: the night sky above the hills is legitimately that navy
     blank_rows = int((np.abs(strips - bg).max(axis=1) < 2.5).mean() * 1000)          # per-mille of edge pixels showing the page backdrop
     colstd = g.std(axis=0); blank_cols = int((colstd < 0.6).sum())

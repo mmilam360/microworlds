@@ -11,6 +11,17 @@ import { workAtPoint, shuffleToward, patAt } from './handwork.js';
 
 export const STAGE_COUNT = 6;
 export const SCALE = 0.5, STAGE_RADIUS = [0.21, 0.15, 0.11, 0.04, 0.12, 0.12];      // a big snowman for a villager: the hat is still within a raised arm's reach
+
+/** How fast snow gives way to the sun: a cold, overcast day barely touches a figure, a mild thaw takes it.
+ *  null (no live weather) is the neutral rate, so a test world with sensors off melts exactly as it always did.
+ *  Below -5 C it is 0.6; it steepens to 1.57 at freezing and 4 at +6 C, then clamps. */
+export function meltRateFor(tempC) {
+  if (tempC == null || !Number.isFinite(tempC)) return 1;
+  if (tempC <= -5) return 0.6;
+  if (tempC >= 6) return 4;
+  if (tempC < 0) return 0.6 + ((tempC + 5) / 5) * (1.57 - 0.6);
+  return 1.57 + (tempC / 6) * (4 - 1.57);
+}
 const easeOutBack = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t) * (1 + 0.07 * Math.sin(Math.PI * t)); };      // starts and ends slowly, a touch of overshoot as it settles: the snow packs down under the hands
 const LOCAL_CENTRE = [[0, 0.4, 0], [0, 1.0, 0], [0, 1.44, 0], [0, 1.46, 0.2], [0, 1.27, 0], [0, 1.74, 0]];       // where the hands go for each stage (figure space)
 const GROW_SECONDS = [1.25, 1.1, 0.95, 0.7, 0.8, 0.8];
@@ -41,7 +52,7 @@ export function makeBuildableSnowman() {
     get visible() { return parts.some((p) => p.grow > 0.01); },
     update(dt) {
       for (const p of parts) {
-        const rate = p.want ? 1 / GROW_SECONDS[p.stage] : 1 / 14;                                       // it goes up quickly under the hands and melts away slowly
+        const rate = p.want ? 1 / GROW_SECONDS[p.stage] : (1 / 14) * (api.rate ?? 1);                     // it goes up quickly under the hands and melts away slowly (faster in a thaw)
         p.grow += clamp(p.want - p.grow, -rate * dt, rate * dt);
         const e = p.want ? easeOutBack(p.grow) : p.grow * p.grow * (3 - 2 * p.grow);
         p.mesh.scale.setScalar(Math.max(0.001, e));
@@ -65,7 +76,8 @@ const heldPiece = (stage) => {
 
 export function makeSnowBuilding({ world, group, obstacles, updaters, sites, streetY, saved, save, nearestOf }) {
   const folk = sites.map((s, i) => {
-    const sm = makeBuildableSnowman(); sm.group.position.set(s.x, streetY, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(SCALE); group.add(sm.group); updaters.push(sm.update);
+    const sm = makeBuildableSnowman(); sm.rate = meltRateFor(world.tempC); sm.group.position.set(s.x, streetY, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(SCALE); group.add(sm.group);
+    updaters.push((dt) => { sm.rate = meltRateFor(world.tempC); sm.update(dt); });
     const f = { sm, x: s.x, z: s.z, by: null, ob: null, doneAt: 0 };
     const sv = saved?.[i]; if (sv && sv.s > 0 && Date.now() - sv.t < 36 * 3600 * 1000) { sm.setStage(sv.s); f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); if (sv.s >= STAGE_COUNT) f.doneAt = world.t; }
     return f;
@@ -73,7 +85,9 @@ export function makeSnowBuilding({ world, group, obstacles, updaters, sites, str
   const persist = () => save?.(folk.map((f) => ({ s: f.sm.stage, t: Date.now() })));
   const addObstacle = (f) => { if (!f.ob) { f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); } };
   const dropObstacle = (f) => { if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } };
-  const dayOk = (c) => c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn;
+  // snow that will not pack: too warm, or a cold rain that soaks it through
+  const tooWarm = () => world.tempC != null && world.tempC > 6;
+  const dayOk = (c) => c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn && !tooWarm() && !(c.pI > 0.5 && c.precip === 'rain');
   // how high this person can reach with a hand: the little ones put on the lower pieces, the grown-ups finish the top
   const reachOf = (ch) => { try { ch.root.updateMatrixWorld(true); const s = ch.bones.armL.getWorldPosition(new THREE.Vector3()), e = ch.bones.foreL.getWorldPosition(new THREE.Vector3()), h = ch.bones.handL.getWorldPosition(new THREE.Vector3()); return s.y - ch.root.position.y + (s.distanceTo(e) + e.distanceTo(h)) * 0.95; } catch { return 1.2; } };
   const canPlace = (ch, f) => f.sm.centre(Math.min(STAGE_COUNT - 1, f.sm.stage)).y - ch.root.position.y <= reachOf(ch) - 0.03;
@@ -139,11 +153,12 @@ export function makeSnowBuilding({ world, group, obstacles, updaters, sites, str
 
   // a finished snow-person stays a good while (they are proud of it), then the sun takes it; one nobody got round to finishing melts too
   updaters.push(() => {
+    const hot = meltRateFor(world.tempC);
     for (const f of folk) {
-      if (f.sm.stage >= STAGE_COUNT && world.t - f.doneAt > 480 && !f.by) { f.sm.melt(); dropObstacle(f); persist(); }
+      if (f.sm.stage >= STAGE_COUNT && world.t - f.doneAt > 480 / hot && !f.by) { f.sm.melt(); dropObstacle(f); persist(); }
       else if (f.sm.stage > 0 && f.sm.stage < STAGE_COUNT && !f.by && !f.idleSince) f.idleSince = world.t;
       else if (f.by) f.idleSince = 0;
-      if (f.idleSince && world.t - f.idleSince > 900 && !f.by) { f.sm.melt(); dropObstacle(f); f.idleSince = 0; persist(); }
+      if (f.idleSince && world.t - f.idleSince > 900 / hot && !f.by) { f.sm.melt(); dropObstacle(f); f.idleSince = 0; persist(); }
     }
   });
   return { folk, tasks: [scoop, place], persist };

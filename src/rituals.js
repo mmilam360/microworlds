@@ -10,9 +10,10 @@ export const RITUALS = [
   { id: 'bell',       who: ['Otto'],                      task: 'readClock',    at: [12, 0],  days: null,        window: 14, boost: 60 },
   { id: 'market',     who: ['Vera', 'Fenn', 'Elsie'],     task: 'browse',       at: [9, 0],   days: [1, 2, 3, 4, 5, 6], window: 120, boost: 7 },
   { id: 'tea',        who: ['Kai', 'Mara'],               task: 'parkSit',      at: [15, 0],  days: null,        window: 40, boost: 14 },
-  { id: 'sleds',      who: 'kids',                        task: 'sled',         at: [15, 30], days: [5],         window: 60, boost: 16 },
+  { id: 'sleds',      who: 'kids',                        task: 'sledRun',      at: [15, 30], days: [5],         window: 60, boost: 16 },
   { id: 'sundayFire', who: 'all',                         task: 'warm',         at: [18, 0],  days: [0],         window: 40, boost: 10 },
   { id: 'cocoaNight', who: ['Pip', 'Juno', 'Milo', 'Dot'], task: 'cocoa',       at: [19, 15], days: null,        window: 40, boost: 8 },
+  { id: 'choir',      who: ['Vera', 'Nana', 'Elsie', 'Bram', 'Otto', 'Hugo'], task: 'choir', at: [18, 40], days: [3, 5], window: 50, boost: 16 },
 ];
 
 const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };

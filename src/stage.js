@@ -15,13 +15,13 @@ const LINK = 3.4;                                                               
 export class Stage {
   constructor(world, opts = {}) {
     this.w = world; this.on = opts.on !== false; this.acc = 0; this.every = 0.5;
-    this.occ = 0; this.scenes = []; this.want = 3; this._dest = new Map(); this._theme = null; this.learned = new Map();
+    this.occ = 0; this.scenes = []; this.loners = []; this.want = 3; this._dest = new Map(); this._theme = null; this.learned = new Map();
   }
 
   get zone() { return this.w.theme?.stageZone || { x0: -17, x1: 17, z0: -3.5, z1: 7 }; }
   inZone(p) { const z = this.zone; return p.x >= z.x0 && p.x <= z.x1 && p.z >= z.z0 && p.z <= z.z1; }
 
-  /** Where a task happens, if it has a fixed place: the middle of its spots that lie inside the zone (cached per theme). */
+  /** Where a task happens, if it has a fixed place: its spots inside the zone (cached per theme). */
   destOf(task) {
     if (this._theme !== this.w.theme) { this._theme = this.w.theme; this._dest.clear(); }
     if (this._dest.has(task.id)) return this._dest.get(task.id);
@@ -29,7 +29,13 @@ export class Stage {
     if (task.offstage || task.hide) d = { away: true };
     else if (task.spot) {
       const list = (this.w.theme.spots?.[task.spot] || []).filter((s) => this.inZone(s));
-      if (list.length) { const x = list.reduce((a, s) => a + s.x, 0) / list.length, z = list.reduce((a, s) => a + s.z, 0) / list.length; d = { x, z, r: Math.max(1.5, ...list.map((s) => Math.hypot(s.x - x, s.z - z))) }; }
+      if (list.length) {
+        const x = list.reduce((a, s) => a + s.x, 0) / list.length, z = list.reduce((a, s) => a + s.z, 0) / list.length;
+        const r = Math.max(1.5, ...list.map((s) => Math.hypot(s.x - x, s.z - z)));
+        // Compact spot groups (e.g. around the bonfire) behave as one anchor; spread-out spots (benches/trees across town)
+        // keep their individual positions so a huddle at one bench does not falsely penalize benches on the far side of town.
+        d = r <= 4.5 ? { x, z, r } : { spots: list.map((s) => ({ x: s.x, z: s.z })) };
+      }
     }
     if (!d) {                                                                        // no fixed spot (walks to a point, rolls a ball, chops a tree): where do people actually end up doing it?
       const l = this.learned.get(task.id);
@@ -43,8 +49,8 @@ export class Stage {
     this.acc += dt; if (this.acc < this.every) return; this.acc = 0;
     const w = this.w, day = 1 - (w.env?.night ?? 0);
     this.want = day > 0.5 ? 3 : 2;
-    for (const c of w.characters) {                                                 // learn where each kind of task really happens
-      const b = c.brain; if (c.hidden || b.state !== 'perform' || !b.task || b.task.spot) continue;
+    for (const c of w.characters) {                                                 // learn where each fixed-place task really happens (never partner/social tasks that happen anywhere)
+      const b = c.brain; if (c.hidden || b.state !== 'perform' || !b.task || b.task.spot || b.task.partner || b.task.partnerPick || b.task.id === 'chat') continue;
       const l = this.learned.get(b.task.id) || { x: c.x, z: c.z, n: 0, spread: 0 }, a = l.n < 4 ? 0.34 : 0.1;
       l.spread += (Math.hypot(c.x - l.x, c.z - l.z) - l.spread) * a; l.x += (c.x - l.x) * a; l.z += (c.z - l.z) * a; l.n++; this.learned.set(b.task.id, l);
     }
@@ -54,18 +60,42 @@ export class Stage {
     for (const a of vis) { if (comp.has(a)) continue; const stack = [a]; comp.set(a, id); while (stack.length) { const q = stack.pop(); for (const c of vis) if (!comp.has(c) && Math.hypot(q.x - c.x, q.z - c.z) < LINK) { comp.set(c, id); stack.push(c); } } id++; }
     const groups = Array.from({ length: id }, () => []); for (const [c, g] of comp) groups[g].push(c);
     this.scenes = groups.filter((g) => g.length >= 2).map((g) => ({ n: g.length, x: g.reduce((a, c) => a + c.x, 0) / g.length, z: g.reduce((a, c) => a + c.z, 0) / g.length }));
+    this.loners = groups.filter((g) => g.length === 1).map((g) => ({ x: g[0].x, z: g[0].z }));
   }
 
   factor(ch, task) {
     if (!this.on || task.sleep) return 1;
-    const d = this.destOf(task); if (!d) return 1;
     const deficit = this.want - this.scenes.length;                                 // > 0: the frame needs another scene
+    // Social / partner tasks naturally create a 2-person scene wherever two villagers meet: encourage when scenes are scarce.
+    if (task.partner || task.partnerPick || task.id === 'chat') return deficit > 0 ? 1 + Math.min(2, deficit) * 0.9 : 1;
+    const d = this.destOf(task); if (!d) return 1;
     if (d.away) return deficit > 0 && this.occ < this.want * 2 ? 0.8 : 1;           // do not all wander off while the stage is thin
+    if (d.spots) {
+      let free = 0, pairLoner = 0, smallJoin = 0;
+      for (const p of d.spots) {
+        let near = null, nd = 1e9;
+        for (const s of this.scenes) { const dd = Math.hypot(s.x - p.x, s.z - p.z); if (dd < nd) { nd = dd; near = s; } }
+        if (!near || nd >= LINK + 1.5) {
+          if (this.loners.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < LINK + 1.5)) pairLoner++;
+          else free++;
+        } else if (near.n < 3) smallJoin++;
+      }
+      if (deficit > 0) {
+        if (pairLoner > 0) return 1 + Math.min(2, deficit) * 1.3;                   // turns a lone villager into a new 2-person scene
+        if (free > 0) return 1 + Math.min(2, deficit) * 0.2;                        // modest seed for an empty spot without drowning out social scenes
+        if (smallJoin > 0) return 1.2;
+        return 0.3;
+      }
+      return free === 0 && pairLoner === 0 && smallJoin === 0 ? 0.8 : 1;
+    }
     let near = null, nd = 1e9;
     for (const s of this.scenes) { const dd = Math.hypot(s.x - d.x, s.z - d.z); if (dd < nd) { nd = dd; near = s; } }
     const joins = near && nd < LINK + d.r;
     if (deficit > 0) {
-      if (!joins) return 1 + Math.min(2, deficit) * 0.95;                           // starts a scene somewhere new
+      if (!joins) {
+        const pairsLoner = this.loners.some((l) => Math.hypot(l.x - d.x, l.z - d.z) < LINK + d.r);
+        return 1 + Math.min(2, deficit) * (pairsLoner ? 1.3 : 0.2);                 // strongly pair up a loner; lightly seed empty spots
+      }
       if (near.n >= 3) return 0.3;                                                  // yet another body in a scene that already reads adds nothing
       return 1.2;
     }

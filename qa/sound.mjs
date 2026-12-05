@@ -13,8 +13,8 @@ const errs = [];
 async function open(query, autoplay = true) {
   const b = await chromium.launch({ args: autoplay ? [...flags, '--autoplay-policy=no-user-gesture-required'] : flags });
   const ctx = await b.newContext({ viewport: { width: 640, height: 360 }, permissions: ['microphone'] }); const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(`${BASE}?live=0&post=0${query}`, { waitUntil: 'load' });
-  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+  await p.goto(`${BASE}?live=0&post=0${query}`, { waitUntil: 'load' }); // post=0: WebAudio graph check, no rendering needed
+  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18, null, { timeout: 120000 });
   return { b, p };
 }
 
@@ -24,7 +24,8 @@ async function open(query, autoplay = true) {
 
 // 2. on: it plays, it follows the weather, it hushes at night
 { const { b, p } = await open('&sound=1&sensors=1'); await p.waitForTimeout(1200);
-  const state = await p.evaluate(() => ({ ctx: window.__sound?.ctx.state, has: !!window.__sound }));
+  const state = await p.evaluate(() => ({ theme: window.__mw.world.themeId, ctx: window.__sound?.ctx.state, has: !!window.__sound }));
+  assert.equal(state.theme, 'victorian');
   assert.ok(state.has && state.ctx === 'running', 'sound did not start with autoplay allowed: ' + JSON.stringify(state));
   const meas = (secs) => p.evaluate(async (secs) => { const s = window.__sound; let sum = 0, n = 0, peak = 0; const t0 = performance.now();
     while (performance.now() - t0 < secs * 1000) { s.update(0.05); await new Promise((r) => setTimeout(r, 50)); sum += s.level; n++; peak = Math.max(peak, s.level); } return { mean: sum / n, peak }; }, secs);

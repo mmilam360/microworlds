@@ -106,3 +106,21 @@ export function planRoute(g, from, wps, opt) {
   }
   return out;
 }
+
+/** Nearest-point projection onto the union of the main walkable slab and any off-slab walkway corridors.
+ *  Inside the main slab, bd === 0 so walkway aprons never snap villagers sideways; outside the slab,
+ *  choosing the closest clamped point guarantees continuous motion with zero boundary teleportation. */
+export function clampToWalkable(p, rad, b, walkways) {
+  const cl = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  let bx = cl(p.x, b.minX + rad, b.maxX - rad), bz = cl(p.z, b.minZ + rad, b.maxZ - rad);
+  let bd = (bx - p.x) ** 2 + (bz - p.z) ** 2;
+  if (bd > 0 && walkways) {
+    for (const r of walkways) {
+      const cx = cl(p.x, r.x0 + rad, r.x1 - rad), cz = cl(p.z, r.z0 + rad, r.z1 - rad);
+      const cd = (cx - p.x) ** 2 + (cz - p.z) ** 2;
+      if (cd < bd) { bd = cd; bx = cx; bz = cz; }
+    }
+  }
+  p.x = bx; p.z = bz;
+  return p;
+}

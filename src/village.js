@@ -312,7 +312,7 @@ export function makeVillage(o) {
       for (let k = 0; k < 24; k++) {                                   // nothing clear: stand beside the site and pack the base by hand
         const a = (k / 24) * Math.PI * 2, end = { x: site.x + Math.cos(a) * 1.9, z: site.z + Math.sin(a) * 1.9 }, s0 = { x: site.x + Math.cos(a) * 2.7, z: site.z + Math.sin(a) * 2.7 };
         if (!w.free(end) || !w.free(s0)) continue;
-        br.st.len = 4; br.st.site = site; return [s0, { x: (s0.x + end.x) / 2, z: (s0.z + end.z) / 2 }, end];
+        br.st.len = Math.hypot(end.x - s0.x, end.z - s0.z); br.st.site = site; return [s0, { x: (s0.x + end.x) / 2, z: (s0.z + end.z) / 2 }, end];
       }
       return null;
     },
@@ -322,7 +322,7 @@ export function makeVillage(o) {
     travelUpdate(dt, ch, w, br) {
       const m = br.st.ball; if (!m) return;
       const p = ch.root.position, h = ch.root.rotation.y, L = br.st.last || p, step = Math.hypot(p.x - L.x, p.z - L.z); br.st.last = { x: p.x, z: p.z };
-      br.st.rolled += step; const prog = clamp(br.st.rolled / Math.max(4, br.st.len), 0, 1);
+      br.st.rolled += step; const prog = clamp(br.st.rolled / Math.max(1.2, br.st.len), 0, 1);   // full size at the end of whatever lane there was (a 4 m floor left a cramped site's ball half-grown, then it jumped to the base)
       br.st.r = 0.32 + prog * 0.62; br.st.spin += step / br.st.r;
       m.scale.setScalar(br.st.r); m.position.set(p.x + Math.sin(h) * (br.st.r + 0.28), br.st.r, p.z + Math.cos(h) * (br.st.r + 0.28));
       m.rotation.x = br.st.spin; m.rotation.y = h;

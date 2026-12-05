@@ -223,15 +223,15 @@ export class KayKitCharacter extends Character {
   _buildHat(kind, hat) { // same yarn shapes as kenneyrig, sized for a slightly bigger head
     const g = new THREE.Group();
     if (kind === 'beanie') {
-      const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); g.add(dome);
+      const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); dome.userData.hatPrimary = true; g.add(dome);
       const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); g.add(cuff);
       const pom = ball(0.05, hat.cuff || '#fffaf0'); pom.position.y = 0.3; g.add(pom);
     } else if (kind === 'top') {
-      const brim = cyl(0.27, 0.27, 0.025, hat.color, 28); g.add(brim);
-      const crown = cyl(0.17, 0.17, 0.3, hat.color, 28); crown.position.y = 0.16; g.add(crown);
+      const brim = cyl(0.27, 0.27, 0.025, hat.color, 28); brim.userData.hatPrimary = true; g.add(brim);
+      const crown = cyl(0.17, 0.17, 0.3, hat.color, 28); crown.position.y = 0.16; crown.userData.hatPrimary = true; g.add(crown);
       const band = cyl(0.172, 0.172, 0.07, hat.cuff || '#e8c05a', 28); band.position.y = 0.06; g.add(band);
     } else if (kind === 'santa') {
-      const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.16, -0.04); body.rotation.x = -0.25; g.add(body);
+      const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.16, -0.04); body.rotation.x = -0.25; body.userData.hatPrimary = true; g.add(body);
       const trim = cyl(0.235, 0.235, 0.07, '#fffaf0', 24); g.add(trim);
       const pom = ball(0.06, '#fffaf0'); pom.position.set(0, 0.38, -0.13); g.add(pom);
     }
@@ -240,6 +240,7 @@ export class KayKitCharacter extends Character {
 
   /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). Same discipline as kenneyrig. */
   _fitHat() {
+    this.root.updateWorldMatrix(true, true);
     const h = this.j.head, HB = headBox(this.model, this.bones.head);
     if (!HB || HB.isEmpty()) return;
     const headW = HB.max.x - HB.min.x, headH = HB.max.y - HB.min.y;

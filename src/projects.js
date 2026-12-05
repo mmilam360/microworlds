@@ -74,8 +74,13 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   });
   const currentIdx = () => built.findIndex((b) => !S.done.includes(b.id));
   const stageOf = (b) => (S.done.includes(b.id) ? STAGES : (built[currentIdx()] === b ? Math.min(STAGES, Math.floor(S.work / WORK_PER_STAGE)) : 0));
+  // the walls go up only once nobody is standing on the plot: someone crossing the unbuilt site used to find themselves inside the new
+  // footprint for a frame and get shoved out of it. Until it is clear the stage waits (the work is already counted) and is shown a moment later.
+  const onPlot = (b) => world.characters.some((c) => !c.hidden && (b.rect ? Math.abs(c.x - b.site.x) < b.rect.hw + 0.1 && Math.abs(c.z - b.site.z) < b.rect.hd + 0.1 : Math.hypot(c.x - b.site.x, c.z - b.site.z) < b.round + 0.1));
   const refresh = (pop) => built.forEach((b) => {
     const st = stageOf(b);
+    b.pending = false;
+    if (st > b.shown && !b.obs && st >= 1 && onPlot(b)) { b.pending = pop ? 'pop' : 'quiet'; return; }
     if (st > b.shown && !b.obs && st >= 1) { b.obs = b.rect ? { type: 'rect', x0: b.site.x - b.rect.hw, x1: b.site.x + b.rect.hw, z0: b.site.z - b.rect.hd, z1: b.site.z + b.rect.hd } : { type: 'circle', x: b.site.x, z: b.site.z, r: b.round }; obstacles.push(b.obs); }
     b.g.visible = st >= 1; b.stages.forEach((arr, k) => arr.forEach((o) => { o.visible = k < st; }));
     if (pop && st > b.shown) { b.g.userData.pop = 1; for (let i = 0; i < 9; i++) world.fx.puff(b.site.x + rnd(-1.2, 1.2), rnd(0.2, 1.4), b.site.z + rnd(-1, 1), { color: '#ffffff', size: 0.26, grow: 1.7, life: 1.3, vy: 0.45, opacity: 0.7, gravity: 0.2 }); }
@@ -96,7 +101,19 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
 
   // where a wall is, along a bearing from its centre: builders stand a hand's reach from it and press on that spot
   const edge = (b, a) => { const dx = Math.cos(a), dz = Math.sin(a), t = b.rect ? Math.min(b.rect.hw / (Math.abs(dx) + 1e-6), b.rect.hd / (Math.abs(dz) + 1e-6)) : b.round; return { x: b.site.x + dx * t, z: b.site.z + dz * t, dx, dz }; };
-  const ring = (b) => { const out = []; for (let k = 0; k < 16; k++) { const e = edge(b, (k / 16) * Math.PI * 2); out.push({ x: e.x + e.dx * 0.2, z: e.z + e.dz * 0.2, ex: e.x, ez: e.z }); } return out; };
+  // Offset rectangular build spots outward along the hit wall face normal(s) by 0.22 m (0.12 m past onPlot's +0.10 m margin, safely clear of tol=0.08 even at 45-degree corners).
+  const ring = (b) => {
+    const out = [];
+    for (let k = 0; k < 16; k++) {
+      const e = edge(b, (k / 16) * Math.PI * 2);
+      if (b.rect) {
+        const hitX = Math.abs(Math.abs(e.x - b.site.x) - b.rect.hw) < 1e-3, hitZ = Math.abs(Math.abs(e.z - b.site.z) - b.rect.hd) < 1e-3;
+        const ox = hitX ? Math.sign(e.dx) * 0.22 : 0, oz = hitZ ? Math.sign(e.dz) * 0.22 : 0;
+        out.push({ x: e.x + ox, z: e.z + oz, ex: e.x, ez: e.z });
+      } else out.push({ x: e.x + e.dx * 0.22, z: e.z + e.dz * 0.22, ex: e.x, ez: e.z });
+    }
+    return out;
+  };
   const workY = (b) => [0.3, 0.7, 0.95, 0.8][Math.min(3, Math.floor(S.work / WORK_PER_STAGE))];
   const task = {
     id: 'buildProject', errand: true, pose: 'decorate', dur: [7, 10], outdoor: true, micro: false,
@@ -128,12 +145,15 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   let acc = 0, t = 0;
   updaters.push((dt, env) => {
     t += dt; acc += dt;
+    for (const b of built) if (b.pending && !onPlot(b)) { refresh(b.pending === 'pop'); break; }   // the plot is clear now: up it goes
     for (const b of built) { const p = b.g.userData.pop; if (p > 0) { b.g.userData.pop = Math.max(0, p - dt * 2.2); const k = 1 + Math.sin(b.g.userData.pop * Math.PI) * 0.06; b.g.scale.set(k, 1 / k, k); } }
     for (const m of glass) m.emissiveIntensity = m.userData.bulb ? 0.2 + env.night * 3 : env.night * 2.2;
     for (const b of built) { const lit = b.shown >= STAGES ? 1 : 0; b.lamp.intensity = lit * env.night * 9; b.pool.material.opacity = lit * Math.max(0, env.night - 0.1) * 0.7; }
     if (pulseT > 0) { pulseT -= dt; pulse.material.opacity = Math.max(0, Math.min(1, pulseT / 6)) * (0.35 + 0.35 * Math.sin(t * 2.2)); } else pulse.material.opacity = 0;
-    if (acc > 20) { acc = 0; S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true; }
+    if (acc > 300) { acc = 0; S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true; }
   });
 
-  return { task, state: S, built, stageOf, cur, sites, workToday, WORK_TOTAL, get pulsing() { return pulseT > 0; }, contribute, refresh };
+  const flushSave = () => { S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true; };
+
+  return { task, state: S, built, stageOf, cur, sites, workToday, WORK_TOTAL, get pulsing() { return pulseT > 0; }, contribute, refresh, flushSave };
 }

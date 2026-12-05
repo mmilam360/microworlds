@@ -129,7 +129,7 @@ export function makeSnowBuilding({ world, group, obstacles, updaters, sites, str
       const a = Math.atan2(ch.z - f.z, ch.x - f.x), p = { x: f.x + Math.cos(a) * 0.68, z: f.z + Math.sin(a) * 0.68 };
       return [{ x: p.x, z: p.z, yaw: faceYaw(p, f), tol: 0.3 }];
     },
-    enter(ch, w, br) { const f = br.snowSite; br.st.t = 0; br.st.placed = false; if (!f) { br.endTask(); return; } br.st.stage = Math.min(STAGE_COUNT - 1, f.sm.stage); br.st.target = f.sm.centre(br.st.stage).clone(); },
+    enter(ch, w, br) { const f = br.snowSite; br.st.t = 0; br.st.placed = false; if (!f) { br.endTask('invalid'); return; } br.st.stage = Math.min(STAGE_COUNT - 1, f.sm.stage); br.st.target = f.sm.centre(br.st.stage).clone(); },
     update(dt, ch, w, br) {
       const f = br.snowSite; if (!f) return; const st = br.st; st.t += dt;
       ch.lookAtYaw(faceYaw(ch.root.position, f)); shuffleToward(ch, f.sm.group.position, dt, 0.6, 0.4);

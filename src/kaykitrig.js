@@ -84,21 +84,76 @@ function measureStride(scene, clip) {
 }
 
 // our pose vocabulary -> the KayKit authored clips
-const LOOP = { idle: 'Idle', wander: 'Idle', arrive: 'Walking_A', leave: 'Walking_A', sleep: 'Lie_Idle', inside: 'Sit_Floor_Idle', sit: 'Sit_Floor_Idle', cocoa: 'Sit_Floor_Idle', read: 'Sit_Floor_Idle', fish: 'Sit_Floor_Idle', snowAngel: 'Lie_Idle', sandcastle: 'Sit_Floor_Idle', skipStone: 'Sit_Floor_Idle', coconut: 'Sit_Floor_Idle', snowman: 'PickUp', skate: 'Walking_C', sitChair: 'Sit_Chair_Idle' };
+const LOOP = {
+  idle: 'Idle', wander: 'Idle', arrive: 'Walking_A', leave: 'Walking_A', sleep: 'Lie_Idle', inside: 'Sit_Floor_Idle',
+  sit: 'Sit_Floor_Idle', sitChair: 'Sit_Chair_Idle', sitSled: 'Sit_Floor_Idle', cocoa: 'Sit_Chair_Idle', read: 'Sit_Chair_Idle',
+  fish: 'Sit_Floor_Idle', roast: 'Use_Item', snowAngel: 'Lie_Idle', sandcastle: 'Sit_Floor_Idle', skipStone: 'Sit_Floor_Idle',
+  coconut: 'Sit_Floor_Idle', snowman: 'PickUp', skate: 'Walking_C', carry: 'Interact',
+};
 const GESTURE = {
   wave: 'Cheer', waveBack: 'Cheer', cheer: 'Cheer', dance: 'Cheer', stretch: 'Cheer', hop: 'Cheer', hop1: 'Cheer',
   shrug: 'Interact', cmdIdle: 'Cheer', poke: 'Interact', hand2head: 'Interact', warm: 'Interact', decorate: 'Interact',
   drink: 'Use_Item', reach: 'Interact', toss: 'Throw', blowHands: 'Interact', tie: 'Interact', yawn: 'Idle',
   scratch: 'Interact', watch: 'Interact', fan: 'Interact', checkWatch: 'Interact', stubToe: 'Interact', look: 'Idle',
-  lookUp: 'Idle', chat: 'Idle', snowball: 'Idle', crouch: 'PickUp', bow: 'Interact', chop: '1H_Melee_Attack_Chop',
+  lookUp: 'Idle', chat: 'Interact', snowball: 'Idle', crouch: 'PickUp', bow: 'Interact', chop: '1H_Melee_Attack_Chop',
   splat: 'Sit_Floor_Idle', stumble: 'Dodge_Forward', fall: 'Sit_Floor_Idle', dragged: 'Sit_Floor_Idle',
   quake: 'Dodge_Backward', sneeze: 'Interact', trip: 'Dodge_Backward', angel: 'Lie_Idle', shiver: 'Idle', carry: 'Interact',
 };
 Object.assign(GESTURE, {                                            // reactions to the room: authored clips, snapped in
   shadeEyes: 'Block', flinch: 'Hit_B', jumpLook: 'Jump_Full_Short', shield: 'Blocking', brace: 'Blocking', pointUp: 'Spellcast_Raise', recoil: 'Dodge_Backward',
 });
-const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15 };
+const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15, roast: 0.7 };
 const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise']);   // play through once and hold
+export const SEATED_POSES = new Set(['sit', 'sitChair', 'sitSled', 'cocoa', 'read', 'fish']);
+export const LYING_POSES = new Set(['sleep', 'snowAngel', 'angel', 'fall', 'splat', 'dragged']);
+const BENCH_SIT_POSES = new Set(['sitChair', 'cocoa', 'read']);
+const TALK_CYCLE = ['Interact', 'Use_Item', 'Interact', 'Idle', 'Use_Item'];
+const LISTEN_CYCLE = ['Idle', 'Idle', 'Use_Item', 'Idle'];
+
+/** Authoritative KayKit clip selection: explicit task poses and locomotion modes win over generic velocity/item fallbacks. */
+export function selectKayKitClip({
+  pose = 'idle', moving = false, vel = 0, hidden = false, reacting = false,
+  brainState = 'idle', seatedOnBench = false, skatesOn = false,
+  item = null, carryMode = false, nomWalk = null, nomRun = null, t = 0, lph = 0,
+}) {
+  if (reacting) {
+    const clip = (GESTURE[pose] && GESTURE[pose] !== 'idle') ? GESTURE[pose] : (LOOP[pose] || 'Idle');
+    return { target: clip, rate: CLIP_RATE[pose] || 1, fade: 0.07, walking: false };
+  }
+  if (LYING_POSES.has(pose)) {
+    return { target: LOOP[pose] || GESTURE[pose] || 'Lie_Idle', rate: CLIP_RATE[pose] || 1, fade: 0.24, walking: false };
+  }
+  if (seatedOnBench || SEATED_POSES.has(pose)) {
+    const target = (seatedOnBench || BENCH_SIT_POSES.has(pose)) ? 'Sit_Chair_Idle' : 'Sit_Floor_Idle';
+    return { target, rate: 1, fade: 0.24, walking: false };
+  }
+  const activeMove = !hidden && (moving ? vel > 0.08 : (brainState !== 'perform' && vel > 0.35));
+  if (pose === 'skate' || (skatesOn && activeMove)) {
+    const ratio = nomWalk ? vel / nomWalk : vel / 1.5;
+    return { target: LOOP.skate, rate: activeMove ? clamp(ratio * 0.78, 0.55, 1.35) : 0.75, fade: 0.16, walking: activeMove };
+  }
+  if (activeMove) {
+    const ratio = nomWalk ? vel / nomWalk : 1;
+    if (nomRun && ratio > 1.7) return { target: 'Running_A', rate: clamp(vel / nomRun, 0.7, 1.5), fade: 0.16, walking: true };
+    return { target: 'Walking_A', rate: clamp(ratio, 0.55, 1.8), fade: 0.16, walking: true };
+  }
+  if (pose === 'talk') {
+    const idx = Math.floor((t + lph) / 2.2) % TALK_CYCLE.length;
+    return { target: TALK_CYCLE[(idx + TALK_CYCLE.length) % TALK_CYCLE.length], rate: 0.85, fade: 0.24, walking: false };
+  }
+  if (pose === 'listen') {
+    const idx = Math.floor((t + lph) / 2.6) % LISTEN_CYCLE.length;
+    return { target: LISTEN_CYCLE[(idx + LISTEN_CYCLE.length) % LISTEN_CYCLE.length], rate: 0.75, fade: 0.24, walking: false };
+  }
+  if (pose && pose !== 'idle' && pose !== 'carry' && (GESTURE[pose] || LOOP[pose])) {
+    const clip = (GESTURE[pose] && GESTURE[pose] !== 'idle') ? GESTURE[pose] : (LOOP[pose] || 'Idle');
+    return { target: clip, rate: CLIP_RATE[pose] || 1, fade: 0.24, walking: false };
+  }
+  if (carryMode && item && (pose === 'carry' || pose === 'idle' || !pose)) {
+    return { target: '2H_Melee_Idle', rate: 1, fade: 0.24, walking: false };
+  }
+  return { target: LOOP[pose] || 'Idle', rate: CLIP_RATE[pose] || 1, fade: 0.24, walking: false };
+}
 
 /** Which local axis (and sign) of `bone` tips the face UP, measured on this skeleton rather than assumed. */
 function probePitch(bone, root) {
@@ -205,6 +260,7 @@ export class KayKitCharacter extends Character {
     for (const clip of src.clips) {
       const a = this.mixer.clipAction(clip);
       if (ONCE.has(clip.name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+      else a.setLoop(THREE.LoopRepeat, Infinity);
       this.actions.set(clip.name, a);
     }
     this.lookPitch = 0; this.pitchOff = 0; this._applied = []; this._life = []; this._lph = Math.random() * 6.28;
@@ -217,7 +273,10 @@ export class KayKitCharacter extends Character {
   _hat() {
     const hat = this.outfit.hat; if (!hat) return;
     this.hat = hat.type ? this._buildHat(hat.type, hat) : null;
-    if (this.hat) this.j.head.add(this.hat); // fitted live on the first frames
+    if (this.hat) {
+      this.j.head.add(this.hat); // fitted live once visible & skeleton matrices are updated
+      this.hatHome = { p: new THREE.Vector3(0, 0.32, 0), s: this.hat.scale.clone() };
+    }
   }
 
   _buildHat(kind, hat) { // same yarn shapes as kenneyrig, sized for a slightly bigger head
@@ -240,24 +299,26 @@ export class KayKitCharacter extends Character {
 
   /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). Same discipline as kenneyrig. */
   _fitHat() {
-    this.root.updateWorldMatrix(true, true);
+    this.root.updateWorldMatrix(true, false);
+    this.root.updateMatrixWorld(true); // MUST call updateMatrixWorld so SkinnedMesh.bindMatrixInverse stays synced without waiting for WebGLRenderer.render()
     const h = this.j.head, HB = headBox(this.model, this.bones.head);
     if (!HB || HB.isEmpty()) return;
     const headW = HB.max.x - HB.min.x, headH = HB.max.y - HB.min.y;
     const hb = new THREE.Box3().setFromObject(this.hat);
     const curW = Math.max(0.001, hb.max.x - hb.min.x);
     if (curW > 0.001 && Math.abs(curW - headW * 1.02) / headW > 0.04) this.hat.scale.multiplyScalar((headW * 1.02) / curW);
-    this.hat.updateWorldMatrix(true, true);
+    this.hat.updateMatrixWorld(true);
     const baseWorld = new THREE.Vector3((HB.min.x + HB.max.x) / 2, HB.max.y - headH * 0.14, (HB.min.z + HB.max.z) / 2);
     this.hat.position.copy(h.worldToLocal(baseWorld.clone()));
     if (this.hatLost) return;
     this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
   }
 
-  _updateHatFit() {
+  _updateHatFit(dt = 0.05) {
     if (!this.hat || this.hatLost) { this._hatFitT = 3; return; }
+    if (this.hidden || !this.root.visible) return; // never fit or consume fit window while hidden/unrendered (e.g. night-boot sleepers)
     if ((this._hatFitT ?? 0) >= 2.5) return;
-    this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + 0.05;
+    this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + Math.max(0.01, dt);
   }
 
   /** An unhurried stroll: absolute world speed proportional to body size (the raw stride measure under-shoots on KayKit). */
@@ -275,6 +336,11 @@ export class KayKitCharacter extends Character {
   /** Both hands settle on whatever is carried (the arms are solved onto the item, not nudged by a canned rotation). */
   _updateCarry(dt) {
     if (!this.carryMode) return;
+    if (this.pose === 'sitSled') {
+      _v3a.set(0, 0.22, -0.26); // seat the sled directly under the gliding child
+      this.carryG.position.lerp(_v3a, 1 - Math.exp(-14 * dt));
+      return;
+    }
     const a = this.j.handA.getWorldPosition(_v3a), c = this.j.handB.getWorldPosition(_v3b);
     const mid = a.add(c).multiplyScalar(0.5);
     this.root.worldToLocal(mid);
@@ -302,7 +368,7 @@ export class KayKitCharacter extends Character {
 
   _applyReach(dt) {
     let want = this._reachAge < 0.25 ? this._reach : null;
-    if (!want && this.carryMode && this.item && !this.hidden) want = { hold: true, k: 1, lean: 0 };
+    if (!want && this.carryMode && this.item && !this.hidden && this.pose !== 'sitSled') want = { hold: true, k: 1, lean: 0 };
     this._reachAge += dt;
     const target = want ? 1 : 0;
     this._reachK += (target * (want?.k ?? 1) - this._reachK) * Math.min(1, dt * (want ? 9 : 6));
@@ -343,7 +409,6 @@ export class KayKitCharacter extends Character {
   }
 
   update(dt) {
-    this._updateHatFit();
     this.t += dt;
     if (this.moving) this.walkPhase += dt * this.speed * 8.5;
     if (this.squash > 0) this.squash = Math.max(0, this.squash - dt * 3.5);
@@ -356,24 +421,30 @@ export class KayKitCharacter extends Character {
     if (_outlineMat && this.brain?.w) { const n = this.brain.w.env.night, th = this.brain.w.theme; if (th.outlineColor) _outlineMat.color.set(th.outlineColor); else _outlineMat.color.lerpColors(OUT_DAY, OUT_NIGHT, Math.min(1, Math.max(0, (n - 0.25) / 0.5))); _outlineMat.opacity = (0.88 - 0.2 * n) * (th.outlineMul ?? 1); }
     if (this.shadowBlob && this.brain?.w?.theme.blobMul) this.shadowBlob.material.opacity = Math.min(1, 0.6 * this.brain.w.theme.blobMul);
     const reacting = this.brain?.state === 'react';
-    const walking = this.vel > 0.12 && !this.hidden && !reacting;          // a reaction wins over being shoved along
+    const lastWp = this.brain?.wps?.length ? this.brain.wps[this.brain.wps.length - 1] : null;
+    const groundY = this.brain?.w?.groundY ? this.brain.w.groundY(p.x, p.z) : 0;
+    const seatedOnBench = this.brain?.state === 'perform' && lastWp?.y != null && lastWp.y > groundY + 0.15;
     const scaleW = this.model.scale.x * this.baseScale;
     const nomWalk = this.stride?.walk ? this.stride.walk * scaleW : null, nomRun = this.stride?.run ? this.stride.run * scaleW : null;
-    let target, rate = 1;
-    if (walking) {
-      const ratio = nomWalk ? this.vel / nomWalk : 1;
-      if (nomRun && ratio > 1.7) { target = 'Running_A'; rate = clamp(this.vel / nomRun, 0.7, 1.5); } else { target = 'Walking_A'; rate = clamp(ratio, 0.55, 1.8); }
-    } else if (this.item && !this.moving) target = '2H_Melee_Idle';            // standing with something in both hands
-    else target = (GESTURE[this.pose] && GESTURE[this.pose] !== 'idle' ? GESTURE[this.pose] : LOOP[this.pose] || 'Idle');
-    if (!walking) rate = CLIP_RATE[this.pose] || 1;
+    const { target, rate, fade, walking } = selectKayKitClip({
+      pose: this.pose, moving: this.moving, vel: this.vel, hidden: this.hidden, reacting,
+      brainState: this.brain?.state || 'idle', seatedOnBench, skatesOn: !!this.skatesOn,
+      item: this.item, carryMode: !!this.carryMode, nomWalk, nomRun, t: this.t, lph: this._lph,
+    });
     this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
-    this.crossTo(target, reacting ? 0.07 : walking ? 0.16 : 0.24);       // reactions snap in: the room did something NOW
+    this.crossTo(target, fade);
+    // Align Sit_Chair_Idle hips onto bench seats so knees clear the front lip and feet hang down below the bench top.
+    const onRaisedSeat = target === 'Sit_Chair_Idle' && (seatedOnBench || p.y > groundY + 0.15);
+    const rigK = 1 - Math.exp(-12 * Math.max(0.01, dt));
+    this.j.rig.position.y += ((onRaisedSeat ? -0.21 : 0) - this.j.rig.position.y) * rigK;
+    this.j.rig.position.z += ((onRaisedSeat ? 0.17 : 0) - this.j.rig.position.z) * rigK;
     // head look-at (and look-up) layered on top of the clip
     const head = this.bones.head;
     for (let i = this._applied.length - 1; i >= 0; i--) { const a = this._applied[i]; a.b.rotateOnAxis(a.v, -a.ang); }
     this._applied.length = 0;
     if (head) head.rotateY(-this._appliedHead);
     this.mixer.update(dt);
+    this._updateHatFit(dt);
     const want = this.lookYaw != null ? clamp(wrapAngle(this.lookYaw - this.root.rotation.y), -1.2, 1.2) : 0;
     this.lookOff += (want - this.lookOff) * Math.min(1, dt * 7);
     this._appliedHead = this.lookOff * 0.6;
@@ -388,6 +459,9 @@ export class KayKitCharacter extends Character {
       if (pc) add(pc.b, pc.ax.v, Math.sin(this.t * 1.75 + ph) * 0.018);                                      // breath
       add(this.bones.hip, _Z, Math.sin(this.t * 0.52 + ph * 1.3) * 0.032 + dir * wind * 0.05);              // shifts weight; leans downwind into a gust
       add(this.bones.hip, _Y, Math.sin(this.t * 0.31 + ph * 0.7) * 0.04);                                   // a slow turn of the hips
+    } else if (LIFE_ON && this.pose === 'skate' && walking && !reacting && !this.hidden) {
+      const b = this.bones.hip;
+      if (b) { const ang = Math.sin(this.t * 2.4 + this._lph) * 0.09; b.rotateOnAxis(_Z, ang); this._life.push({ b, v: _Z, ang }); }
     }
     this.pitchOff += ((this.lookPitch || 0) - this.pitchOff) * Math.min(1, dt * 9);
     if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
@@ -413,7 +487,8 @@ export class KayKitCharacter extends Character {
     }
     if (!this.cur) { next.reset().play(); next.time = Math.random() * next.getClip().duration; this.cur = name; return; }
     next.reset().fadeIn(fade).play();
-    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; next.setLoop(THREE.LoopRepeat, Infinity); }   // (2200 is LoopOnce: after one pass the action disabled itself and the body dropped to the bind pose - the T-pose)
+    if (!ONCE.has(name)) next.setLoop(THREE.LoopRepeat, Infinity);
+    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; }   // (2200 is LoopOnce: after one pass the action disabled itself and the body dropped to the bind pose - the T-pose)
     this.actions.get(this.cur)?.fadeOut(fade);
     this.cur = name;
   }
@@ -421,11 +496,13 @@ export class KayKitCharacter extends Character {
 
 function headBox(model, headBone) {
   if (!headBone) return null;
-  model.updateWorldMatrix(true, true);
+  model.updateWorldMatrix(true, false);
+  model.updateMatrixWorld(true); // updates SkinnedMesh.bindMatrixInverse for every skinned child before getVertexPosition()
   const box = new THREE.Box3(), v = new THREE.Vector3();
   model.traverse((o) => {
     if (!o.isSkinnedMesh || !o.visible || o.userData.outline) return;   // a hidden helmet (or an outline shell) must not size the hat
     const idx = o.skeleton.bones.indexOf(headBone); if (idx < 0) return;
+    o.skeleton.update();                                                // ensure boneMatrices match live bone world matrices even before first WebGL render
     const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
     for (let i = 0; i < si.count; i++) {
       let wgt = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === idx) wgt += sw.getComponent(i, k);

@@ -194,8 +194,13 @@ export function buildVictorian(world) {
   const stepOut = (d, k) => ({ x: d.p.x + d.fx * k, z: d.p.z - d.fy * k });
   const hp = stepOut(homeDoor, 0.2);
   const home = { x: hp.x, z: hp.z, yaw: outward(homeDoor), shared: true };
-  const fireStand = [], ringN = 8;
-  for (let i = 0; i < ringN; i++) { const a = (i / ringN) * Math.PI * 2 + 0.2, p = { x: FP.x + Math.cos(a) * 1.98, z: FP.z + Math.sin(a) * 1.98 }; fireStand.push({ ...p, yaw: faceTo(p, FP) }); }
+  // Bonfire standing ring: placed at r = 2.38 m (outside campfire's 1.615 m obstacle + 0.5 m steering repulsion and 0.4 m nav inflation)
+  // plus outer-gap spots between the fire benches so crowded evenings never wedge walkers against the fire ring.
+  const fireStand = [], ringN = 10;
+  for (let i = 0; i < ringN; i++) {
+    const a = (i / ringN) * Math.PI * 2 + 0.16, p = { x: FP.x + Math.cos(a) * 2.38, z: FP.z + Math.sin(a) * 2.38 };
+    fireStand.push({ ...p, yaw: faceTo(p, FP), tol: 0.28 });
+  }
   const clockLook = [{ x: -6.8, z: -33.2 }, { x: -10.0, z: -34.4 }, { x: -12.6, z: -33.0 }, { x: -4.4, z: -32.4 }, { x: -2.6, z: -28.0 }].map((p) => ({ ...p, yaw: faceTo(p, ckPos) }));
   const spots = { home: [home], fireStand, fireSeat: S.fireSeat || [], clockLook, parkBench: S.parkBench || [], skateBench: S.skateBench || [], iceFish: S.iceFish || [], pondEdge: S.pondEdge || [],
     tree: S.tree || [], birdFeeder: S.birdFeeder || [], stall: S.stall || [], well: S.well || [], snowman: S.snowman || [], sledSpot: S.sledSpot || [] };
@@ -210,6 +215,13 @@ export function buildVictorian(world) {
       const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, dx = j >= 0 ? (b.x - a.x) / best : 1, dz = j >= 0 ? (b.z - a.z) / best : 0;
       for (const k of [-0.6, 0, 0.6]) obstacles.push({ type: 'circle', x: cx + dx * k, z: cz + dz * k, r: 0.36, soft: true });
     }
+  }
+  // Add outer-ring fireStand spots in the open cobble gaps between the three fire benches (well clear of soft bench circles).
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.26, p = { x: FP.x + Math.cos(a) * 3.25, z: FP.z + Math.sin(a) * 3.25 };
+    const clearOfBenches = obstacles.every((o) => (o.type === 'circle' ? Math.hypot(p.x - o.x, p.z - o.z) >= o.r + (o.soft ? 0.95 : 0.45) : p.x <= o.x0 - 0.45 || p.x >= o.x1 + 0.45 || p.z <= o.z0 - 0.45 || p.z >= o.z1 + 0.45));
+    const spaced = fireStand.every((q) => Math.hypot(p.x - q.x, p.z - q.z) >= 1.2);
+    if (clearOfBenches && spaced && fireStand.length < 14) fireStand.push({ ...p, yaw: faceTo(p, FP), tol: 0.28 });
   }
   // ------------------------------------------------------------------ a house with somebody in it: a chimney smoking, a lamp at the step
   // the door each person went in at keeps its own chimney lit while they are indoors (and a faint warm halo on the step), so a
@@ -274,8 +286,11 @@ export function buildVictorian(world) {
   const rawShed = S.shed?.[0] || { x: -30.5, z: -26.5 };
   const shedAt = { x: rawShed.x === -28 ? -27.8 : rawShed.x, z: Math.max(rawShed.z, -21.8) };
   const shed = makeShed(shedAt.x, shedAt.z); group.add(shed.group); obstacles.push({ type: 'rect', x0: shed.x - 1.9, x1: shed.x + 1.9, z0: shed.z - 1.9, z1: shed.z + 1.9 });
-  const AT_FIRE = new Set(['warm', 'cocoa', 'stokeFire', 'roast']);
-  const fireCrowd = (me) => (world.characters.filter((o) => o !== me && !o.hidden && AT_FIRE.has(o.brain.task?.id)).length >= 5 ? 0.1 : 1);
+  const AT_FIRE = new Set(['warm', 'cocoa', 'stokeFire', 'roast', 'evening-read']);
+  const fireCrowd = (me) => {
+    const n = world.characters.filter((o) => o !== me && !o.hidden && AT_FIRE.has(o.brain.task?.id)).length;
+    return n >= 7 ? 0.12 : n >= 5 ? 0.45 : 1;
+  };
   const setpieces = makeSetPieces({ world, group, obstacles, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry }, benchAt: null, fireAt: { x: FP.x, z: FP.z }, shed, trail: () => {}, fireCrowd });
 
   const snow = makeSnowBuilding({ world, group, obstacles, updaters, sites: spots.snowman, streetY: STREET_Y, saved: VIC.folk, save: (arr) => { VIC.folk = arr; dir.dirty = true; } });
@@ -446,8 +461,16 @@ export function buildVictorian(world) {
         const st = br.st;
         if (st.hitT > 0) { st.hitT -= dt; ch.pose = 'stumble'; }                          // one got through: knocked back a step
         else if (st.dodgeT > 0) {
-          st.dodgeT -= dt; ch.pose = 'shiver';                                           // it slapped past: a smooth duck aside (no single-tick teleport)
-          if (st.dodgeV) { ch.root.position.x += st.dodgeV.x * dt; ch.root.position.z += st.dodgeV.z * dt; w.resolve(ch.root.position, 0.2); }
+          const stepDt = Math.min(dt, st.dodgeT);
+          st.dodgeT -= stepDt; ch.pose = 'shiver';                                       // it slapped past: a smooth sidestep (never a single-tick teleport)
+          if (st.dodgeV) {
+            const u = 1 - st.dodgeT / (st.dodgeDur || 0.45);
+            const ease = Math.sin(Math.PI * clamp(u, 0, 1)) * (Math.PI / 2);             // smooth bell velocity curve (integral = 1, zero start/stop snap)
+            const dx = st.dodgeV.x * stepDt * ease, dz = st.dodgeV.z * stepDt * ease;
+            const maxStep = ch.pace() * 1.45 * stepDt;
+            const d = Math.hypot(dx, dz), k = d > maxStep && d > 1e-6 ? maxStep / d : 1;
+            ch.root.position.x += dx * k; ch.root.position.z += dz * k; w.resolve(ch.root.position, 0.2);
+          }
         }
         else { st.dodgeV = null; ch.pose = other.brain.st.phase === 0 && other.brain.task?.id === 'snowball' ? 'shrug' : 'idle'; }
         return;
@@ -473,9 +496,12 @@ export function buildVictorian(world) {
             const fb = foe.brain;
             if (hit) { fb.st.hitT = 0.5; foe.say('!', 0.8); ch.say('star', 1.6); fb.revenge = { who: ch, until: w.t + 45 }; }
             else {                                                                          // it flies past: a smooth sidestep over dodgeT (never a single-frame teleport)
-              const dur = 0.45, side = Math.random() < 0.5 ? -1 : 1, off = rnd(0.35, 0.55);
-              fb.st.dodgeT = dur;
-              fb.st.dodgeV = { x: Math.cos(ch.root.rotation.y) * side * (off / dur), z: -Math.sin(ch.root.rotation.y) * side * (off / dur) };
+              const dur = 0.45, off = rnd(0.35, 0.55);
+              const rx = Math.cos(ch.root.rotation.y), rz = -Math.sin(ch.root.rotation.y);
+              let side = Math.random() < 0.5 ? -1 : 1;
+              if (!w.free({ x: foe.x + rx * side * off, z: foe.z + rz * side * off }) && w.free({ x: foe.x - rx * side * off, z: foe.z - rz * side * off })) side = -side;
+              fb.st.dodgeT = dur; fb.st.dodgeDur = dur;
+              fb.st.dodgeV = { x: rx * side * (off / dur), z: rz * side * (off / dur) };
             }
           } });
         }

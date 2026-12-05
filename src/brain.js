@@ -100,7 +100,7 @@ export class Brain {
     else if (task.waypoints) wps = task.waypoints(c, w, ch, this);
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
     wps = this._stepOffBench(w.route(ch.root.position, wps));
-    this.task = task; this.lastTask = task.id; this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id);
+    this.task = task; this.lastTask = task.id; this.anchor = task.spot || (task.id === 'roast' ? 'fireStand' : 'none'); this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id); w.noteTaskStart?.(task, this.anchor);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
     ch.lookAtYaw(null);
@@ -117,7 +117,7 @@ export class Brain {
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
-    this.task = task; this.lastTask = task.id; this.wps = this._stepOffBench(this.w.route(ch.root.position, wps)); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id);
+    this.task = task; this.lastTask = task.id; this.anchor = task.spot || 'none'; this.wps = this._stepOffBench(this.w.route(ch.root.position, wps)); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id); this.w.noteTaskStart?.(task, this.anchor);
     ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0;
     return true;
@@ -135,14 +135,20 @@ export class Brain {
     return true;
   }
 
-  endTask() {
+  endTask(reason = 'complete') {
     const ch = this.ch, t = this.task;
+    if (t && reason && reason !== 'complete') {
+      this.w.noteTaskAbort?.({
+        t: +(this.w.t || 0).toFixed(2), who: ch.name, task: t.id, anchor: this.anchor || t.spot || 'none',
+        reason, state: this.state, stuckT: +(this.stuckT || 0).toFixed(2), travelT: +(this.travelT || 0).toFixed(1),
+      });
+    }
     if (t?.exit) t.exit(ch, this.w, this);
     ch.holdItem(null); ch.moving = false; ch.pose = 'idle'; ch.lookAtYaw(null);
     ch.speed = ch.pace();
     this.w.release(ch);
     if (this.cargo) { this.cargo.done?.(ch, this.w); this.cargo = null; } // a traveller's load is put down where it belongs
-    this.task = null; this.partner = null; this.state = 'idle'; this.timer = rnd(1.4, 3.4); this.faceTo = null; // a beat to take stock before the next thing
+    this.task = null; this.anchor = null; this.partner = null; this.state = 'idle'; this.timer = rnd(1.4, 3.4); this.faceTo = null; // a beat to take stock before the next thing
   }
 
   // ---- reactions (override whatever the character is doing) ---------------------------
@@ -439,7 +445,7 @@ export class Brain {
       if (!other || this.pri() <= other.brain.pri()) {
         const q = this.localDetour({ x: p.x + (p.x - (other?.root.position.x ?? p.x - 1)) * 3, z: p.z + (p.z - (other?.root.position.z ?? p.z)) * 3 });
         this.overlapT = 0;
-        if (q) { this.cancelMicro(); if (this.task) this.endTask(); this.begin(w.theme.arriveTask, [q]); return true; }
+        if (q) { this.cancelMicro(); if (this.task) this.endTask('wedged'); this.begin(w.theme.arriveTask, [q]); return true; }
       }
     }
   }
@@ -522,7 +528,7 @@ export class Brain {
       if (this.stuckT > 1.4 && this.detours < 2 && !wp.gate && !this.cmd) {
         const q = this.localDetour(wp); if (q) { this.wps.splice(this.wpi, 0, { x: q.x, z: q.z, detour: true }); this.detours++; this.stuckRef = 1e9; this.stuckT = 0; return; }
       }
-      if (this.stuckT > 4 || this.travelT > 150) { this.cmd = false; this.endTask(); return; }   // a wide hamlet: long errands are normal
+      if (this.stuckT > 4 || this.travelT > 150) { this.cmd = false; this.endTask(this.stuckT > 4 ? 'stuck' : 'travelTimeout'); return; }   // a wide hamlet: long errands are normal
       const finalLeg = this.wpi >= this.wps.length - 1, tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
       if (d < tol) {
         this.stuckRef = 1e9; this.stuckT = 0; this.wpi++;
@@ -553,8 +559,10 @@ export class Brain {
   maybeAbort() {
     const c = this.ctx(), t = this.task;
     if (this.cmd || !t || t.sleep || t.hide || t.offstage || t.noAbort) return;
-    if (c.sleepy && Math.random() < 0.7) { this.endTask(); return; }                  // only once it is THEIR bedtime
-    if (t.outdoor && c.heavy && !c.kid && Math.random() < 0.6) this.endTask();
+    // Only abort for bedtime if there is still room under sleepCap; once the cap is full, the night crew keeps going.
+    const sleepers = this.w.characters.filter((o) => o.brain.task?.sleep).length;
+    if (c.sleepy && sleepers < (this.w.theme.sleepCap ?? 6) && Math.random() < 0.7) { this.endTask('sleepy'); return; }
+    if (t.outdoor && c.heavy && !c.kid && Math.random() < 0.6) this.endTask('weather');
   }
 
   arrive() {

@@ -29,7 +29,7 @@ export function makeSetPieces(o) {
       br.st.t += dt;
       ch.lookAtYaw(faceYaw(ch.root.position, { x: pond.x, z: pond.z }));
       if (!br.st.geared && br.st.t > 1.7) {                                          // the boots go on the feet, visibly
-        br.st.geared = true; ch.setSkates(true); skatePairs.free--; ch.pose = 'hand2head'; ch.moving = false;
+        br.st.geared = true; ch.setSkates(true); skatePairs.free--; ch.pose = 'sit'; ch.moving = false;
       }
       if (!br.st.held && br.st.t > 2.6) { br.st.held = true; ch.holdItem(null); }
     },
@@ -46,7 +46,7 @@ export function makeSetPieces(o) {
       if (L) skateTrail(L.x, L.z, p.x, p.z);
       br.st.last = { x: p.x, z: p.z };
     },
-    enter(ch, w, br) { if (!ch.skatesOn) { ch.brain.endTask(); return; } },
+    enter(ch, w, br) { if (!ch.skatesOn) { ch.brain.endTask('invalid'); return; } },
     exit(ch, w, br) { ch.brain.forceNext = ch.skatesOn ? 'skateOff' : null; },
   };
 
@@ -66,13 +66,13 @@ export function makeSetPieces(o) {
   const roastItem = () => { const g = new THREE.Group(); const stick = cyl(0.016, 0.02, 1.5, '#8b6a43', 8); stick.rotation.x = Math.PI / 2; stick.position.z = 0.45; g.add(stick); const mall = ball(0.07, '#fff8ea', { ws: 10, hs: 8 }); mall.position.set(0, 0.02, 1.18); g.add(mall); g.userData.mall = mall; return g; };
 
   const roastMarshmallows = {
-    id: 'roast', spot: 'fireStand', pose: 'idle', dur: [11, 17], outdoor: true, micro: false,
+    id: 'roast', spot: 'fireStand', pose: 'roast', dur: [11, 17], outdoor: true, micro: false,
     weight: (c) => (c.daylight > 0.05 ? (1.9 + c.nightness * 1.6) * o.fireCrowd(c.ch) : 0),
     waypoints: (c, w, ch) => { const s = w.claim('fireStand', ch); return s ? [s] : null; },
     enter(ch, w, br) { br.st.t = 0; br.st.eaten = false; ch.holdItem(roastItem(), 'both'); },
     update(dt, ch, w, br) {
       br.st.t += dt;
-      const stick = ch.item; if (!stick) { br.endTask(); return; }
+      const stick = ch.item; if (!stick) { br.endTask('invalid'); return; }
       // the stick is held out over the flames: aim its tip at the fire from the carrier's own frame
       const dir = ch.root.worldToLocal(new THREE.Vector3(fireAt.x, 0.55, fireAt.z)).normalize();
       stick.rotation.set(-Math.asin(clamp(dir.y, -0.9, 0.9)), Math.atan2(dir.x, dir.z), 0, 'YXZ');
@@ -163,7 +163,7 @@ export function makeSetPieces(o) {
       ch.holdItem(lg, 'both'); br.st.holding = true; shedState.carried++;
     },
     enter(ch, w, br) {
-      const lg = br.st.log; if (!lg || !br.st.holding) { br.endTask(); return; }
+      const lg = br.st.log; if (!lg || !br.st.holding) { br.endTask('invalid'); return; }
       ch.holdItem(null); shedState.logs = shedState.logs.filter((l) => l !== lg); br.st.log = null; br.st.holding = false;
       shedState.placed++; world.fx.puff(ch.root.position.x, 0.4, ch.root.position.z, { color: '#ffffff', size: 0.22, grow: 1.3, life: 0.9, vy: 0.6 });
       if (shedState.placed >= shedState.needed) standBackUp();

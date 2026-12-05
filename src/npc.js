@@ -37,10 +37,10 @@ export function makePairTask({ id, weight, dur, gap = 1.1, pose = 'idle', perfor
       const p = br.st.partner;
       const pb = p?.brain;
       const linked = pb && pb.st.partner === ch && pb.task?.pairId === id && pb.state !== 'hidden';
-      if (!linked) { if (br.st.started || br.st.wait > 0.2) { br.endTask(); } else { br.st.wait += dt; if (!p) br.endTask(); } return; }
+      if (!linked) { if (br.st.started || br.st.wait > 0.2) { br.endTask(br.st.started ? 'complete' : 'partnerLost'); } else { br.st.wait += dt; if (!p) br.endTask('partnerLost'); } return; }
       if (!br.st.started) {
         if (pb.state === 'perform') { br.st.started = true; br.st.t = 0; }
-        else { br.st.wait += dt; if (br.st.wait > 12) br.endTask(); return; }
+        else { br.st.wait += dt; if (br.st.wait > 12) br.endTask('partnerTimeout'); return; }
       }
       br.faceTo = faceYaw(ch.root.position, p.root.position);
       br.st.t += dt;
@@ -84,10 +84,10 @@ const chat = makePairTask({
     if (leader && len && !lb.st.lenSet) { lb.st.lenSet = true; lb.timer = rnd(len[0], len[1]); other.brain.timer = lb.timer + 0.5; }       // a town stops and talks: the conversation is as long as it is
     if (leader) { lb.st.turn -= dt; if (lb.st.turn <= 0) { lb.st.turn = len ? rnd(3.2, 7.0) : rnd(1.6, 3.2); lb.st.speaker = !lb.st.speaker; lb.st.gestureAt = rnd(0.6, 2.2); if (!len && Math.random() < 0.45) (lb.st.speaker ? ch : other).say(pick(['?', '!', 'heart', 'star']), 1.2); } lb.st.gestureAt = (lb.st.gestureAt ?? 1) - dt; }
     const iSpeak = leader ? lb.st.speaker : !lb.st.speaker;
-    if (!len) { ch.pose = iSpeak ? 'talk' : (Math.sin(ch.t * 0.9) > 0.6 ? 'shrug' : 'idle'); ch.lookAtYaw(faceYaw(ch.root.position, other.root.position)); return; }
+    if (!len) { ch.pose = iSpeak ? 'talk' : (Math.sin(ch.t * 0.9) > 0.6 ? 'shrug' : 'listen'); ch.lookAtYaw(faceYaw(ch.root.position, other.root.position)); return; }
     const face = faceYaw(ch.root.position, other.root.position), parting = lb.timer < 2.2, k = ch.t * (iSpeak ? 1.3 : 0.9);
-    // the one talking: an open hand now and then, the head moving with the thought; the one listening: still, nodding, now and then a shrug or a laugh of the shoulders
-    const gest = iSpeak ? (Math.sin(k * 1.7 + ch.name.length) > 0.55 ? 'shrug' : 'talk') : (Math.sin(k * 0.8 + 2) > 0.93 ? 'shrug' : 'idle');
+    // the one talking: an open hand now and then, the head moving with the thought; the one listening: attentive, nodding, now and then a shrug or a laugh of the shoulders
+    const gest = iSpeak ? (Math.sin(k * 1.7 + ch.name.length) > 0.55 ? 'shrug' : 'talk') : (Math.sin(k * 0.8 + 2) > 0.90 ? 'shrug' : 'listen');
     ch.pose = parting ? 'bow' : gest;
     ch.lookAtYaw(face + (iSpeak ? Math.sin(ch.t * 0.9) * 0.2 : Math.sin(ch.t * 0.4) * 0.07));
     ch.lookPitch = iSpeak ? 0.04 + Math.sin(ch.t * 1.5) * 0.05 : 0.05 + Math.max(0, Math.sin(ch.t * 2.6 + ch.name.length)) * 0.12;      // listeners nod

@@ -96,7 +96,8 @@ export class World {
     };
     this.director = new Director(this, { storage: (() => { try { return window.localStorage; } catch { return null; } })() });
     this.director.onDayRoll = (info) => this._onDayRoll(info);
-    this.onEvent = null; this._skyCss = '';
+    this.onEvent = null; this.onTaskAbort = null; this._skyCss = '';
+    this.resetTelemetry();
 
     this._resize = () => this.resize();
     new ResizeObserver(this._resize).observe(container);
@@ -104,6 +105,34 @@ export class World {
   }
 
   emit(type, data = {}) { this.onEvent?.({ type, ...data }); }
+
+  resetTelemetry() {
+    this._telemetry = { starts: {}, startsByAnchor: {}, abortsByTask: {}, abortsByAnchor: {}, abortsByReason: {}, abortEvents: [] };
+  }
+  noteTaskStart(task, anchor = 'none') {
+    const m = this._telemetry, id = task?.id; if (!m || !id) return;
+    m.starts[id] = (m.starts[id] || 0) + 1;
+    m.startsByAnchor[anchor] = (m.startsByAnchor[anchor] || 0) + 1;
+  }
+  noteTaskAbort(info) {
+    const m = this._telemetry; if (!m || !info?.task) return;
+    m.abortsByTask[info.task] = (m.abortsByTask[info.task] || 0) + 1;
+    m.abortsByAnchor[info.anchor] = (m.abortsByAnchor[info.anchor] || 0) + 1;
+    m.abortsByReason[info.reason] = (m.abortsByReason[info.reason] || 0) + 1;
+    if (m.abortEvents.length < 2000) m.abortEvents.push(info);
+    this.onTaskAbort?.(info);
+  }
+  getTelemetry() {
+    const m = this._telemetry || { starts: {}, startsByAnchor: {}, abortsByTask: {}, abortsByAnchor: {}, abortsByReason: {}, abortEvents: [] };
+    const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+    return {
+      starts: { ...m.starts }, startsByAnchor: { ...m.startsByAnchor },
+      abortsByTask: { ...m.abortsByTask }, abortsByAnchor: { ...m.abortsByAnchor },
+      abortsByReason: { ...m.abortsByReason },
+      totalStarts: sum(m.starts), totalAborts: sum(m.abortsByTask),
+      abortEvents: m.abortEvents.slice(),
+    };
+  }
 
   _onDayRoll(info) {
     if (this.theme?.outfits) {
@@ -204,13 +233,36 @@ export class World {
     return null;
   }
   hasFree(name) { const s = this.theme.spots[name]; return !!s && s.some((x) => x.shared || !x.by); }
+  /** Minimum clearance from a spot to any other visible character. */
+  spotClearDist(s, ch) {
+    let best = 1e9;
+    for (const o of this.characters) {
+      if (o === ch || o.hidden || o.dragged) continue;
+      const d = Math.hypot(o.root.position.x - s.x, o.root.position.z - s.z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
   /** A spot is clear when nobody (else) is standing on it: a task that just ended releases its spot while its person is still there. */
-  spotClear(s, ch) { return !this.characters.some((o) => o !== ch && !o.hidden && !o.dragged && Math.hypot(o.root.position.x - s.x, o.root.position.z - s.z) < 1.0); }
+  spotClear(s, ch) { return this.spotClearDist(s, ch) >= 1.0; }
   claim(name, ch) {
     const s = (this.theme.spots[name] || []).filter((x) => x.shared || !x.by);
     if (!s.length) return null;
+    if (s[0].shared) return pick(s);
     const clear = s.filter((x) => this.spotClear(x, ch));
-    const slot = pick(clear.length ? clear : s); if (!slot.shared) slot.by = ch; return slot;
+    let pool = clear;
+    if (!pool.length) {
+      const soft = s.filter((x) => this.spotClearDist(x, ch) >= 0.7);
+      // Always honor hasFree(name): if every unclaimed slot has a recent bystander within 0.7 m (e.g. a 1-slot anchor like birdFeeder),
+      // pick the slot with maximum clearance rather than returning null; Brain.separate() clears bystanders as the claimant arrives.
+      pool = soft.length ? soft : [s.slice().sort((a, b) => this.spotClearDist(b, ch) - this.spotClearDist(a, ch))[0]];
+    }
+    // For multi-slot anchors (like the bonfire ring), prefer one of the nearer open slots so walkers don't cut across a crowd to the opposite side.
+    if (pool.length > 3 && ch?.root?.position) {
+      const px = ch.root.position.x, pz = ch.root.position.z;
+      pool = pool.slice().sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)).slice(0, Math.min(4, pool.length));
+    }
+    const slot = pick(pool); if (!slot.shared) slot.by = ch; return slot;
   }
   release(ch) { for (const k in this.theme.spots) for (const s of this.theme.spots[k]) if (s.by === ch) s.by = null; }
 
@@ -287,7 +339,7 @@ export class World {
       for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
       let n = this.characters.filter(inBed).length;
       for (const c of pool) { if (n >= cap) break; if (!inBed(c) && c.brain.tuckIn()) n++; }
-      for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask();      // bound for bed past the cap: carries on with the night
+      for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask('sleepCap');      // bound for bed past the cap: carries on with the night
     } else if (this.env.night < 0.4) this.characters.filter(inBed).forEach((c, k) => this.later(k * 1.5 + Math.random() * 0.6, () => { if (inBed(c)) c.brain.exitHome(); }));   // staggered: one after another through the door
   }
   setWeather(target) { Object.assign(this.weatherTarget, target); }

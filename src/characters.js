@@ -239,6 +239,9 @@ export class Character {
       case 'drink': T.armAx = -2.45; T.armAz = -0.15; T.headX = -0.4; T.rigX = -0.08; break;
       case 'read': T.legA = -1.5; T.legB = -1.5; T.rigY = -0.23; T.armAx = -1.65; T.armBx = -1.65; T.armAz = -0.12; T.armBz = 0.12; T.headX = 0.5; break;
       case 'talk': T.armAx = -0.9 + Math.sin(t * 5.2) * 0.55; T.armBx = -0.5 + Math.sin(t * 4.3 + 1) * 0.55; T.armAz = -0.25; T.armBz = 0.25; T.headX = Math.sin(t * 3) * 0.09; T.rigZ = Math.sin(t * 2.2) * 0.04; break;
+      case 'listen': T.headX = Math.max(0, Math.sin(t * 2.6)) * 0.12; T.rigZ = Math.sin(t * 1.1) * 0.02; break;
+      case 'sitSled': T.legA = -1.5; T.legB = -1.5; T.rigY = -0.23; T.armAx = -0.7; T.armBx = -0.7; break;
+      case 'roast': T.armAx = -1.1; T.armBx = -1.1; T.armAz = -0.15; T.armBz = 0.15; break;
       case 'toss': T.armAx = -1.9; T.armBx = -1.9; T.armAz = -0.12; T.armBz = 0.12; T.headX = -0.1; break;
       case 'splat': T.rigX = -0.32; T.headX = -0.4; T.armAz = -1.0; T.armBz = 1.0; T.armAx = 0; T.armBx = 0; T.rigZ = Math.sin(t * 22) * 0.1; break;
       case 'angel': T.rigX = -Math.PI / 2; T.rigY = 0.13; T.armAz = -1.25 - Math.sin(t * 5) * 0.9; T.armBz = 1.25 + Math.sin(t * 5) * 0.9; T.armAx = 0; T.armBx = 0; T.legA = Math.sin(t * 5) * 0.4; T.legB = -Math.sin(t * 5) * 0.4; break;

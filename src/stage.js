@@ -28,13 +28,16 @@ export class Stage {
     let d = null;
     if (task.offstage || task.hide) d = { away: true };
     else if (task.spot) {
-      const list = (this.w.theme.spots?.[task.spot] || []).filter((s) => this.inZone(s));
+      const all = this.w.theme.spots?.[task.spot] || [];
+      const list = all.filter((s) => this.inZone(s));
       if (list.length) {
         const x = list.reduce((a, s) => a + s.x, 0) / list.length, z = list.reduce((a, s) => a + s.z, 0) / list.length;
         const r = Math.max(1.5, ...list.map((s) => Math.hypot(s.x - x, s.z - z)));
         // Compact spot groups (e.g. around the bonfire) behave as one anchor; spread-out spots (benches/trees across town)
         // keep their individual positions so a huddle at one bench does not falsely penalize benches on the far side of town.
         d = r <= 4.5 ? { x, z, r } : { spots: list.map((s) => ({ x: s.x, z: s.z })) };
+      } else if (all.length) {
+        d = { away: true };                                                          // every spot for this task lies outside the stage zone
       }
     }
     if (!d) {                                                                        // no fixed spot (walks to a point, rolls a ball, chops a tree): where do people actually end up doing it?
@@ -68,8 +71,13 @@ export class Stage {
     const deficit = this.want - this.scenes.length;                                 // > 0: the frame needs another scene
     // Social / partner tasks naturally create a 2-person scene wherever two villagers meet: encourage when scenes are scarce.
     if (task.partner || task.partnerPick || task.id === 'chat') return deficit > 0 ? 1 + Math.min(2, deficit) * 0.9 : 1;
-    const d = this.destOf(task); if (!d) return 1;
-    if (d.away) return deficit > 0 && this.occ < this.want * 2 ? 0.8 : 1;           // do not all wander off while the stage is thin
+    const d = this.destOf(task);
+    if (!d) {
+      const l = this.learned.get(task.id);
+      if (deficit > 0 && ((l && l.n >= 4 && l.spread > 6) || task.id === 'stargaze' || task.id === 'wander')) return 0.55;
+      return 1;
+    }
+    if (d.away) return deficit > 0 ? (this.occ < this.want * 2 ? 0.55 : 0.7) : 1;    // keep awake villagers on stage while scenes are scarce
     if (d.spots) {
       let free = 0, pairLoner = 0, smallJoin = 0;
       for (const p of d.spots) {
@@ -81,8 +89,8 @@ export class Stage {
         } else if (near.n < 3) smallJoin++;
       }
       if (deficit > 0) {
-        if (pairLoner > 0) return 1 + Math.min(2, deficit) * 1.3;                   // turns a lone villager into a new 2-person scene
-        if (free > 0) return 1 + Math.min(2, deficit) * 0.2;                        // modest seed for an empty spot without drowning out social scenes
+        if (pairLoner > 0) return 1 + Math.min(2, deficit) * 1.6;                   // turns a lone villager into a new 2-person scene
+        if (free > 0) return 1 + Math.min(2, deficit) * 0.65;                       // seed an empty in-zone spot to start a second scene
         if (smallJoin > 0) return 1.2;
         return 0.3;
       }
@@ -94,7 +102,7 @@ export class Stage {
     if (deficit > 0) {
       if (!joins) {
         const pairsLoner = this.loners.some((l) => Math.hypot(l.x - d.x, l.z - d.z) < LINK + d.r);
-        return 1 + Math.min(2, deficit) * (pairsLoner ? 1.3 : 0.2);                 // strongly pair up a loner; lightly seed empty spots
+        return 1 + Math.min(2, deficit) * (pairsLoner ? 1.6 : 0.65);                // strongly pair up a loner; seed empty in-zone anchors
       }
       if (near.n >= 3) return 0.3;                                                  // yet another body in a scene that already reads adds nothing
       return 1.2;

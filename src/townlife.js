@@ -51,7 +51,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     for (const q of scored) { r -= q.s; if (r <= 0) return q.d; } return scored[0].d;
   };
   const day = (c) => c.daylight > 0.25 && !c.heavy && !c.ch.skatesOn && c.nightness < 0.6;
-  const adultFree = (c) => c.daylight > 0.3 && !c.heavy && !c.ch.skatesOn && c.nightness < 0.6;
+  const adultFree = (c) => !c.kid && c.daylight > 0.3 && !c.heavy && !c.ch.skatesOn && c.nightness < 0.6;
 
   // the wall clock, as the rituals read it
   const now = () => (world.director?.nowFn ? world.director.nowFn() : new Date());
@@ -80,7 +80,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
   // fetch something at the market and carry it across the town to a door
   const run = {
     id: 'marketRun', errand: true, pose: 'bow', travelPose: 'carry', dur: [2.6, 3.2], outdoor: true, micro: false,
-    weight: (c) => (day(c) && stalls.length && c.daylight > 0.4 ? 1.9 : 0),
+    weight: (c) => (!c.kid && day(c) && stalls.length && c.daylight > 0.4 ? 2.4 : 0),
     waypoints(c, w, ch, br) {
       const s = pick(stalls), d = pickDoor(ch, w, { far: 0.9 }); if (!s || !d || !w.free(s)) return null;
       br.callAt = { x: d.x, z: d.z, yaw: d.yaw }; return [{ x: s.x, z: s.z, yaw: s.yaw, tol: 0.35 }, { x: d.x, z: d.z, yaw: d.yaw + Math.PI, tol: 0.3 }];
@@ -158,9 +158,9 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         if (st.t < st.wait) return;
         st.phase = 1; st.t = 0; ch.hidden = false; ch.root.visible = true;
         const f = fireOf(), lit = !!f?.lit;
-        const dest = lit && f ? { x: f.group.position.x + 1.9, z: f.group.position.z + 0.6 } : { x: br.wood.dest.x, z: br.wood.dest.z };
+        const dest = lit && f ? { x: f.group.position.x + 2.3, z: f.group.position.z + 0.75 } : { x: br.wood.dest.x, z: br.wood.dest.z };
         ch.holdItem(logBundle(), 'both'); ch.pose = 'carry';
-        br.state = 'travel'; br.wps = w.route(ch.root.position, [{ ...far.edge, tight: true }, { ...far.approach }, { x: dest.x, z: dest.z, tol: 0.35 }]);
+        br.state = 'travel'; br.wps = w.route(ch.root.position, [{ ...far.edge, tight: true }, { ...far.approach }, { x: dest.x, z: dest.z, tol: 0.4 }]);
         br.wpi = 0; br.travelT = 0; br.stuckRef = 1e9; br.stuckT = 0;
         return;
       }
@@ -216,7 +216,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     return null;
   };
   const sledRun = {
-    id: 'sledRun', errand: true, noAbort: true, pose: 'sit', travelPose: 'carry', dur: [2.6, 3.0], outdoor: true, micro: false,
+    id: 'sledRun', errand: true, noAbort: true, pose: 'sitSled', travelPose: 'carry', dur: [2.6, 3.0], outdoor: true, micro: false,
     weight: (c) => (c.kid && c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn && sleds.some((s) => !s.by) ? 2.4 : 0),
     waypoints(c, w, ch, br) {
       const free = sleds.filter((s) => !s.by);
@@ -230,7 +230,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     },
     onReach(i, ch, w, br) {
       if (i === 0 && br.sled) { const s = br.sled.sled; s.by = ch; s.group.visible = false; br.sled.carried = true; ch.holdItem(dragSled(), 'both'); }
-      if (i === 1) { ch.pose = 'sit'; br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } }
+      if (i === 1) { ch.pose = 'sitSled'; br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } }
     },
     enter(ch, w, br) { br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } },
     update(dt, ch, w, br) {
@@ -241,7 +241,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         const x = st.x0 + st.dx * e, z = st.z0 + st.dz * e;
         ch.root.position.set(x, w.groundY(x, z), z);
         ch.root.rotation.y = st.yaw + Math.sin(u * 9) * 0.07;
-        ch.moving = false; ch.pose = 'sit';
+        ch.moving = false; ch.pose = 'sitSled';
         st.spray -= dt;
         if (st.spray <= 0) { st.spray = 0.08; world.fx.puff(x - st.nx * 0.45, 0.12, z - st.nz * 0.45, { color: '#ffffff', size: 0.09, grow: 1.0, life: 0.7, vy: 0.5, vx: -st.nx * 0.9 + rnd(-0.3, 0.3), vz: -st.nz * 0.9 + rnd(-0.3, 0.3), opacity: 0.85, gravity: 1.4, tag: 'sledSpray' }); }
         if (u >= 1) {

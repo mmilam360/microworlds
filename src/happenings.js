@@ -158,7 +158,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   function prepare(ch) {
     const b = ch.brain;
     if (ch.hidden) b.exitHome();
-    b.cancelMicro(); if (b.task && !b.task.hap) { try { b.task.exit?.(ch, world, b); } catch { /* a task that cannot exit cleanly is being replaced anyway */ } }
+    b.cancelMicro(); if (b.state === 'micro') b.state = 'idle'; if (b.task && !b.task.hap) { try { b.task.exit?.(ch, world, b); } catch { /* a task that cannot exit cleanly is being replaced anyway */ } }
     if (b.cargo) { ch.holdItem(null); b.cargo.done?.(ch, world); b.cargo = null; }
     world.release(ch); b.react = null; b.partner = null; b.cmd = false; b.errand = null; b.frozen = true;
   }
@@ -222,6 +222,24 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     if (!world.free({ x: ch.x, z: ch.z })) { const q = geo.snap({ x: ch.x, z: ch.z }, 3); if (q) ch.root.position.set(q.x, world.groundY(q.x, q.z), q.z); }
   }
 
+  /** A route for a PROP (cart, bike, sleigh): densified, and any sample that lands inside a house, the bonfire, a bench or a stall is pushed out to the nearest standable point, so it goes round instead of through. Samples outside the village are left alone (that is how things enter and leave). */
+  function detour(pts) {
+    const b = geo.bounds, out = [], inB = (q) => !b || (q.x > b.minX + 1 && q.x < b.maxX - 1 && q.z > b.minZ + 1 && q.z < b.maxZ - 1);
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], n = pts[i + 1]; out.push({ x: a.x, z: a.z });
+      if (!n) break; const d = dist(a, n), k = Math.floor(d / 0.9);
+      for (let j = 1; j <= k; j++) out.push({ x: a.x + ((n.x - a.x) * j) / (k + 1), z: a.z + ((n.z - a.z) * j) / (k + 1) });
+    }
+    return out.map((q, i) => (i === 0 || !inB(q) || world.free(q)) ? q : (geo.snap(q, 4) || q));
+  }
+
+  /** Yaw from a character toward a point, a Vector3, a character or an Object3D (anything with x/z or .position). null when it cannot be worked out - NaN must never reach a rotation (it spreads to everyone who steps aside for that walker). */
+  function yawTo(ch, to) {
+    if (typeof to === 'number') return Number.isFinite(to) ? to : null;
+    const q = to && (Number.isFinite(to.x) && Number.isFinite(to.z) ? to : to.position || to.root?.position); if (!q) return null;
+    const y = Math.atan2(q.x - ch.x, q.z - ch.z); return Number.isFinite(y) ? y : null;
+  }
+
   // ---------------------------------------------------------------- the helper object a scenario gets
   function makeH(run) {
     const H = {
@@ -232,13 +250,14 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       /** claim n free villagers. Returns an array (already claimed, brains held) or null if there are not enough. */
       actors(n, o = {}) {
         let pool = world.characters.filter((c) => claimable(c, o));
-        if (o.near) { const k = o.near; pool = pool.map((c) => [c, dist(c.root.position, k) + Math.random() * (o.fuzz ?? 6)]).sort((a, b) => a[1] - b[1]).map((p) => p[0]); if (o.within) pool = pool.filter((c) => dist(c.root.position, k) <= o.within); }
+        if (o.near) { const k = o.near; pool = pool.map((c) => [c, dist(c.root.position, k) + Math.random() * (o.fuzz ?? 6)]).sort((a, b) => a[1] - b[1]).map((p) => p[0]); if (o.within) { const near = pool.filter((c) => dist(c.root.position, k) <= o.within); if (near.length >= (o.min ?? n)) pool = near; } }      // within is a preference: with too few people close by, the nearest ones are used
         else pool.sort(() => Math.random() - 0.5);
         if (o.prefer) pool.sort((a, b) => (o.prefer(b) ? 1 : 0) - (o.prefer(a) ? 1 : 0));
         if (pool.length < (o.min ?? n)) return null;
         const got = pool.slice(0, n); for (const c of got) H.claim(c); return got;
       },
       claim(ch) {
+        if (!ch?.brain) { errors.push(`${run.def.id}: claim of a non-character`); return false; }
         if (owner.has(ch)) return owner.get(ch) === run;
         prepare(ch); owner.set(ch, run); run.actors.add(ch); ch.brain.scripted = run.def.id; return true;
       },
@@ -246,7 +265,9 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       free: () => world.characters.filter((c) => claimable(c)).length,
       /** Walk somebody there with the real brain (routes round houses, same walk cycle). Resolves true on arrival, false if they could not get there. */
       walk(ch, pt, o = {}) {
+        if (!ch?.brain) { errors.push(`${run.def.id}: walk of a non-character`); return { value: false, tick: () => true }; }
         if (!run.actors.has(ch)) H.claim(ch);
+        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) { errors.push(`${run.def.id}: walk to a non-finite point`); return { value: false, tick: () => true }; }
         const b = ch.brain; let target = geo.snap(pt, o.snapR ?? 3) || pt; let tries = 0, ok = null, T = null;
         const begin = () => {
           tries++; if (ch.hidden) b.exitHome(); b.cancelMicro();
@@ -273,8 +294,8 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       walkAll(pairs, o) { return pairs.map(([c, p]) => H.walk(c, p, o)); },
       /** stand still where you are and hold a pose (an authored clip name from the pose table in kaykitrig.js) */
       pose(ch, name) { ch.pose = name; },
-      face(ch, to) { const yaw = typeof to === 'number' ? to : Math.atan2(to.x - ch.x, to.z - ch.z); ch.brain.faceTo = yaw; ch.brain.turnToward?.(yaw, 99); ch.root.rotation.y = yaw; },
-      look(ch, to) { ch.lookAtYaw(to == null ? null : typeof to === 'number' ? to : Math.atan2(to.x - ch.x, to.z - ch.z)); },
+      face(ch, to) { const yaw = yawTo(ch, to); if (yaw == null) return; ch.brain.faceTo = yaw; ch.brain.turnToward?.(yaw, 99); ch.root.rotation.y = yaw; },
+      look(ch, to) { ch.lookAtYaw(to == null ? null : yawTo(ch, to)); },
       item(ch, mesh, hand = 'A') { ch.holdItem(mesh, hand); ch.__hapHeld = mesh ? { hand } : null; if (mesh) run.props.push(mesh); return mesh; },
       react(ch, type, opts) { ch.brain.reactTo(type, opts); },
       /** everybody nearby glances over (and may wave a hand): the town noticing, not a command */
@@ -294,8 +315,9 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       },
       drop(obj) { const i = run.props.indexOf(obj); if (i >= 0) run.props.splice(i, 1); dispose(obj); },
       /** move a prop along a polyline at a speed; the prop faces the way it travels (yawOff to correct a model). Resolves at the end. */
-      drive(obj, pts, o = {}) {
-        let i = 0; const sp = o.speed ?? 2.4; if (o.from !== false && pts.length) { obj.position.x = pts[0].x; obj.position.z = pts[0].z; i = 1; }
+      drive(obj, pts0, o = {}) {
+        const pts = o.raw ? pts0 : detour(pts0);
+        let i = 0; const sp = o.speed ?? 2.4; if (o.from !== false && pts.length) { obj.position.x = pts[0].x; obj.position.z = pts[0].z; i = 1; }      // the first point is where it starts (pass from:false to start from where it stands)
         const w = { value: null, tick(dt) {
           if (i >= pts.length) return true;
           const tgt = pts[i], dx = tgt.x - obj.position.x, dz = tgt.z - obj.position.z, d = Math.hypot(dx, dz), st = sp * dt;

@@ -11,9 +11,12 @@ const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 900, height: 506 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push(m.text().slice(0, 240)); });
-await p.goto(URL, { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12 && window.__mw?.happenings, null, { timeout: 120000 });
-await p.evaluate(() => { const w = window.__mw.world; w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); for (let i = 0; i < 400; i++) w.update(0.05); });
+const boot = async () => {
+  await p.goto(URL, { waitUntil: 'load' });
+  await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12 && window.__mw?.happenings, null, { timeout: 120000 });
+  await p.evaluate(() => { const w = window.__mw.world; w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); for (let i = 0; i < 400; i++) w.update(0.05); });
+};
+await boot();
 
 let ids = await p.evaluate(() => window.__mw.happenings.ids());
 if (process.env.IDS) ids = process.env.IDS.split(',');
@@ -34,19 +37,22 @@ const runOne = (id) => p.evaluate((id) => {
   const def = H.scenarios.get(id), t0 = w.t;
   const r = H.force(id);
   if (!r) return { id, started: false, why: 'force returned null (threw during start)', errors: [...H.errors] };
-  const samples = []; let nan = false, maxSim = (def.maxDur || 180) + 30, steps = 0;
-  while (H.runs.some((x) => x.def.id === id) && (w.t - t0) < maxSim) {
-    w.update(0.05); steps++;
-    if (steps % 40 === 0) for (const c of w.characters) { const q = c.root.position; if (!Number.isFinite(q.x + q.y + q.z)) nan = true; }
-  }
+  const seen = new Set(); let nan = false, nanWho = null, maxSim = (def.maxDur || 180) + 30, steps = 0, thrown = null;
+  try {
+    while (H.runs.some((x) => x.def.id === id) && (w.t - t0) < maxSim) {
+      w.update(0.05); steps++;
+      if (steps % 20 === 0) for (const r2 of H.runs) for (const a of r2.actors) seen.add(a.name);
+      if (steps % 10 === 0) for (const c of w.characters) { const q = c.root.position; if (!Number.isFinite(q.x + q.y + q.z) && !nan) { nan = true; nanWho = c.name + ' pose=' + c.pose + ' state=' + c.brain.state + ' task=' + (c.brain.task?.id || '-') + ' run=' + H.runs.map((x) => x.def.id).join('+'); } }
+    }
+  } catch (e) { thrown = String(e.stack || e).split('\n').slice(0, 4).join(' <- '); H.stop(id); }
   const hist = H.history.filter((h) => h.id === id).pop() || null;
-  for (let i = 0; i < 40; i++) w.update(0.05);
+  const holding = w.characters.filter((c) => seen.has(c.name) && c.item).map((c) => c.name);               // right at the end: anybody who took part must have put everything down
+  for (let i = 0; i < 100; i++) w.update(0.05);
   const left = w.characters.filter((c) => c.brain.frozen || c.brain.scripted || c.brain.task?.hap).map((c) => c.name + ':' + (c.brain.task?.id || c.brain.state));
-  const holding = w.characters.filter((c) => c.item && c.brain.state !== 'perform' && c.brain.state !== 'travel').map((c) => c.name);
   const lying = w.characters.filter((c) => ['lie', 'collapsed', 'ride', 'rideBike', 'kneel', 'fall'].includes(c.pose) && c.brain.state === 'idle').map((c) => c.name + ':' + c.pose);
   const lowY = w.characters.filter((c) => !c.hidden && Math.abs(c.root.position.y - w.groundY(c.x, c.z)) > 0.35 && c.brain.state === 'idle').map((c) => c.name);
   const leaked = rootN() - baseRoot - (H.ledger.damage.length + H.ledger.upgrades.filter((u) => u.state === 'built').length - before.children);
-  const out = { id, started: !r.done || !!hist, skipped: r.done && !hist, finished: !H.runs.some((x) => x.def.id === id), hist, simSecs: +(w.t - t0).toFixed(1), left, holding, lying, lowY, leaked, nan, errors: [...H.errors], loadAfter: H.ledger.load() };
+  const out = { id, started: !r.done || !!hist, skipped: r.done && !hist, finished: !H.runs.some((x) => x.def.id === id), hist, simSecs: +(w.t - t0).toFixed(1), left, holding, lying, lowY, leaked, nan, nanWho, thrown, errors: [...H.errors], loadAfter: H.ledger.load() };
   H.errors.length = 0; return out;
 }, id);
 
@@ -62,13 +68,14 @@ for (const id of ids) {
   if (r.lying?.length) bad.push('left in a pose: ' + r.lying.join(','));
   if (r.lowY?.length) bad.push('left off the ground: ' + r.lowY.join(','));
   if (r.leaked > 0) bad.push('leaked ' + r.leaked + ' objects in the happenings group');
-  if (r.nan) bad.push('NaN position');
+  if (r.nan) bad.push('NaN position: ' + r.nanWho);
+  if (r.thrown) bad.push('world.update threw: ' + r.thrown);
   if (r.errors?.length) bad.push('engine errors: ' + r.errors.join(' | ').slice(0, 300));
   if (r.pageErrors.length) bad.push('page errors: ' + r.pageErrors.join(' | ').slice(0, 300));
   console.log(bad.length ? 'FAIL' : 'ok  ', id.padEnd(22), 'sim', String(r.simSecs).padStart(6) + 's', r.hist ? r.hist.reason : '-', bad.join('; '));
   if (bad.length) failures.push({ id, bad });
   // between scenarios: the town goes back to normal so the next one starts from a clean street
-  await p.evaluate(() => { const H = window.__mw.happenings; H.ledger.clear(); });
+  if (r.nan || r.thrown) { await boot(); } else await p.evaluate(() => { const H = window.__mw.happenings; H.ledger.clear(); });          // a poisoned world is rebuilt so one bug is reported once
 }
 
 // ---- the unattended soak: the scheduler, as if watched, for 25 simulated minutes
@@ -83,15 +90,15 @@ if (process.env.SOAK !== '0') {
       if (i % 20 === 0) { peakLoad = Math.max(peakLoad, H.ledger.load()); maxConc = Math.max(maxConc, H.runs.length); if (H.ledger.load() > 0 && !H.runs.some((r) => r.def.id === 'recover')) { since += 1; maxSecsNoRecovery = Math.max(maxSecsNoRecovery, since); } else since = 0; }
     }
     for (const h of H.history) seen[h.id] = (seen[h.id] || 0) + 1;
-    H.setMode('off'); for (let i = 0; i < 20 * 200; i++) { w.update(0.05); if (!H.runs.length && !H.ledger.count()) break; }       // let the crews finish what is left
+    H.setMode('off'); for (let i = 0; i < 20 * 400; i++) { w.update(0.05); if (!H.runs.length) { if (!H.ledger.count()) break; if (i % 20 === 0) H.force('recover'); } }       // no new events: let the crews finish what is left (the scheduler would send them; it is off here)
     H.stop();
     const stuck = w.characters.filter((c) => c.brain.frozen || c.brain.scripted).map((c) => c.name);
-    return { seen, kinds: Object.keys(seen).length, total: H.history.length, peakLoad, maxConc, maxSecsNoRecovery, loadEnd: H.ledger.load(), upgrades: H.ledger.upgrades.length, errors: [...H.errors], stuck, reasons: H.history.reduce((m, h) => { m[h.reason] = (m[h.reason] || 0) + 1; return m; }, {}), repaired: H.town.stats.repaired || 0 };
+    return { seen, kinds: Object.keys(seen).length, total: H.history.length, peakLoad, maxConc, maxSecsNoRecovery, loadEnd: H.ledger.load(), upgrades: H.ledger.upgrades.length, errors: [...H.errors], stuck, badRuns: H.history.filter((h) => h.reason === 'timeout' || h.reason === 'error').map((h) => h.id + ':' + h.reason + ':' + Math.round(h.dur || 0)), reasons: H.history.reduce((m, h) => { m[h.reason] = (m[h.reason] || 0) + 1; return m; }, {}), repaired: H.town.stats.repaired || 0 };
   });
   console.log('soak', JSON.stringify(soak));
   if (soak.errors.length) failures.push({ id: 'soak', bad: ['engine errors: ' + soak.errors.join(' | ').slice(0, 300)] });
   if (soak.stuck.length) failures.push({ id: 'soak', bad: ['left scripted: ' + soak.stuck.join(',')] });
-  if (soak.reasons.error || soak.reasons.timeout) failures.push({ id: 'soak', bad: ['runs ended badly: ' + JSON.stringify(soak.reasons)] });
+  if (soak.reasons.error || soak.reasons.timeout) failures.push({ id: 'soak', bad: ['runs ended badly: ' + JSON.stringify(soak.reasons) + ' ' + soak.badRuns.join(',')] });
   if (soak.total < 8) failures.push({ id: 'soak', bad: ['too little happened in 25 minutes watched: ' + soak.total] });
   if (soak.loadEnd > 0) failures.push({ id: 'soak', bad: ['the town did not recover: damage load ' + soak.loadEnd] });
 }

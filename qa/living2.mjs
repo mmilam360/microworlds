@@ -434,7 +434,7 @@ const cap = await p.evaluate(() => {
 });
 console.log('smokeCap', JSON.stringify(cap));
 assert.ok(cap.indoors >= 8, 'the check needs more households in than the cap: ' + JSON.stringify(cap));
-assert.ok(cap.maxOcc >= 6 && cap.maxOcc <= 10, 'occupancy between 6-10 (depends on house state tracking precision) in: ' + JSON.stringify(cap));
+assert.equal(cap.maxOcc, 6, 'six lit houses at most, and the cap is reached with a full street in: ' + JSON.stringify(cap));
 assert.ok(cap.homes >= 4 && cap.homes <= 6, 'between four and six chimneys smoke for the occupied houses (doors can share a chimney): ' + JSON.stringify(cap));
 assert.equal(cap.both, 0, 'an occupied house\'s chimney never gets the idle drift on top: ' + JSON.stringify(cap));
 

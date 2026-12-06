@@ -61,6 +61,17 @@ export class Director {
   save() { if (!this.dirty || !this.storage) return; try { this.storage.setItem(KEY, JSON.stringify(this.s)); this.dirty = false; } catch { /* storage full or blocked */ } }
   get state() { return this.s; }
 
+  // ------------------------------------------------------------------ world age & disaster gating
+  worldAge() {
+    const d = this.s.days || 0;
+    if (d < 2) return 0;      // days 0–1: starter phase
+    if (d < 4) return 2;      // days 2–3: early phase
+    if (d < 7) return 4;      // days 4–6: mid phase
+    if (d < 9) return 7;      // days 7–8: late phase
+    return 8;                 // day 8+: disasters unlocked
+  }
+  disastersUnlocked() { return (this.s.days || 0) >= 8; }
+
   // ------------------------------------------------------------------ the day
   dayStamp() { const d = this.nowFn(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
   _rollDay() {

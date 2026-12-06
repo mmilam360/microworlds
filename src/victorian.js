@@ -134,10 +134,13 @@ export function buildVictorian(world) {
 
   // ------------------------------------------------------------------ the spots the plate was built around (benches, ice, stalls, the tree...)
   const S = {};
+  let stallCount = 0;
   for (const s of layout.spots) {
     const p = toEngine(s), o = { x: p.x, z: p.z };
     if (s.fx != null) o.yaw = faceYaw(o, { x: s.fx, z: -s.fy });
     if (s.seat) o.y = s.seat + STREET_Y; else if (s.kind === 'sledSpot') o.y = 0.3 + STREET_Y;
+    // tier visibility gates for stalls
+    if (s.kind === 'stall') { o.tier = stallCount < 1 ? 'starter' : stallCount < 2 ? 'mid' : 'late'; stallCount++; }
     (S[s.kind] ||= []).push(o);
   }
 
@@ -188,7 +191,7 @@ export function buildVictorian(world) {
 
   // ------------------------------------------------------------------ where people stand, sit, sleep and leave
   const faceTo = (from, to) => faceYaw(from, to);
-  const house = layout.doors.map((d) => ({ ...d, p: toEngine(d) }));
+  const house = layout.doors.map((d, i) => ({ ...d, p: toEngine(d), id: `house_${i}`, tier: i < 2 ? 'starter' : i < 4 ? 'early' : i < 6 ? 'mid' : 'late' }));
   const homeDoor = house.find((d) => d.house === layout.home) || house[0];
   const outward = (d) => Math.atan2(d.fx, -d.fy);                                           // the way a person faces when leaving the door
   const stepOut = (d, k) => ({ x: d.p.x + d.fx * k, z: d.p.z - d.fy * k });
@@ -233,6 +236,24 @@ export function buildVictorian(world) {
   const seenAt = new Map();                                           // where each person was last seen out of doors (their door)
   
   // ------------------------------------------------------------------ house state visualization (weathered, needs-repair, repairing)
+  const houseVisible = (houseIndex) => {
+    const h = house[houseIndex];
+    const wa = world.director.worldAge();
+    const tier = h.tier;
+    if (tier === 'starter') return wa >= 0;
+    if (tier === 'early') return wa >= 2;
+    if (tier === 'mid') return wa >= 4;
+    if (tier === 'late') return wa >= 7;
+    return true;
+  };
+  const stallVisible = (stall) => {
+    const wa = world.director.worldAge();
+    const tier = stall.tier;
+    if (tier === 'starter') return wa >= 0;
+    if (tier === 'mid') return wa >= 4;
+    if (tier === 'late') return wa >= 7;
+    return true;
+  };
   // Initialize houses in director state if not already present; create repair spots for each house
   const initHouses = () => {
     const dir = world.director, houses = dir.s.houses;
@@ -261,9 +282,10 @@ export function buildVictorian(world) {
       if (bi >= 0) occ[bi] = 1;
     }
     let litN = 0;
-    for (let i = 0; i < house.length; i++) if (occ[i] && ++litN > 6) occ[i] = 0;      // six smoking houses is a town, not a bonfire
-    chimLived.fill(0); for (let i = 0; i < house.length; i++) if (occ[i] && doorChim[i] >= 0) chimLived[doorChim[i]] = 1;
+    for (let i = 0; i < house.length; i++) if (occ[i] && houseVisible(i) && ++litN > 6) occ[i] = 0;      // six smoking houses is a town, not a bonfire
+    chimLived.fill(0); for (let i = 0; i < house.length; i++) if (occ[i] && houseVisible(i) && doorChim[i] >= 0) chimLived[doorChim[i]] = 1;
     for (let i = 0; i < house.length; i++) {
+      if (!houseVisible(i)) { doorLamp[i].visible = false; continue; }
       const st = homeState[i], on = occ[i] === 1;
       st.glow += ((on ? 1 : 0) - st.glow) * Math.min(1, dt * (on ? 2.6 : 0.1));
       const g = doorLamp[i]; g.visible = st.glow > 0.01;
@@ -296,8 +318,8 @@ export function buildVictorian(world) {
   const W = layout.walk, BOUNDS = { minX: W[0], maxX: W[1], minZ: -W[3], maxZ: -W[2] };
   const inWalk = (q) => q && q.x > BOUNDS.minX + 0.4 && q.x < BOUNDS.maxX - 0.4 && q.z > BOUNDS.minZ + 0.4 && q.z < BOUNDS.maxZ - 0.4;
   const clearSolid = (q) => obstacles.every((o) => o.soft || (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) >= o.r + 0.22 : q.x <= o.x0 - 0.22 || q.x >= o.x1 + 0.22 || q.z <= o.z0 - 0.22 || q.z >= o.z1 + 0.22));
-  const pois = [...fireStand.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...clockLook.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...spots.pondEdge, ...spots.stall, ...spots.well, ...spots.tree,
-    ...house.map((d) => { const p = stepOut(d, 0.8); return { x: p.x, z: p.z, yaw: outward(d) }; }),
+  const pois = [...fireStand.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...clockLook.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw })), ...spots.pondEdge, ...spots.stall.filter(stallVisible), ...spots.well, ...spots.tree,
+    ...house.map((d, i) => houseVisible(i) ? { x: (p => p.x)(stepOut(d, 0.8)), z: (p => p.z)(stepOut(d, 0.8)), yaw: outward(d) } : null).filter(q => q),
     ...[-2.4, 2.4].flatMap((x) => [8, -6, -18, -26, -38, -50].map((z) => ({ x, z, yaw: pick([0, Math.PI / 2, -Math.PI / 2, Math.PI]) })))].filter((q) => inWalk(q) && clearSolid(q));
   const gates = [
     { id: 'front', approach: { x: 1.0, z: BOUNDS.maxZ - 1.2 }, edge: { x: 1.0, z: BOUNDS.maxZ + 4.5 }, far: { x: 1.0, z: BOUNDS.maxZ + 12 } },

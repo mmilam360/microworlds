@@ -13,6 +13,7 @@ import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from
 import { faceYaw } from './brain.js';
 import { makeSetPieces } from './setpieces.js';
 import { makeProjects } from './projects.js';
+import { makeHappenings } from './happenings.js';
 import { makeSnowBuilding, meltRateFor } from './snowbuild.js';
 import { makeTownLife } from './townlife.js';
 import { makeParcels } from './parcels.js';
@@ -613,6 +614,19 @@ export function buildVictorian(world) {
     { name: 'Hugo', kid: false, skin: '#e0a878', hair: '#2a1d14', hairStyle: 'short' }, { name: 'Elsie', kid: false, skin: '#f3cfae', hair: '#8a5a2a', hairStyle: 'bun' }, { name: 'Tilly', kid: true, skin: '#f2c8a0', hair: '#4a2a1a', hairStyle: 'long' },
     { name: 'Wren', kid: false, skin: '#a8714a', hair: '#1a1410', hairStyle: 'short' }, { name: 'Fenn', kid: false, skin: '#e8b890', hair: '#9a9a9f', hairStyle: 'short' }, { name: 'Dot', kid: true, skin: '#f0c4a0', hair: '#6a3a1a', hairStyle: 'bun' }];
 
+  // ------------------------------------------------------------------ happenings: the things that go right, wrong or strange (src/happenings.js)
+  // ?happen=0 turns the scheduler off, ?happen=watch plays as if somebody is always at the frame, ?happen=1 keeps it on under sensors=0 (the QA default is off so the older soaks stay hermetic)
+  const qpar = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, hpar = qpar?.get('happen');
+  const happenMode = hpar === '0' ? 'off' : hpar === 'watch' ? 'watch' : (qpar?.get('sensors') === '0' && hpar !== '1') ? 'off' : 'auto';
+  const happenings = makeHappenings({
+    world, group, updaters, streetY: STREET_Y, params: { mode: happenMode },
+    geo: {
+      bounds: BOUNDS, street: { x0: -3.3, x1: 3.3, z0: -60, z1: 13 }, plazaPt: { x: 0, z: -7 }, plaza: { x: 0, z: -7, rx: 11, rz: 8 }, fire: { x: FP.x, z: FP.z }, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry },
+      houses: house.map((d, i) => ({ id: i, p: d.p, door: stepOut(d, 1.15), yaw: outward(d) })),
+      slabs: layout.slabs.map(([x0, y0, x1, y1]) => ({ x0, x1, z0: -y1, z1: -y0 })), spots, obstacles,
+    },
+  });
+
   const onDayRoll = () => {
     arcTick();
     // Daily floor so unattended birds never starve silently across days; Nana's bird-feeding adds +4 h.
@@ -640,7 +654,7 @@ export function buildVictorian(world) {
     splashZones: [{ x0: -3.4, x1: 3.4, z0: -62, z1: 8, y: STREET_Y + 0.02, w: 0.5 }, { x0: -12, x1: 12, z0: -16, z1: 4, y: STREET_Y + 0.02, w: 0.5 }, { x0: -30, x1: 30, z0: -50, z1: 6, y: 0.03, w: 0.3 }],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
-    props: { fire, home, clock, setpieces, folk, shed, projects, trample, trampleSaver, arcs: ARCSTATE, bowlStack, stepLamp, wildlife, sky, parcels, sleds, meltRateFor, choirAt: townLife.choirAt, houseDoors: doorAt, occupied: () => Array.from(occ) }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
+    props: { happenings, fire, home, clock, setpieces, folk, shed, projects, trample, trampleSaver, arcs: ARCSTATE, bowlStack, stepLamp, wildlife, sky, parcels, sleds, meltRateFor, choirAt: townLife.choirAt, houseDoors: doorAt, occupied: () => Array.from(occ) }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,
     onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
     cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',

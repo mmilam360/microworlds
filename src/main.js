@@ -237,7 +237,7 @@ if (!document.hidden) { startSensorLoop(); startRenderLoop(); }
 
 // test / debug hook (read-only helpers for the QA harnesses; there is no way to control anyone from the page)
 window.__mw = { THREE, 
-  world, sensors, ambient, events, live, kiosk, snapshot: () => world.snapshot(),
+  world, sensors, ambient, events, live, kiosk, snapshot: () => world.snapshot(), get happenings() { return world.theme?.props?.happenings; },
   telemetry: () => world.getTelemetry(), resetTelemetry: () => world.resetTelemetry(),
   // deterministic fast-forward for tests (no rendering): advance(seconds) steps the sim in 50 ms ticks
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.05); i++) world.update(0.05); },

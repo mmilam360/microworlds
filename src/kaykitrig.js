@@ -102,11 +102,19 @@ const GESTURE = {
 Object.assign(GESTURE, {                                            // reactions to the room: authored clips, snapped in
   shadeEyes: 'Block', flinch: 'Hit_B', jumpLook: 'Jump_Full_Short', shield: 'Blocking', brace: 'Blocking', pointUp: 'Spellcast_Raise', recoil: 'Dodge_Backward',
 });
-const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15, roast: 0.7 };
-const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise']);   // play through once and hold
-export const SEATED_POSES = new Set(['sit', 'sitChair', 'sitSled', 'cocoa', 'read', 'fish']);
-export const LYING_POSES = new Set(['sleep', 'snowAngel', 'angel', 'fall', 'splat', 'dragged']);
-const BENCH_SIT_POSES = new Set(['sitChair', 'cocoa', 'read']);
+Object.assign(GESTURE, {                                            // happenings (src/happenings): the authored clips the pack already has, named for what they look like on a street
+  kick: 'Unarmed_Melee_Attack_Kick', punch: 'Unarmed_Melee_Attack_Punch_A', jump: 'Jump_Full_Short', jumpLong: 'Jump_Full_Long', hit: 'Hit_A', hurt: 'Hit_B',
+  collapse: 'Death_A', collapsed: 'Death_A_Pose', lieDown: 'Lie_Down', standUp: 'Lie_StandUp', dodgeL: 'Dodge_Left', dodgeR: 'Dodge_Right', swing: '2H_Melee_Attack_Chop',
+  hammer: '1H_Melee_Attack_Chop', sweep: '2H_Melee_Attack_Slice', spin: '2H_Melee_Attack_Spin', aim: '1H_Ranged_Aiming', cast: 'Spellcast_Long', point: 'Spellcast_Raise',
+  headDown: 'PickUp', lift: 'PickUp', kneel: 'Sit_Floor_Down', sitDown: 'Sit_Floor_Down', chairDown: 'Sit_Chair_Down', chairUp: 'Sit_Chair_StandUp', floorUp: 'Sit_Floor_StandUp',
+  run: 'Running_B', march: 'Walking_C', jumpIdle: 'Jump_Idle', land: 'Jump_Land',
+});
+Object.assign(LOOP, { lie: 'Lie_Idle', collapsed: 'Death_A_Pose', kneel: 'Sit_Floor_Idle', ride: 'Sit_Chair_Idle', rideBike: 'Sit_Chair_Idle', hold2h: '2H_Melee_Idle', guard: 'Blocking', aimLoop: '1H_Ranged_Aiming' });
+const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15, roast: 0.7, kick: 1.1, hammer: 1.0, sweep: 0.9 };
+const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise', 'Unarmed_Melee_Attack_Kick', 'Unarmed_Melee_Attack_Punch_A', 'Jump_Full_Long', 'Death_A', 'Lie_Down', 'Lie_StandUp', 'Dodge_Left', 'Dodge_Right', 'Jump_Land', 'Sit_Floor_Down', 'Sit_Chair_Down', 'Sit_Chair_StandUp', 'Sit_Floor_StandUp', 'Throw']);   // play through once and hold
+export const SEATED_POSES = new Set(['sit', 'sitChair', 'sitSled', 'cocoa', 'read', 'fish', 'ride', 'rideBike', 'kneel']);
+export const LYING_POSES = new Set(['sleep', 'snowAngel', 'angel', 'fall', 'splat', 'dragged', 'lie', 'collapsed']);
+const BENCH_SIT_POSES = new Set(['sitChair', 'cocoa', 'read', 'ride', 'rideBike']);
 const TALK_CYCLE = ['Interact', 'Use_Item', 'Interact', 'Idle', 'Use_Item'];
 const LISTEN_CYCLE = ['Idle', 'Idle', 'Use_Item', 'Idle'];
 

@@ -8,7 +8,7 @@ const URL = BASE_URL + `?theme=${THEME}&sensors=0&live=0`;
 // Test that the bare root (real visitor path) doesn't serve the app on 404s (Caddy should not use try_files)
 await (async () => {
   const test = await chromium.launch({ headless: true });
-  const ctx = await test.createBrowserContext();
+  const ctx = await test.newContext();
   const testPage = await ctx.newPage();
   try {
     const res = await testPage.goto(BASE_URL + 'nonexistent-module-404-check.js', { waitUntil: 'domcontentloaded' });

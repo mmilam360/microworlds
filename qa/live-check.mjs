@@ -3,7 +3,18 @@
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 const THEME = process.env.THEME || 'victorian';          // what the live site shows by default; THEME=winterbox checks the old box
-const URL = (process.argv[2] || 'https://microworlds.159.195.14.37.sslip.io/') + `?theme=${THEME}&sensors=0&live=0`;
+const BASE_URL = (process.argv[2] || 'https://microworlds.159.195.14.37.sslip.io/');
+const URL = BASE_URL + `?theme=${THEME}&sensors=0&live=0`;
+// Test that the bare root (real visitor path) doesn't serve the app on 404s (Caddy should not use try_files)
+await (async () => {
+  const test = await chromium.launch({ headless: true });
+  const ctx = await test.createBrowserContext();
+  const testPage = await ctx.newPage();
+  try {
+    const res = await testPage.goto(BASE_URL + 'nonexistent-module-404-check.js', { waitUntil: 'domcontentloaded' });
+    if (res.status() !== 404) throw new Error(`Expected 404 for nonexistent path, got ${res.status()}`);
+  } finally { await testPage.close(); await ctx.close(); await test.close(); }
+})();
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_ABORTED/.test(m.text())) errs.push(m.text().slice(0, 160)); });

@@ -181,7 +181,7 @@ export class Director {
       this.onDayRoll?.({ prevDay, dayKey: this.dayKey, days: this.s.days, mood: this.mood });
     }
     this.tickNeeds(dt, ctx);
-    this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 15; this.save(); }
+    this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 300; this.save(); }  // save every 5 min instead of 15s to reduce flash wear
     this.nextEventIn -= dt;
     if (this.nextEventIn <= 0) {
       const e = this.pickEvent(ctx);

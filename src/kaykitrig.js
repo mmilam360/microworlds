@@ -115,6 +115,7 @@ export function selectKayKitClip({
   pose = 'idle', moving = false, vel = 0, hidden = false, reacting = false,
   brainState = 'idle', seatedOnBench = false, skatesOn = false,
   item = null, carryMode = false, nomWalk = null, nomRun = null, t = 0, lph = 0,
+  taskId = null,
 }) {
   if (reacting) {
     const clip = (GESTURE[pose] && GESTURE[pose] !== 'idle') ? GESTURE[pose] : (LOOP[pose] || 'Idle');
@@ -128,7 +129,7 @@ export function selectKayKitClip({
     return { target, rate: 1, fade: 0.24, walking: false };
   }
   const activeMove = !hidden && (moving ? vel > 0.08 : (brainState !== 'perform' && vel > 0.35));
-  if (pose === 'skate' || (skatesOn && activeMove)) {
+  if ((pose === 'skate' || (skatesOn && activeMove)) && taskId !== 'skateOff') {
     const ratio = nomWalk ? vel / nomWalk : vel / 1.5;
     return { target: LOOP.skate, rate: activeMove ? clamp(ratio * 0.78, 0.55, 1.35) : 0.75, fade: 0.16, walking: activeMove };
   }
@@ -430,6 +431,7 @@ export class KayKitCharacter extends Character {
       pose: this.pose, moving: this.moving, vel: this.vel, hidden: this.hidden, reacting,
       brainState: this.brain?.state || 'idle', seatedOnBench, skatesOn: !!this.skatesOn,
       item: this.item, carryMode: !!this.carryMode, nomWalk, nomRun, t: this.t, lph: this._lph,
+      taskId: this.brain?.task?.id || null,
     });
     this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
     this.crossTo(target, fade);

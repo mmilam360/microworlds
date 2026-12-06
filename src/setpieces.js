@@ -59,7 +59,7 @@ export function makeSetPieces(o) {
       if (!br.st.off && br.st.t > 1.6) { br.st.off = true; ch.setSkates(false); skatePairs.free++; }
       if (!br.st.held && br.st.t > 2.8) { br.st.held = true; ch.holdItem(null); }
     },
-    exit(ch) { ch.brain.forceNext = null; },
+    exit(ch, w, br) { ch.brain.forceNext = null; br.st = {}; },
   };
 
   // ---------------------------------------------------------------- marshmallows

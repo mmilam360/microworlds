@@ -44,7 +44,8 @@ const res = await page.evaluate(() => {
   };
 
   // Skip internal-only or chained/sub-step tasks that require an initiator or prior step (covered explicitly in victorian.mjs/living2.mjs)
-  const SKIP = new Set(['sleep', 'fetchHat', 'snowPlace', 'postLeave', 'stepInside', 'convalesce', 'bringSoup', 'benchTalk', 'choir']);
+  // Also skip repairHouse (requires days of aging to trigger; tested in town-growth.mjs)
+  const SKIP = new Set(['sleep', 'fetchHat', 'snowPlace', 'postLeave', 'stepInside', 'convalesce', 'bringSoup', 'benchTalk', 'choir', 'repairHouse']);
   const out = [];
   for (const task of th.tasks) {
     if (task.sleep || task.internal || SKIP.has(task.id)) continue;

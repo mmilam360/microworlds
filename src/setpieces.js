@@ -203,9 +203,80 @@ export function makeSetPieces(o) {
     else if (shedState.standing && world.t >= shedState.nextBlow) collapse();       // the wind takes it on a slow clock too, so a visitor sees it happen
   };
 
+  // ---------------------------------------------------------------- house repairs (weathered houses need mending)
+  const repairHouse = {
+    id: 'repairHouse', errand: true, noAbort: true, stormProof: false, pose: 'crouch', travelPose: 'carry', dur: [0.8, 1.2], outdoor: true, micro: false,
+    weight: (c) => {
+      const houses = world.director.s.houses, needsRepair = Object.entries(houses).filter(([, h]) => h.state === 'needs-repair');
+      if (!needsRepair.length || !c.daylight || c.daylight < 0.15 || c.ch.skatesOn) return 0;
+      // Weight increases with time needed-repair sits (like rebuild)
+      return 8 + Math.min(45, Math.max(0, (world.t ?? 0) - (needsRepair[0][1].lastNeedsSince ?? world.t)) * 0.25);
+    },
+    waypoints(c, w, ch, br) {
+      const houses = w.director.s.houses;
+      const needsRepair = Object.entries(houses).filter(([, h]) => h && h.state === 'needs-repair');
+      if (!needsRepair.length) return null;
+      const [houseId, h] = needsRepair[0];
+      if (!h.repairSpot) return null;  // spots must be provided by victorian.js
+      br.st.houseId = houseId;
+      br.st.house = h;
+      br.st.workProgress = 0;
+      // Approach -> work at the house
+      return [{ x: h.repairSpot.x, z: h.repairSpot.z, tol: 0.6, yaw: h.repairSpot.yaw }];
+    },
+    onReach(i, ch, w, br) {
+      if (i !== 0 || !br.st.house) return;
+      const houseId = br.st.houseId;
+      if (w.director.startHouseRepair(houseId)) {
+        // Start repair: set work pose and hold tool
+        ch.pose = 'crouch';
+        const tool = (() => {
+          const g = new THREE.Group();
+          const handle = cyl(0.025, 0.025, 0.65, '#8b6a43', 6); handle.rotation.z = Math.PI / 2.2;
+          handle.position.set(0, 0.02, 0.4); g.add(handle);
+          const head = cyl(0.055, 0.055, 0.14, '#888888', 8); head.rotation.z = Math.PI / 2;
+          head.position.set(0, 0.05, 0.75); g.add(head);
+          return g;
+        })();
+        ch.holdItem(tool, 'right');
+        br.st.tool = tool;
+      }
+    },
+    update(dt, ch, w, br) {
+      br.st.workProgress = (br.st.workProgress || 0) + dt;
+      const houseId = br.st.houseId;
+      if (houseId) w.director.tickHouseRepair(houseId, dt);
+      // Visual: idle crouch while repairing
+      ch.lookAtYaw(faceYaw(ch.root.position, br.st.house?.repairSpot || { x: 0, z: 0 }));
+      // Repair completes after 2-3 sim days per worker (~180-260 total dt across group); scale by worker count
+      const totalWorkNeeded = 200;  // base seconds at 1 worker; scales inversely with worker count
+      if (br.st.workProgress >= totalWorkNeeded) {
+        br.timer = Math.min(br.timer ?? 99, 0.5);  // end task shortly
+      }
+    },
+    enter(ch, w, br) {
+      const houseId = br.st.houseId;
+      if (!houseId || !br.st.house) { br.endTask('invalid'); return; }
+      // Work begins; held tool becomes visual feedback
+    },
+    exit(ch, w, br) {
+      ch.holdItem(null); ch.pose = 'idle';
+      const houseId = br.st.houseId;
+      if (houseId) {
+        const repairProg = w.director.s.houses[houseId]?.repairProgress || 0;
+        // Repair completes after ~180-260 total dt seconds across all workers on this house (2-3 sim days)
+        if (repairProg >= 180) {
+          w.director.completeHouseRepair(houseId);
+          world.fx.puff(ch.root.position.x, 0.6, ch.root.position.z, { color: '#ffffff', size: 0.28, grow: 1.5, life: 1.0, vy: 0.7 });
+        }
+      }
+      br.st = {};
+    },
+  };
+
   return {
     update,
-    tasks: [skateGear, skate, skateOff, roastMarshmallows, rebuild],
+    tasks: [skateGear, skate, skateOff, roastMarshmallows, rebuild, repairHouse],
     state: shedState,
     poke: { collapse, standBackUp },                                                 // QA / storms can force the set pieces
   };

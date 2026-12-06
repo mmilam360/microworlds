@@ -56,7 +56,7 @@ export class Director {
   // ------------------------------------------------------------------ persistence
   _load() {
     let s = null; try { s = JSON.parse(this.storage?.getItem(KEY) || 'null'); } catch { s = null; }
-    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}), village: { logs: 6, folk: 0, saplings: [], ...((s && s.village) || {}) }, project: { ...((s && s.project) || {}) } };
+    return { v: 1, days: 0, lastDay: '', traits: {}, aff: {}, gifts: 0, folk: 0, evAt: {}, stats: {}, ...(s || {}), village: { logs: 6, folk: 0, saplings: [], ...((s && s.village) || {}) }, project: { ...((s && s.project) || {}) }, houses: { ...((s && s.houses) || {}) } };
   }
   save() { if (!this.dirty || !this.storage) return; try { this.storage.setItem(KEY, JSON.stringify(this.s)); this.dirty = false; } catch { /* storage full or blocked */ } }
   get state() { return this.s; }
@@ -77,9 +77,42 @@ export class Director {
       if (dr() < 0.65) this.s.gifts = Math.min(9, this.s.gifts + 1); // a new present appears most days
       const vg = this.s.village; vg.logs = Math.min(14, vg.logs + 3);  // firewood gets cut while nobody is watching
       if (vg.saplings.length < 14) vg.saplings.push({ born: this.s.days, u: dr(), v: dr() }); // and a young pine takes root somewhere new
+      this._ageHouses(dr);  // age houses each day: weather damage accumulates
       this.memory?.clear();
       this.dirty = true;
     }
+  }
+  _ageHouses(dr) {
+    const houses = this.s.houses;
+    for (const houseId in houses) {
+      const h = houses[houseId];
+      if (!h) continue;
+      h.weatherDamageAccum = (h.weatherDamageAccum || 0) + 0.075 + dr() * 0.03;
+      h.daysInState = (h.daysInState || 0) + 1;
+      if (h.state === 'pristine' && h.weatherDamageAccum >= 1.0) {
+        h.state = 'weathered'; h.weatherDamageAccum = 0; h.daysInState = 0;
+      } else if (h.state === 'weathered' && h.weatherDamageAccum >= 1.0) {
+        h.state = 'needs-repair'; h.weatherDamageAccum = 0; h.daysInState = 0;
+      }
+    }
+  }
+  getHouseState(houseId) {
+    const h = this.s.houses[houseId];
+    return h || { state: 'pristine', daysInState: 0, weatherDamageAccum: 0, lastRepaired: null, repairProgress: 0, occupant: null };
+  }
+  startHouseRepair(houseId) {
+    const h = this.s.houses[houseId];
+    if (h && h.state === 'needs-repair') { h.state = 'repairing'; h.repairProgress = 0; h.daysInState = 0; this.dirty = true; return true; }
+    return false;
+  }
+  tickHouseRepair(houseId, dt) {
+    const h = this.s.houses[houseId];
+    if (h && h.state === 'repairing') { h.repairProgress = (h.repairProgress || 0) + dt; return h.repairProgress; }
+    return 0;
+  }
+  completeHouseRepair(houseId) {
+    const h = this.s.houses[houseId];
+    if (h) { h.state = 'pristine'; h.weatherDamageAccum = 0; h.daysInState = 0; h.lastRepaired = this.w.t ?? 0; h.repairProgress = 0; this.dirty = true; }
   }
   traits(name) {
     if (!this.s.traits[name]) { const d = DEFAULT_TRAITS[name] || [0.5, 0.5, 0.5, 0.5]; this.s.traits[name] = d.map((x) => clamp(x + (this.rng() - 0.5) * 0.2, 0.15, 1)); this.dirty = true; }

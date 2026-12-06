@@ -231,6 +231,23 @@ export function buildVictorian(world) {
   const doorLamp = house.map((d, i) => { const g = glowSprite('#ffb35c', 1.5); g.position.set(doorAt[i].x, 0.55 + STREET_Y, doorAt[i].z); g.material.opacity = 0; g.visible = false; group.add(g); return g; });
   const homeState = house.map(() => ({ glow: 0, gap: 0 }));
   const seenAt = new Map();                                           // where each person was last seen out of doors (their door)
+  
+  // ------------------------------------------------------------------ house state visualization (weathered, needs-repair, repairing)
+  // Initialize houses in director state if not already present; create repair spots for each house
+  const initHouses = () => {
+    const dir = world.director, houses = dir.s.houses;
+    for (let i = 0; i < house.length; i++) {
+      const houseId = `house_${i}`;
+      if (!houses[houseId]) {
+        houses[houseId] = { state: 'pristine', daysInState: 0, weatherDamageAccum: 0, lastRepaired: null, repairProgress: 0, occupant: null };
+      }
+      // Add repair spot: a position on the side of each house where repairs happen
+      const d = house[i], repPt = { x: d.p.x - 0.8, z: d.p.z + 0.6 };  // offset from door
+      houses[houseId].repairSpot = { x: repPt.x, z: repPt.z, yaw: faceTo(repPt, d.p) };
+      houses[houseId].lastNeedsSince = dir.s.days;  // track when it entered needs-repair
+    }
+  };
+  initHouses();
   const occ = new Uint8Array(house.length);
   updaters.push((dt, env) => {
     if (seenAt.size !== world.characters.length) { seenAt.clear(); for (const c of world.characters) seenAt.set(c, { x: c.x, z: c.z }); }
@@ -265,6 +282,13 @@ export function buildVictorian(world) {
       if (!h.on || chimLived[ci]) continue;
       h.gap -= dt; if (h.gap > 0) continue; h.gap = rnd(1.4, 3.6);
       world.fx.puff(h.x, h.y, h.z, { color: '#e9edf5', size: 0.3, grow: 3.2, life: 4.6, vx: 0.1 + env.wind * 0.8, vy: 0.5, vz: 0, opacity: 0.4 + env.night * 0.06, gravity: -0.03 });
+    }
+    // Track house state transitions for visualization
+    const dir = world.director, houses = dir.s.houses;
+    for (let i = 0; i < house.length; i++) {
+      const houseId = `house_${i}`, hState = houses[houseId];
+      if (!hState) continue;
+      if (hState.state === 'needs-repair' && !hState.lastNeedsSince) hState.lastNeedsSince = env.t ?? 0;
     }
   });
 

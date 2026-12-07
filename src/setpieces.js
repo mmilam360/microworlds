@@ -160,12 +160,16 @@ export function makeSetPieces(o) {
     },
     onReach(i, ch, w, br) {
       if (i !== 0 || !br.st.log) return;
-      const lg = br.st.log; lift(lg); lg.rotation.set(0, 0, Math.PI / 2); lg.position.set(0, 0.02, 0.05);   // axis left-right: it spans the two hands
-      ch.holdItem(lg, 'both'); br.st.holding = true; shedState.carried++;
+      const lg = br.st.log;
+      const fromWorld = lg.getWorldPosition(new THREE.Vector3());
+      lift(lg); lg.rotation.set(0, 0, Math.PI / 2); lg.position.set(0, 0.02, 0.05);   // axis left-right: it spans the two hands
+      ch.holdItem(lg, 'both', { fromWorld, dur: 0.34 }); br.st.holding = true; shedState.carried++;
     },
     enter(ch, w, br) {
       const lg = br.st.log; if (!lg || !br.st.holding) { br.endTask('invalid'); return; }
-      ch.holdItem(null); shedState.logs = shedState.logs.filter((l) => l !== lg); br.st.log = null; br.st.holding = false;
+      const yaw = ch.root.rotation.y;
+      ch.holdItem(null, 'both', { toWorld: { x: ch.x + Math.sin(yaw) * 0.45, y: 0.16, z: ch.z + Math.cos(yaw) * 0.45 }, dur: 0.30 });
+      shedState.logs = shedState.logs.filter((l) => l !== lg); br.st.log = null; br.st.holding = false;
       shedState.placed++; world.fx.puff(ch.root.position.x, 0.4, ch.root.position.z, { color: '#ffffff', size: 0.22, grow: 1.3, life: 0.9, vy: 0.6 });
       if (shedState.placed >= shedState.needed) standBackUp();
     },

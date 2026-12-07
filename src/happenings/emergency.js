@@ -89,62 +89,60 @@ export default function register(R) {
       }
       yield H.wait(0.5);
 
-      // stretcher cart appears
-      const doctorPt = H.streetPt({ z0: pt.z - 25, z1: pt.z - 20 });
-      const cart = H.prop(kit.cart(), { at: doctorPt, yaw: 0 });
-      const stretcher = H.prop(kit.stretcher(false), { at: doctorPt, yaw: 0 });
+      // stretcher cart rolls in from off-screen front street gate right up beside the victim
+      const cartStart = { x: 1.0, z: 25 };
+      const besidePt = H.geo.snap({ x: pt.x + 0.85, z: pt.z }, 3) || pt;
+      const cart = H.prop(kit.cart(), { at: cartStart, yaw: Math.PI });
+      const stretcher = H.prop(kit.stretcher(false), { at: cartStart, yaw: Math.PI });
       stretcher.position.y = 0.52;
 
-      // move cart toward victim
-      const cartPath = [
-        doctorPt,
-        { x: pt.x, z: pt.z - 10 },
-      ];
-
-      yield H.drive(cart, cartPath, { speed: 1.2, onStep: (dt, obj, d) => {
-        stretcher.position.copy(cart.position);
-        stretcher.position.y = cart.position.y + 0.52;
+      yield H.drive(cart, [cartStart, { x: 0.6, z: Math.min(12, pt.z + 6) }, besidePt], { speed: 2.6, onStep: () => {
+        stretcher.position.set(cart.position.x, cart.position.y + 0.52, cart.position.z);
         stretcher.rotation.y = cart.rotation.y;
       } });
 
+      yield H.walkAll([
+        [carriers[0], { x: besidePt.x + 0.7, z: besidePt.z + 0.5 }],
+        [carriers[1], { x: besidePt.x - 0.7, z: besidePt.z - 0.5 }],
+      ], { tol: 0.6 });
       H.face(carriers[0], victim[0]);
       H.face(carriers[1], victim[0]);
-      yield H.wait(0.3);
+      yield H.wait(0.25);
 
-      // lift victim onto stretcher
+      // smoothly lift victim onto stretcher
       H.pose(victim[0], 'lie');
       H.pose(carriers[0], 'lift');
       H.pose(carriers[1], 'lift');
-      yield H.wait(0.5);
+      yield H.ease(victim[0], { x: cart.position.x, y: cart.position.y + 0.58, z: cart.position.z }, 0.55, { keepRide: true });
       H.pose(carriers[0], 'idle');
       H.pose(carriers[1], 'idle');
-      yield H.wait(0.2);
 
       // crowd watches
       H.pose(crowd[0], 'point');
 
-      // carry away
+      // carry victim smoothly ON the stretcher to the nearest house door
       const awayPt = H.nearestHouse(pt);
-      const carryPath = [
-        { x: pt.x, z: pt.z },
-        { x: awayPt.door.x, z: awayPt.door.z - 1 },
-      ];
-      
-      yield H.drive(cart, carryPath, { speed: 1, onStep: (dt, obj, d) => {
-        stretcher.position.copy(cart.position);
-        stretcher.position.y = cart.position.y + 0.52;
+      const destPt = H.geo.snap({ x: awayPt.door.x + Math.sin(awayPt.yaw || 0) * 0.9, z: awayPt.door.z + Math.cos(awayPt.yaw || 0) * 0.9 }, 3) || awayPt.door;
+      yield H.drive(cart, [cart.position.clone(), destPt], { speed: 1.5, onStep: () => {
+        stretcher.position.set(cart.position.x, cart.position.y + 0.52, cart.position.z);
         stretcher.rotation.y = cart.rotation.y;
+        victim[0].root.position.set(cart.position.x, cart.position.y + 0.58, cart.position.z);
+        victim[0].root.rotation.y = cart.rotation.y;
       } });
 
-      yield H.wait(0.3);
-
-      // everyone returns to normal
+      // smoothly lower victim onto the doorstep, walk them inside the house through the door, then back out recovered
+      yield H.ease(victim[0], { x: awayPt.door.x, y: geo.streetY, z: awayPt.door.z }, 0.55);
       H.pose(victim[0], 'idle');
       H.pose(crowd[0], 'idle');
       for (const c of carriers) H.pose(c, 'idle');
-      // ensure victim is not floating - walk them to a stable spot
-      yield H.walk(victim[0], { x: pt.x, z: pt.z + 1 });
-      yield H.wait(0.3);
+      yield H.door(victim[0], awayPt).enter();
+      yield H.wait(1.0);
+      yield H.door(victim[0], awayPt).exit();
+      // cart rolls off-screen
+      yield H.drive(cart, [cart.position.clone(), { x: 1.0, z: 25 }], { speed: 3.0, onStep: () => {
+        stretcher.position.set(cart.position.x, cart.position.y + 0.52, cart.position.z);
+        stretcher.rotation.y = cart.rotation.y;
+      } });
     },
   });
 
@@ -384,40 +382,62 @@ export default function register(R) {
       // helpers rush over together
       for (const h of helpers) H.react(h, 'startle');
       yield H.walkAll(helpers.map((h, i) => [h, { x: painter[0].x + (i ? 0.9 : -0.9), z: painter[0].z + 0.5 }]), { tol: 0.6 });
-      H.face(helpers[0], painter[0]);
-      H.face(helpers[1], painter[0]);
+      const nearHelpers = helpers.filter((h) => H.dist(h.root.position, painter[0].root.position) <= 2.6);
+      if (!nearHelpers.length) {
+        // Nobody reached the painter in time: recover gently on the spot without teleporting
+        H.pose(painter[0], 'standUp');
+        yield H.wait(0.6);
+        H.pose(painter[0], 'idle');
+        return;
+      }
+      for (const h of nearHelpers) H.face(h, painter[0]);
       yield H.wait(0.5);
 
-      // lift and carry away
-      H.pose(helpers[0], 'lift');
-      H.pose(helpers[1], 'lift');
+      // smoothly lift painter between arrived helpers and carry them continuously with clamped per-tick speed (never teleporting)
+      for (const h of nearHelpers) H.pose(h, 'lift');
       H.pose(painter[0], 'lie');
-      yield H.wait(0.5);
+      const liftX = nearHelpers.reduce((s, h) => s + h.x, 0) / nearHelpers.length;
+      const liftZ = nearHelpers.reduce((s, h) => s + h.z, 0) / nearHelpers.length;
+      yield H.ease(painter[0], { x: liftX, y: 0.35, z: liftZ }, 0.5, { keepRide: true, maxSpeed: 2.2 });
 
-      // carry to nearest house (doctor's)
-      const doctorHouse = H.nearestHouse({ x: house.p.x + 10, z: house.p.z });
-      yield H.walkAll([
-        [helpers[0], { x: doctorHouse.door.x + 1, z: doctorHouse.door.z + 1 }],
-        [helpers[1], { x: doctorHouse.door.x - 1, z: doctorHouse.door.z + 1 }]
-      ]);
-
-      // painters still carrying - update painter position between helpers
-      yield H.each((dt, t) => {
-        painter[0].root.position.lerp(
-          new THREE.Vector3(
-            (helpers[0].x + helpers[1].x) / 2,
-            0.3,
-            (helpers[0].z + helpers[1].z) / 2
-          ),
-          0.3
-        );
-        return t > 1;
+      // carry to nearest house (doctor's) while painter rides continuously with bounded speed
+      const doctorHouse = H.nearestHouse({ x: house.p.x + 10, z: house.p.z }) || house;
+      let carrying = true;
+      H.each((dt) => {
+        if (!carrying) return true;
+        let mx, mz;
+        if (nearHelpers.length >= 2 && H.dist(nearHelpers[0].root.position, nearHelpers[1].root.position) <= 3.2) {
+          mx = (nearHelpers[0].x + nearHelpers[1].x) * 0.5;
+          mz = (nearHelpers[0].z + nearHelpers[1].z) * 0.5;
+        } else {
+          // If helpers split around an obstacle, track the closer arrived helper so painter is never flung across a wall
+          const lead = nearHelpers.reduce((best, h) => (H.dist(h.root.position, painter[0].root.position) < H.dist(best.root.position, painter[0].root.position) ? h : best), nearHelpers[0]);
+          mx = lead.x; mz = lead.z;
+        }
+        const dx = mx - painter[0].root.position.x, dz = mz - painter[0].root.position.z;
+        const d = Math.hypot(dx, dz);
+        const maxStep = 2.4 * dt;
+        if (d > 1e-4) {
+          const step = Math.min(d, maxStep);
+          painter[0].root.position.x += (dx / d) * step;
+          painter[0].root.position.z += (dz / d) * step;
+        }
+        const dy = 0.35 - painter[0].root.position.y;
+        painter[0].root.position.y += Math.sign(dy) * Math.min(Math.abs(dy), 1.5 * dt);
+        return false;
       });
+      yield H.walkAll(nearHelpers.map((h, i) => [h, { x: doctorHouse.door.x + (i ? -0.7 : 0.7), z: doctorHouse.door.z + 0.7 }]), { tol: 0.55 });
+      carrying = false;
 
-      H.pose(helpers[0], 'idle');
-      H.pose(helpers[1], 'idle');
+      // smoothly lower painter onto the doorstep (H.ease scales duration by distance if trailing), then rest indoors through the physical doorway
+      const arrivedNearDoor = H.dist(painter[0].root.position, doctorHouse.door) <= 2.6;
+      const lowerTo = arrivedNearDoor ? { x: doctorHouse.door.x, y: geo.streetY, z: doctorHouse.door.z } : { x: painter[0].x, y: geo.streetY, z: painter[0].z };
+      yield H.ease(painter[0], lowerTo, 0.5, { maxSpeed: 2.2 });
+      for (const h of helpers) H.pose(h, 'idle');
       H.pose(painter[0], 'idle');
-      yield H.wait(0.5);
+      yield H.door(painter[0], doctorHouse).enter();
+      yield H.wait(1.0);
+      yield H.door(painter[0], doctorHouse).exit();
     },
   });
 
@@ -624,21 +644,19 @@ export default function register(R) {
       yield H.walk(doctor[0], startPt, { tol: 0.6, travelPose: 'carry' });
       yield H.wait(0.3);
 
-      // walks to door and knocks
+      // walks to door, knocks, physically enters through the facade, tends patient inside, and walks back out
       yield H.walk(doctor[0], house.door, { tol: 0.45, travelPose: 'carry' });
       H.face(doctor[0], house.p || house.door);
       H.pose(doctor[0], 'point'); // knocking gesture
       yield H.wait(0.8);
 
-      // brief doorstep check-in / visit
-      H.pose(doctor[0], 'bow');
-      yield H.wait(0.8);
-      H.pose(doctor[0], 'crouch');
-      yield H.wait(2 + Math.random() * 2);
+      yield H.door(doctor[0], house).enter();
+      yield H.wait(2.5 + Math.random() * 1.5);
+      yield H.door(doctor[0], house).exit();
 
       // steps back out onto the street and finishes the call
       H.pose(doctor[0], 'idle');
-      yield H.walk(doctor[0], startPt, { tol: 0.6, travelPose: 'carry' });
+      yield H.walk(doctor[0], startPt, { tol: 0.6 });
       H.drop(docBag);
       H.pose(doctor[0], 'idle');
     },

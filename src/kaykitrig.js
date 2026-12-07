@@ -144,7 +144,10 @@ export function selectKayKitClip({
   }
   if (seatedOnBench || SEATED_POSES.has(pose)) {
     const target = (seatedOnBench || BENCH_SIT_POSES.has(pose)) ? 'Sit_Chair_Idle' : 'Sit_Floor_Idle';
-    return { target, rate: 1, fade: 0.24, walking: false };
+    return { target, rate: 1, fade: 0.30, walking: false };
+  }
+  if (pose === 'chairDown' || pose === 'chairUp') {
+    return { target: GESTURE[pose], rate: 1.25, fade: 0.16, walking: false };
   }
   const activeMove = !hidden && (moving ? vel > 0.08 : (brainState !== 'perform' && vel > 0.35));
   if ((pose === 'skate' || (skatesOn && activeMove)) && taskId !== 'skateOff') {
@@ -345,11 +348,32 @@ export class KayKitCharacter extends Character {
 
   say() {} // no floating emotes: body language only
 
-  holdItem(mesh, hand = 'A') {
-    if (hand !== 'both') return super.holdItem(mesh, hand);
-    if (this.item) this.item.parent?.remove(this.item);
-    this.item = mesh; this.carryMode = true;
-    if (mesh) { this.carryG.add(mesh); mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; }
+  holdItem(mesh, hand = 'A', opts = {}) {
+    if (hand !== 'both') return super.holdItem(mesh, hand, opts);
+    const prev = this.item;
+    this.item = mesh || null;
+    this.carryMode = !!mesh;
+    if (prev && prev !== mesh) this._stowPrev(prev, opts);
+    if (mesh) {
+      const toPos = mesh.position.clone(), baseScale = mesh.scale.clone();
+      this.carryG.add(mesh);
+      if (opts.instant || this.hidden || !this.root.visible) {
+        mesh.position.copy(toPos); mesh.scale.copy(baseScale);
+      } else if (opts.fromWorld) {
+        const fw = opts.fromWorld.isVector3 ? opts.fromWorld.clone() : new THREE.Vector3(opts.fromWorld.x, opts.fromWorld.y ?? 0.2, opts.fromWorld.z);
+        this.carryG.updateWorldMatrix(true, false);
+        const fromLocal = this.carryG.worldToLocal(fw.clone());
+        if (fromLocal.length() > 1.6) fromLocal.setLength(1.6);
+        mesh.position.copy(fromLocal);
+        mesh.userData.glide = { t: 0, dur: opts.dur ?? 0.34, from: fromLocal, to: toPos, baseScale, fromScale: 0.92 };
+        this.reachAt(fw, { lean: 0.28 });
+      } else {
+        const fromLocal = toPos.clone().add(new THREE.Vector3(0, -0.24, -0.10));
+        mesh.position.copy(fromLocal);
+        mesh.scale.copy(baseScale).multiplyScalar(0.25);
+        mesh.userData.glide = { t: 0, dur: opts.dur ?? 0.28, from: fromLocal, to: toPos, baseScale, fromScale: 0.25 };
+      }
+    }
   }
 
   /** Both hands settle on whatever is carried (the arms are solved onto the item, not nudged by a canned rotation). */
@@ -453,9 +477,9 @@ export class KayKitCharacter extends Character {
     });
     this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
     this.crossTo(target, fade);
-    // Align Sit_Chair_Idle hips onto bench seats so knees clear the front lip and feet hang down below the bench top.
-    const onRaisedSeat = target === 'Sit_Chair_Idle' && (seatedOnBench || p.y > groundY + 0.15);
-    const rigK = 1 - Math.exp(-12 * Math.max(0.01, dt));
+    // Align Sit_Chair_Idle (and sit-down/stand-up transitions) hips onto bench seats so knees clear the front lip and feet hang down below the bench top.
+    const onRaisedSeat = (target === 'Sit_Chair_Idle' || target === 'Sit_Chair_Down' || target === 'Sit_Chair_StandUp') && (seatedOnBench || p.y > groundY + 0.15);
+    const rigK = 1 - Math.exp(-10 * Math.max(0.01, dt));
     this.j.rig.position.y += ((onRaisedSeat ? -0.21 : 0) - this.j.rig.position.y) * rigK;
     this.j.rig.position.z += ((onRaisedSeat ? 0.17 : 0) - this.j.rig.position.z) * rigK;
     // head look-at (and look-up) layered on top of the clip
@@ -487,10 +511,7 @@ export class KayKitCharacter extends Character {
     if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
     this._applyReach(dt);                                                  // hands onto the work / the carried thing (after every layer that moves the torso)
     this._updateCarry(dt);
-    for (const m of [this.item, this.hat]) {
-      const pop = m?.userData?.pop;
-      if (pop) { pop.t += dt; const u = Math.min(1, pop.t / pop.dur), e = 1 - Math.pow(1 - u, 3); m.scale.copy(pop.base).multiplyScalar(0.55 + 0.45 * e); if (u >= 1) { m.scale.copy(pop.base); delete m.userData.pop; } }
-    }
+    this._tickItemAnim(dt);
     const h = this.hat;
     if (h && h.chase) {
       if (this.hatLost) { const lc = h.chase; lc.t += dt; const lp = h.parent.worldToLocal(this.j.head.localToWorld(new THREE.Vector3())); h.position.lerp(lp, 1 - Math.exp(-4.2 * dt)); if (h.position.distanceTo(lp) < 0.06) this.restoreHat(); } else h.chase = null;

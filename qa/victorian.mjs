@@ -90,15 +90,29 @@ assert.ok(dm <= 2, `the clock tower is ${dm} minutes off the device clock`);
 await p.evaluate(() => { delete window.__mw.world.update; });
 const sim = await p.evaluate(() => {
   const w = window.__mw.world; w.setTimeMode('dusk'); const bad = [], rects = w.theme.obstacles, minY = w.theme.groundY(0, 0);
-  // (a builder may lean right up against the wall they are working on, so "inside" means more than a hand's depth into it)
-  const inside = (c) => rects.some((o) => o.soft ? false : o.type === 'rect' ? (c.x > o.x0 + 0.2 && c.x < o.x1 - 0.2 && c.z > o.z0 + 0.2 && c.z < o.z1 - 0.2) : Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.2);
+  // (a builder may lean right up against the wall they are working on, so "inside" means more than a hand's depth into it;
+  //  a villager physically traversing a doorway is allowed ONLY inside that exact door's own house rect, and a far-gate
+  //  traveller walking behind the church facade is allowed ONLY inside the church rect on the far walkway)
+  const inside = (c, ch) => {
+    const doorHouse = (ch.brain.state === 'doorEnter' || ch.brain.state === 'doorExit') ? ch.brain.doorSpec?.house : null;
+    const farChurch = c.z < -88 && c.x > -3.9 && c.x < 0.5;
+    return rects.some((o) => {
+      if (o.soft) return false;
+      if (o.type === 'rect') {
+        if (doorHouse && o.name === doorHouse) return false;
+        if (farChurch && o.name === 'church') return false;
+        return c.x > o.x0 + 0.2 && c.x < o.x1 - 0.2 && c.z > o.z0 + 0.2 && c.z < o.z1 - 0.2;
+      }
+      return Math.hypot(c.x - o.x, c.z - o.z) < o.r - 0.2;
+    });
+  };
   let samples = 0, maxTravel = 0; const kinds = new Set(), areas = new Set();
   const area = (x, z) => (x < -12 && z > -28 ? 'green' : x > 12 && z > -28 ? 'market' : z < -34 ? 'uptown' : Math.abs(x) <= 12 && z > -16 ? 'square' : 'streets');
   for (let t = 0; t < 6000; t++) {
     w.update(0.05);
     if (t % 20) continue;
     for (const c of w.characters) { if (c.hidden || c.brain.state === 'away') continue; samples++; if (c.brain.state === 'travel') maxTravel = Math.max(maxTravel, c.brain.travelT); if (c.brain.task?.id) kinds.add(c.brain.task.id); const p = c.root.position; areas.add(area(p.x, p.z));
-      if (inside({ x: p.x, z: p.z })) bad.push(['inside', c.name, +p.x.toFixed(2), +p.z.toFixed(2), c.brain.task?.id]);
+      if (inside({ x: p.x, z: p.z }, c)) bad.push(['inside', c.name, +p.x.toFixed(2), +p.z.toFixed(2), c.brain.task?.id]);
       if (p.y < minY - 0.04 || p.y > minY + 0.5) bad.push(['height', c.name, +p.y.toFixed(2), c.brain.task?.id]); }
   }
   return { bad: bad.slice(0, 6), nBad: bad.length, samples, tasks: [...kinds].sort(), areas: [...areas].sort(), maxTravel: Math.round(maxTravel) };

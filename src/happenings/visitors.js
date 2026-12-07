@@ -53,47 +53,45 @@ export default function register(R) {
     return g;
   }
 
-  // Helper: get entry/exit points on the visible street (called with H and geo as params)
-  function streetEntry(H, geo) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.6, z: geo.street.z1 + 2 }; }                 // in from the bottom of the street
-  function streetExit(H, geo) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.6, z: -44 }; }                                // and away up the far end
+  // Helper: get entry/exit points strictly off-screen beyond the front street gate (z = 25, onScreen = 0) so visitors never pop into/out of view mid-street
+  function streetEntry(H, geo) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.4, z: 25 }; }
+  function streetExit(H, geo) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.4, z: 25 }; }
 
   // ---- SCENARIO 53: peddlerCart ----
   R.scenario({
     id: 'peddlerCart', cat: 'visitor', maxDur: 230, cooldown: 600, watch: 1.0, dormant: 0.3,
     weight: (c) => (c.night > 0.7 || c.precipI > 0.5 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H, c) {
-      const peddler = H.prop(makeStranger({ coat: '#8a6440', hat: '#c19a68' }), { at: streetEntry(H, geo) });
-      const cart = H.prop(kit.cart(), { at: { x: peddler.position.x, z: peddler.position.z + 0.5 } });
-      
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const route = [streetEntry(H, geo), { x: street.x, z: street.z }, streetExit(H, geo)];
-      
-      // Drive peddler and cart together
-      const drivePed = H.drive(peddler, route, { speed: 1.7, turn: 3 });
-      const driveCart = H.drive(cart, route, { speed: 1.7, turn: 3 });
-      
-      yield [drivePed, driveCart];
-      
-      // Set up at street center
-      peddler.position.copy(street);
-      cart.position.set(street.x + 0.8, geo.streetY, street.z);
+      const entry = streetEntry(H, geo);
+      const peddler = H.prop(makeStranger({ coat: '#8a6440', hat: '#c19a68' }), { at: entry });
+      const cart = H.prop(kit.cart(), { at: { x: entry.x + 0.7, z: entry.z + 0.5 } });
+
+      const street = H.streetPt({ z0: -20, z1: 6 });
+
+      // Drive peddler and cart smoothly from off-screen to the market spot (never overshoot & teleport back)
+      yield [
+        H.drive(peddler, [entry, { x: street.x, z: street.z }], { speed: 2.0, turn: 3 }),
+        H.drive(cart, [{ x: entry.x + 0.7, z: entry.z + 0.5 }, { x: street.x + 0.8, z: street.z }], { speed: 2.0, turn: 3 }),
+      ];
+
       H.pose(peddler, 'idle');
-      
+
       // Nearby villagers gather and "buy"
       const buyers = H.actors(2, { near: street, within: 6, fuzz: 3 }) || [];
       for (const b of buyers) {
         yield H.walk(b, { x: street.x + (Math.random() - 0.5) * 2, z: street.z + 1 });
         H.pose(b, 'chat');
       }
-      
+
       yield H.wait(8 + Math.random() * 6);
-      
-      // Peddler leaves
+
+      // Peddler and cart depart together off-screen
       for (const b of buyers) H.pose(b, 'idle');
-      peddler.position.copy(street);
-      const exitRoute = [street, streetExit(H, geo)];
-      yield H.drive(peddler, exitRoute, { speed: 1.7 });
-      yield H.drive(cart, exitRoute, { speed: 1.7 });
+      const exitPt = streetExit(H, geo);
+      yield [
+        H.drive(peddler, [{ x: peddler.position.x, z: peddler.position.z }, exitPt], { speed: 2.0 }),
+        H.drive(cart, [{ x: cart.position.x, z: cart.position.z }, { x: exitPt.x + 0.7, z: exitPt.z + 0.5 }], { speed: 2.0 }),
+      ];
     },
   });
 
@@ -542,8 +540,11 @@ export default function register(R) {
       }
       
       // Photographer leaves
-      yield H.drive(photographer, [street, streetExit(H, geo)], { speed: 1.7 });
-      yield H.drive(camera, [{ x: street.x, z: street.z + 1 }, streetExit(H, geo)], { speed: 1.7 });
+      const exitPt = streetExit(H, geo);
+      yield [
+        H.drive(photographer, [street, exitPt], { speed: 2.0 }),
+        H.drive(camera, [{ x: street.x, z: street.z + 1 }, { x: exitPt.x, z: exitPt.z + 1 }], { speed: 2.0 }),
+      ];
     },
   });
 }

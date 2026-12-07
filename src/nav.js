@@ -97,11 +97,11 @@ export function findPath(g, a, b, opt = {}) {
   return out;
 }
 
-/** Splice routing points into a waypoint list. Legs that start or end outside the walkable floor (the gates) are left alone. */
+/** Splice routing points into a waypoint list. Legs that start or end outside the walkable floor (the gates) or explicit doorway legs are left alone. */
 export function planRoute(g, from, wps, opt) {
   const out = []; let prev = { x: from.x, z: from.z };
   for (const wp of wps) {
-    if (!wp.gate && !wp.detour && inside(g, prev) && inside(g, wp)) { const mid = findPath(g, prev, wp, opt); if (mid) for (const q of mid) out.push({ x: q.x, z: q.z, detour: true }); }
+    if (!wp.gate && !wp.detour && !wp.doorLeg && inside(g, prev) && inside(g, wp)) { const mid = findPath(g, prev, wp, opt); if (mid) for (const q of mid) out.push({ x: q.x, z: q.z, detour: true }); }
     out.push(wp); prev = wp;
   }
   return out;

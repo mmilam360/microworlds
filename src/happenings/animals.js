@@ -284,8 +284,10 @@ export default function register(R) {
     *run(H, c) {
       const house = H.nearestHouse(H.geo.plazaPt, { visible: true });
       if (!house) return;
-      const roofBase = { x: house.door.x + 0.6, z: house.door.z - 2.2 };
-      const roofTop = { x: roofBase.x, z: roofBase.z, y: 2.3 };
+      const ox = Math.sin(house.yaw || 0), oz = Math.cos(house.yaw || 0);
+      const tx = Math.cos(house.yaw || 0), tz = -Math.sin(house.yaw || 0);
+      const roofBase = H.geo.snap({ x: house.door.x + tx * 0.9, z: house.door.z + tz * 0.9 }, 3) || { x: house.door.x, z: house.door.z };
+      const roofTop = { x: roofBase.x - ox * 0.55, z: roofBase.z - oz * 0.55, y: 2.3 };
       // Build a small cat from primitives
       const catSmall = new THREE.Group();
       const fur = '#96745c';
@@ -300,18 +302,31 @@ export default function register(R) {
       const villager = H.actors(1, { near: house.door, fuzz: 6 });
       if (!villager) { H.drop(cat); return; }
       const v = villager[0];
-      H.face(v, roofBase); H.pose(v, 'point'); yield H.wait(0.8);
-      const ladder = H.prop(kit.ladder(), { at: roofBase, y: geo.streetY });
-      H.pose(v, 'idle'); yield H.wait(0.3);
-      yield H.walk(v, { x: roofBase.x, z: roofBase.z + 0.4 });
-      H.pose(v, 'kneel'); yield H.wait(0.2);
-      ladder.position.y = geo.streetY + 0.4;
-      ladder.rotation.x = -0.15;
-      H.pose(v, 'lift'); yield H.wait(1.5);
-      H.pose(v, 'idle'); yield H.wait(0.5);
-      ladder.position.y = geo.streetY + 2.0;
-      H.pose(v, 'reach'); yield H.wait(1);
+      const standPt = H.geo.snap({ x: roofBase.x + ox * 0.45, z: roofBase.z + oz * 0.45 }, 3) || roofBase;
+      yield H.walk(v, standPt, { tol: 0.4 });
+      H.face(v, roofTop); H.pose(v, 'point'); yield H.wait(0.7);
+      const ladder = H.prop(kit.ladder(2.5), { at: roofBase, y: geo.streetY, yaw: (house.yaw || 0) + Math.PI });
+      // Smoothly lean ladder into place against the wall (no 2 m sky teleport)
+      yield H.each((dt, t) => {
+        const u = Math.min(1, t / 0.5);
+        ladder.rotation.x = -0.18 * u;
+        return u >= 1;
+      });
+      // Smoothly climb UP the ladder to reach the cat
+      H.pose(v, 'reach');
+      yield H.ease(v, { x: roofBase.x - ox * 0.25, y: geo.streetY + 1.55, z: roofBase.z - oz * 0.25 }, 1.2, { keepRide: true });
+      yield H.wait(0.45);
+      // Grasp the cat and smoothly climb back DOWN the ladder carrying it
+      const catFrom = cat.position.clone();
+      H.item(v, cat, 'both', { fromWorld: catFrom, dur: 0.35 });
+      H.pose(v, 'carry');
+      yield H.ease(v, { x: standPt.x, y: geo.streetY, z: standPt.z }, 1.2);
+      // Set the cat down gently on the snow before stepping back
+      H.pose(v, 'crouch');
+      yield H.wait(0.35);
+      H.item(v, null, 'both', { toWorld: { x: standPt.x + ox * 0.4, y: geo.streetY + 0.08, z: standPt.z + oz * 0.4 }, dur: 0.3 });
       H.drop(cat); H.drop(ladder);
+      H.pose(v, 'idle');
       yield H.walk(v, house.door);
       H.pose(v, 'idle');
     },

@@ -21,6 +21,8 @@ export class Brain {
     this.targetY = 0; this.faceTo = null;
     this.micro = null; this.microT = rnd(3, 8);
     this.hiddenKind = null; this.gate = null; this.revenge = null; this.forceTarget = null;
+    this.doorSpec = null; this.doorIdx = -1; this.doorPhase = null; this._doorSleep = false; this._doorOnDone = null; this._exitOpts = null; this._doorWaitT = 0;
+    this._doorApproachMax = 22; this._doorStuckRef = 1e9; this._doorStuckT = 0; this._doorDetours = 0; this._sitDownT = 0;
     ch.nextLeaveAt = rnd(25, 70);
   }
 
@@ -92,19 +94,26 @@ export class Brain {
   begin(task, forcedWps = null) {
     const w = this.w, ch = this.ch;
     w.release(ch);
-    this.st = {}; this.partner = null;
+    this.st = {}; this.partner = null; this._sitDownT = 0;
+    if (task?.id !== 'stepInside') this.visitAt = null;
     const c = this.ctx();
     let wps = null;
     if (forcedWps) wps = forcedWps;
     else if (task.spot) { const s = w.claim(task.spot, ch); wps = s ? [s] : null; }
     else if (task.waypoints) wps = task.waypoints(c, w, ch, this);
     if (!wps || !wps.length) { w.release(ch); this.partner = null; this.st = {}; this.forceTarget = null; this.state = 'idle'; this.timer = rnd(0.5, 1.5); return false; }
+    // If starting a task while behind the church facade (near far.far), always route out around far.edge -> far.approach first
+    const farGate = w.theme.gates?.find((g) => g.id === 'far');
+    if (farGate && ch.root.position.z < -90.5 && ch.root.position.x > -2.8 && ch.root.position.x < 1.0 && Math.hypot(wps[0].x - farGate.edge.x, wps[0].z - farGate.edge.z) > 1.0) {
+      wps = [{ ...farGate.edge, tight: true }, { ...farGate.approach }, ...wps];
+    }
     wps = this._stepOffBench(w.route(ch.root.position, wps));
     this.task = task; this.lastTask = task.id; this.anchor = task.spot || (task.id === 'roast' ? 'fireStand' : 'none'); this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id); w.noteTaskStart?.(task, this.anchor);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
     ch.lookAtYaw(null);
-    if (task.item) ch.holdItem(task.item(ch), task.hand || 'A');
+    // Carry items (errands like postRound/bringSoup) are drawn when setting off; stationary spot props (cocoa mug, book, rod, seed bag) are drawn smoothly upon arriving.
+    if (task.item && (task.errand || task.travelPose === 'carry')) ch.holdItem(task.item(ch), task.hand || 'A');
     this.state = 'travel'; this.travelT = 0; this.stuckRef = 1e9; this.stuckT = 0; this.detours = 0; this.cmd = false; this.sp = 0;
     return true;
   }
@@ -112,10 +121,11 @@ export class Brain {
   /** Called on a partner when another character starts a pair task with them. */
   beginPartner(task, initiator, wps) {
     const ch = this.ch;
-    if (this.state === 'hidden' || this.state === 'react' || ch.dragged) return false;
+    if (this.state === 'hidden' || this.state === 'react' || this.state === 'doorEnter' || this.state === 'doorExit' || ch.dragged) return false;
     if (this.task?.errand || this.task?.noAbort || this.cargo || ch.item) return false; // never hijack a committed errand or carried load
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
+    this.visitAt = null; this._sitDownT = 0;
     ch.holdItem(null); this.w.release(ch); this.react = null; this.cmd = false;
     this.task = task; this.lastTask = task.id; this.anchor = task.spot || 'none'; this.wps = this._stepOffBench(this.w.route(ch.root.position, wps)); this.wpi = 0; this.st = { partner: initiator, role: 'partner' }; this.partner = initiator; this.w.director?.noteTask(ch, task.id); this.w.noteTaskStart?.(task, this.anchor);
     ch.pose = 'idle'; ch.speed = ch.pace(); ch.lookAtYaw(null);
@@ -128,11 +138,17 @@ export class Brain {
     const ch = this.ch, w = this.w, t = w.theme.tasks.find((x) => x.sleep);
     if (!t || ch.dragged || (this.state === 'hidden' && this.hiddenKind !== 'home')) return false;
     if (this.state === 'hidden') { this.task = t; this.lastTask = t.id; return true; }                // already inside (e.g. out of the weather): now asleep
+    if (this.state === 'doorEnter') { this.task = t; this.lastTask = t.id; this._doorSleep = true; return true; }
     this.cancelMicro(); if (this.task) this.task.exit?.(ch, w, this);
-    ch.holdItem(null); ch.moving = false; w.release(ch); this.react = null; this.partner = null; this.cmd = false;
+    this.visitAt = null; this._sitDownT = 0;
+    ch.holdItem(null, 'A', { instant: true }); ch.moving = false; w.release(ch); this.react = null; this.partner = null; this.cmd = false;
     if (this.cargo) { this.cargo.done?.(ch, w); this.cargo = null; }
-    this.task = t; this.lastTask = t.id; this.enterHome(true);
+    this.task = t; this.lastTask = t.id; this.enterHome(true, { instant: true });
     return true;
+  }
+
+  _releaseDoorLock() {
+    if (this.doorSpec && this.doorSpec.busyBy === this.ch) this.doorSpec.busyBy = null;
   }
 
   endTask(reason = 'complete') {
@@ -143,8 +159,12 @@ export class Brain {
         reason, state: this.state, stuckT: +(this.stuckT || 0).toFixed(2), travelT: +(this.travelT || 0).toFixed(1),
       });
     }
+    this._releaseDoorLock();
+    this.doorPhase = null; this._doorOnDone = null; this._exitOpts = null; this._sitDownT = 0;
+    this.visitAt = null; // cleared BEFORE t.exit so callOnNeighbour.exit can set visitAt for stepInside while every other exit/reset clears stale state
     if (t?.exit) t.exit(ch, this.w, this);
-    ch.holdItem(null); ch.moving = false; ch.pose = 'idle'; ch.lookAtYaw(null);
+    const wasRaised = !ch.__hapRide && ch.root.position.y > this.w.groundY(ch.root.position.x, ch.root.position.z) + 0.035;
+    ch.holdItem(null); ch.moving = false; ch.pose = wasRaised ? 'chairUp' : 'idle'; ch.lookAtYaw(null);
     ch.speed = ch.pace();
     this.w.release(ch);
     if (this.cargo) { this.cargo.done?.(ch, this.w); this.cargo = null; } // a traveller's load is put down where it belongs
@@ -155,9 +175,17 @@ export class Brain {
   reactTo(type, opts = {}) {
     const ch = this.ch;
     if (ch.dragged) return;
-    if (this.state === 'hidden') {
-      if (type !== 'quake' || this.hiddenKind === 'offstage') return; // only a quake drags sleepers out
-      this.exitHome();
+    if (this.state === 'doorEnter' || this.state === 'doorExit') {
+      // Never halt or pop a villager halfway inside a house wall: defer urgent reactions until they step outside.
+      if (this.state === 'doorExit' && (type === 'quake' || type === 'glare' || type === 'startle')) {
+        this._exitOpts = { ...(this._exitOpts || {}), afterReact: [type, opts] };
+      }
+      return;
+    }
+    if (this.state === 'hidden' || ch.hidden) {
+      if (type !== 'quake' || this.hiddenKind === 'offstage' || this.task?.id === 'woodRun') return; // offstage travellers (incl. woodRun behind church) ignore room reactions
+      this.exitHome({ afterReact: ['quake', opts] });
+      return;
     }
     // Someone carrying out a committed job (an errand, a trip out, a log in their arms) only glances at a soft distraction:
     // a passing balloon or a wave does not make them drop what they are doing. Physical things (gust, tremor, a snowball) still do.
@@ -169,6 +197,7 @@ export class Brain {
     }
     this.cancelMicro();
     if (this.task) { this.task.exit?.(ch, this.w, this); }
+    this.visitAt = null; this._sitDownT = 0;
     // a hard interruption drops whatever the villager was carrying, but the load still gets where it was headed
     if (this.cargo) { ch.holdItem(null); this.cargo.done?.(ch, this.w); this.cargo = null; }
     ch.holdItem(null); ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
@@ -240,23 +269,342 @@ export class Brain {
     return { dur: rnd(2.2, 4.4), pose: 'look', say, lookYaw: yaw, wave };
   }
 
-  // ---- hiding: inside the home, or offstage beyond the frame ---------------------------
-  enterHome(sleep) {
-    if (this.task?.id !== 'stepInside') this.visitAt = null;                                    // only a visit leaves from a neighbour's door
-    const ch = this.ch; ch.restoreHat(); this.errand = null;
-    ch.hidden = true; ch.root.visible = false; this.state = 'hidden'; this.hiddenKind = 'home'; ch.moving = false;
-    this.w.theme.onEnterHome?.(ch, sleep);
+  // ---- hiding: inside the home (physical walk behind the facade), or offstage beyond the frame --
+  _resolveDoor(ref = null) {
+    const th = this.w.theme;
+    if (th.doorFor) {
+      if (ref != null) return th.doorFor(ref);
+      if (this.task?.id === 'stepInside') {
+        const va = this.visitAt;
+        if (va && Math.hypot(this.ch.root.position.x - va.x, this.ch.root.position.z - va.z) < 3.5) {
+          return th.doorFor(va);
+        }
+        return th.doorFor(this.ch.root.position);
+      }
+      return th.doorFor(this.doorSpec || th.spots.home?.[0]);
+    }
+    return null;
   }
-  exitHome() {
-    const ch = this.ch, h = this.visitAt || this.w.theme.spots.home[0]; this.visitAt = null;      // a neighbour's door if that is where they went in
-    ch.hidden = false; ch.root.visible = true;
-    // the first free spot on the porch, then a ring around it: however many come out at once, nobody appears inside anyone
-    const offs = [[0, 0], [0.95, 0.6], [-0.95, 0.6], [0, 1.2], [1.6, 1.1], [-1.6, 1.1], [0.8, 1.9], [-0.8, 1.9], [2.2, 0.4], [-2.2, 0.4], [1.9, 1.9], [-1.9, 1.9], [0, 2.6]];
-    const clear = ([ox, oz], r) => !this.w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - (h.x + ox), c.root.position.z - (h.z + oz)) < r) && this.w.free({ x: h.x + ox, z: h.z + oz });
-    const o = offs.find((q) => clear(q, 0.95)) || offs.find((q) => clear(q, 0.6)) || offs[0];
-    ch.root.position.set(h.x + o[0], this.w.groundY(h.x + o[0], h.z + o[1]), h.z + o[1]); ch.root.rotation.y = h.yaw ?? 0; ch.squash = 0.6;
-    this.task = null; this.w.release(ch); this.state = 'idle'; this.timer = rnd(0.5, 3); this.hiddenKind = null;
-    this.w.theme.onExitHome?.(ch);
+
+  enterHome(sleep, opts = {}) {
+    const { instant = false, door = null, onDone = null } = opts || {};
+    if (this.task?.id !== 'stepInside' && !door) this.visitAt = null;                          // only a visit leaves from a neighbour's door
+    const ch = this.ch, d = this._resolveDoor(door);
+    if (instant || !d) {
+      this._releaseDoorLock();
+      ch.restoreHat(); this.errand = null;
+      if (d) {
+        ch.root.position.set(d.interior.x, this.w.groundY(d.interior.x, d.interior.z), d.interior.z);
+        ch.root.rotation.y = d.yaw;
+        this.doorSpec = d; this.doorIdx = d.id;
+      }
+      ch.hidden = true; ch.root.visible = false; this.state = 'hidden'; this.hiddenKind = 'home'; ch.moving = false; this.doorPhase = null;
+      this.w.theme.onEnterHome?.(ch, sleep);
+      onDone?.();
+      return;
+    }
+    this.beginDoorEnter(d, { sleep, onDone });
+  }
+
+  beginDoorEnter(door, { sleep = false, onDone = null } = {}) {
+    const ch = this.ch, d = this._resolveDoor(door);
+    if (!d) { this.enterHome(sleep, { instant: true, onDone }); return; }
+    this._releaseDoorLock();
+    this.cancelMicro();
+    this._sitDownT = 0;
+    this.doorSpec = d; this.doorIdx = d.id; this._doorSleep = !!sleep; this._doorOnDone = onDone;
+    this._doorWaitT = 0; this._doorTransitT = 0;
+    this._doorStuckRef = 1e9; this._doorStuckT = 0; this._doorDetours = 0;
+    const distToPorch = Math.hypot(ch.root.position.x - d.porch.x, ch.root.position.z - d.porch.z);
+    this._doorApproachMax = Math.max(22, (distToPorch / Math.max(0.5, ch.pace())) * 2.2 + 12);
+    if (distToPorch > 1.35) {
+      this.wps = this._stepOffBench(this.w.route(ch.root.position, [{ x: d.porch.x, z: d.porch.z, tol: 0.28 }]));
+      this.wpi = 0; this.sp = 0; ch.speed = ch.pace();
+      this.doorPhase = 'approach';
+    } else {
+      this.doorPhase = 'waitEnter';
+      ch.moving = false; ch.pose = 'idle';
+    }
+    this.state = 'doorEnter';
+  }
+
+  _finishDoorEnter() {
+    const ch = this.ch, d = this.doorSpec, onDone = this._doorOnDone;
+    this._releaseDoorLock();
+    ch.restoreHat(); this.errand = null; ch.holdItem(null, 'A', { instant: true });
+    // Already walked inside d.interior (tol <= 0.10): flip visible=false at exact walked position with zero position snap
+    ch.hidden = true; ch.root.visible = false; ch.moving = false; ch.pose = 'idle';
+    this.state = 'hidden'; this.hiddenKind = 'home'; this.doorPhase = null; this._doorOnDone = null;
+    this.w.theme.onEnterHome?.(ch, this._doorSleep);
+    onDone?.();
+  }
+
+  _abortDoorEnter(reason = 'doorAbort') {
+    const ch = this.ch, onDone = this._doorOnDone;
+    this._releaseDoorLock();
+    this.doorPhase = null; this.doorSpec = null; this.doorIdx = -1; this._doorOnDone = null;
+    if (this.task) this.endTask(reason);
+    else { ch.moving = false; ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.8, 2.0); }
+    onDone?.(false);
+  }
+
+  _doorLockHolder(d) {
+    const h = d.busyBy;
+    if (!h || h === this.ch) return null;
+    const active = !h.hidden && (h.brain?.state === 'doorEnter' || h.brain?.state === 'doorExit') && (this.w.t - (d.busySince ?? 0)) < 15.0;
+    if (!active) { d.busyBy = null; return null; }
+    return h;
+  }
+
+  _doorBlockedForEnter(d) {
+    const ch = this.ch, w = this.w;
+    const holder = this._doorLockHolder(d);
+    if (holder) return { who: holder, active: true };
+    const myD = Math.hypot(ch.root.position.x - d.threshold.x, ch.root.position.z - d.threshold.z);
+    for (const c of w.characters) {
+      if (c === ch || c.hidden || c.dragged) continue;
+      const dt = Math.hypot(c.root.position.x - d.threshold.x, c.root.position.z - d.threshold.z);
+      if (dt < 0.85 && dt < myD + 0.15) {
+        const active = c.brain?.state === 'doorEnter' || c.brain?.state === 'doorExit';
+        return { who: c, active };
+      }
+    }
+    return null;
+  }
+
+  _doorBlockedForExit(d) {
+    const ch = this.ch, w = this.w;
+    const holder = this._doorLockHolder(d);
+    if (holder) {
+      // Allow single-file staggered exit only once the person ahead is also exiting and already clear past the porch
+      const aheadOut = holder.brain?.state === 'doorExit' && holder.brain?.doorPhase === 'walkOut'
+        && Math.hypot(holder.root.position.x - d.interior.x, holder.root.position.z - d.interior.z) > 2.85
+        && Math.hypot(holder.root.position.x - d.threshold.x, holder.root.position.z - d.threshold.z) > 1.25;
+      if (!aheadOut) return { who: holder, active: true };
+    }
+    for (const c of w.characters) {
+      if (c === ch || c.hidden || c.dragged) continue;
+      if (Math.hypot(c.root.position.x - d.threshold.x, c.root.position.z - d.threshold.z) < 0.95) {
+        const active = c.brain?.state === 'doorEnter' || c.brain?.state === 'doorExit';
+        return { who: c, active };
+      }
+    }
+    return null;
+  }
+
+  _pickExitSpot(d) {
+    const ch = this.ch, w = this.w, nx = d.nx, nz = d.nz, tx = -nz, tz = nx;
+    // Step cleanly clear of the door leaf into open street/cobbles so multiple exiting villagers fan out without blocking the step.
+    const cands = [
+      [0.85, 0], [0.95, 0.8], [0.95, -0.8], [1.35, 0.55], [1.35, -0.55], [1.6, 0], [1.4, 1.2], [1.4, -1.2], [0.4, 0], [0, 0],
+    ];
+    const clear = (q, r) => w.free(q) && !w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - q.x, c.root.position.z - q.z) < r);
+    for (const r of [0.85, 0.55]) {
+      for (const [fn, ft] of cands) {
+        const q = { x: d.porch.x + nx * fn + tx * ft, z: d.porch.z + nz * fn + tz * ft };
+        if (clear(q, r)) return q;
+      }
+    }
+    return { x: d.porch.x, z: d.porch.z };
+  }
+
+  _updateDoorEnter(dt) {
+    const ch = this.ch, w = this.w, d = this.doorSpec;
+    if (!d) { this._abortDoorEnter('noDoor'); return; }
+    this._doorTransitT += dt;
+    if (this.doorPhase === 'approach') {
+      const wp = this.wps[this.wpi];
+      if (!wp) {
+        if (Math.hypot(ch.root.position.x - d.porch.x, ch.root.position.z - d.porch.z) <= 1.45) {
+          this.doorPhase = 'waitEnter'; this._doorWaitT = 0; ch.moving = false; ch.pose = 'idle';
+        } else {
+          this._abortDoorEnter('doorApproachIncomplete');
+        }
+        return;
+      }
+      const dist = this.moveToward(wp.x, wp.z, dt, 1, wp);
+      if (dist < this._doorStuckRef - 0.05) { this._doorStuckRef = dist; this._doorStuckT = 0; }
+      else if (!this.yielding) this._doorStuckT += dt;
+      if (this._doorStuckT > 1.4 && this._doorDetours < 2) {
+        const q = this.localDetour(wp);
+        if (q) { this.wps.splice(this.wpi, 0, { x: q.x, z: q.z, detour: true, tol: 0.35 }); this._doorDetours++; this._doorStuckRef = 1e9; this._doorStuckT = 0; return; }
+      }
+      if (dist < (wp.tol ?? 0.28)) {
+        this._doorStuckRef = 1e9; this._doorStuckT = 0;
+        this.wpi++;
+        if (this.wpi >= this.wps.length) {
+          if (Math.hypot(ch.root.position.x - d.porch.x, ch.root.position.z - d.porch.z) <= 1.45) {
+            this.doorPhase = 'waitEnter'; this._doorWaitT = 0; ch.moving = false; ch.pose = 'idle';
+          } else {
+            this._abortDoorEnter('doorApproachShort');
+          }
+        }
+        return;
+      }
+      if (this._doorTransitT > this._doorApproachMax || this._doorStuckT > 6.0) {
+        this._abortDoorEnter(this._doorStuckT > 6.0 ? 'doorApproachStuck' : 'doorApproachTimeout');
+      }
+      return;
+    }
+    if (this.doorPhase === 'waitEnter') {
+      this._doorWaitT += dt;
+      const blk = this._doorBlockedForEnter(d);
+      const maxWait = blk?.active ? 14.0 : 3.8;
+      if (blk && this._doorWaitT < maxWait) {
+        // If someone is actively exiting through this door, step politely aside so they clear the porch without clipping
+        if (blk.active && blk.who?.brain?.state === 'doorExit') {
+          const nx = d.nx, nz = d.nz, tx = -nz, tz = nx;
+          const side = ((ch.x - d.porch.x) * tx + (ch.z - d.porch.z) * tz) >= 0 ? 1 : -1;
+          const waitPt = { x: d.porch.x + nx * 1.15 + tx * side * 0.95, z: d.porch.z + nz * 1.15 + tz * side * 0.95 };
+          if (Math.hypot(ch.x - d.porch.x, ch.z - d.porch.z) < 1.05 && w.free(waitPt)) {
+            this.moveToward(waitPt.x, waitPt.z, dt, 0.75);
+          } else {
+            ch.moving = false; ch.pose = 'idle'; this.turnToward(d.yawIn, dt);
+          }
+          return;
+        }
+        ch.moving = false; ch.pose = 'idle';
+        this.turnToward(d.yawIn, dt);
+        // Politely nudge an idle bystander parked directly on the door threshold so doorways never stall
+        if (!blk.active && this._doorWaitT > 0.85 && blk.who.brain?.state === 'idle' && !blk.who.brain.frozen && !blk.who.brain.scripted) {
+          const aside = blk.who.brain.localDetour({ x: d.porch.x + d.nx * 2.2, z: d.porch.z + d.nz * 2.2 });
+          if (aside) blk.who.brain.begin(w.theme.arriveTask, [aside]);
+        }
+        return;
+      }
+      if (blk?.active && this._doorWaitT >= maxWait) {
+        this._abortDoorEnter('doorBusyTimeout');
+        return;
+      }
+      // Guard: never enter collision-free walkIn unless genuinely at this door's porch
+      if (Math.hypot(ch.root.position.x - d.porch.x, ch.root.position.z - d.porch.z) > 2.4) {
+        this._abortDoorEnter('doorPorchDrift');
+        return;
+      }
+      d.busyBy = ch; d.busySince = w.t;
+      this.wps = [
+        { x: d.threshold.x, z: d.threshold.z, doorLeg: true, doorHouse: d.house, tol: 0.14 },
+        { x: d.mid.x, z: d.mid.z, doorLeg: true, doorHouse: d.house, tol: 0.16 },
+        { x: d.interior.x, z: d.interior.z, doorLeg: true, doorHouse: d.house, tol: 0.10 },
+      ];
+      this.wpi = 0; this.sp = Math.min(this.sp || 0, ch.pace() * 0.5); ch.speed = ch.pace();
+      this.doorPhase = 'walkIn'; this._doorTransitT = 0;
+      return;
+    }
+    if (this.doorPhase === 'walkIn') {
+      const wp = this.wps[this.wpi];
+      const dist = this.moveToward(wp.x, wp.z, dt, 1, wp);
+      if (dist < (wp.tol ?? 0.16)) {
+        this.wpi++;
+        if (this.wpi >= this.wps.length) {
+          if (Math.hypot(ch.root.position.x - d.interior.x, ch.root.position.z - d.interior.z) <= 0.25) {
+            this._finishDoorEnter();
+          } else {
+            this.wps = [{ x: d.interior.x, z: d.interior.z, doorLeg: true, doorHouse: d.house, tol: 0.10 }];
+            this.wpi = 0;
+          }
+        }
+        return;
+      }
+      if (this._doorTransitT > 14.0) {
+        // Never hide while unoccluded/far from interior: only finish if already inside, else walk back out cleanly
+        if (Math.hypot(ch.root.position.x - d.interior.x, ch.root.position.z - d.interior.z) <= 0.30) {
+          this._finishDoorEnter();
+        } else {
+          this.wps = [
+            { x: d.threshold.x, z: d.threshold.z, doorLeg: true, doorHouse: d.house, tol: 0.18 },
+            { x: d.porch.x, z: d.porch.z, doorLeg: true, doorHouse: d.house, tol: 0.22 },
+          ];
+          this.wpi = 0; this.doorPhase = 'abortWalkOut'; this._doorTransitT = 0;
+        }
+      }
+      return;
+    }
+    if (this.doorPhase === 'abortWalkOut') {
+      const wp = this.wps[this.wpi];
+      if (!wp) { this._abortDoorEnter('doorWalkInTimeout'); return; }
+      const dist = this.moveToward(wp.x, wp.z, dt, 1, wp);
+      if (dist < (wp.tol ?? 0.22) || this._doorTransitT > 10.0) {
+        this.wpi++;
+        if (this.wpi >= this.wps.length || this._doorTransitT > 10.0) this._abortDoorEnter('doorWalkInTimeout');
+      }
+    }
+  }
+
+  exitHome(opts = {}) {
+    const ch = this.ch, w = this.w;
+    const d = this._resolveDoor(opts.door || this.doorSpec || w.theme.spots.home?.[0]);
+    this.visitAt = null;
+    if (!d) {
+      const h = w.theme.spots.home[0];
+      ch.hidden = false; ch.root.visible = true;
+      ch.root.position.set(h.x, w.groundY(h.x, h.z), h.z); ch.root.rotation.y = h.yaw ?? 0;
+      this.task = null; w.release(ch); this.state = 'idle'; this.timer = rnd(0.5, 3); this.hiddenKind = null;
+      w.theme.onExitHome?.(ch); opts.onDone?.();
+      return;
+    }
+    if (this.state === 'doorExit') {
+      this._exitOpts = { ...(this._exitOpts || {}), ...opts };
+      return;
+    }
+    this._releaseDoorLock();
+    this.doorSpec = d; this.doorIdx = d.id; this._exitOpts = opts || {};
+    this._doorWaitT = 0; this._doorTransitT = 0;
+    this.state = 'doorExit'; this.doorPhase = 'waitExit';
+    ch.hidden = true; ch.root.visible = false; ch.moving = false;
+  }
+
+  _updateDoorExit(dt) {
+    const ch = this.ch, w = this.w, d = this.doorSpec;
+    if (!d) { this.state = 'idle'; this.doorPhase = null; return; }
+    if (this.doorPhase === 'waitExit') {
+      this._doorWaitT += dt;
+      const blk = this._doorBlockedForExit(d);
+      const maxWait = blk?.active ? 14.0 : 3.8;
+      if (blk && this._doorWaitT < maxWait) {
+        if (!blk.active && this._doorWaitT > 0.7 && blk.who.brain?.state === 'idle' && !blk.who.brain.frozen && !blk.who.brain.scripted) {
+          const aside = blk.who.brain.localDetour({ x: d.porch.x + d.nx * 2.2, z: d.porch.z + d.nz * 2.2 });
+          if (aside) blk.who.brain.begin(w.theme.arriveTask, [aside]);
+        }
+        return;
+      }
+      d.busyBy = ch; d.busySince = w.t;
+      ch.root.position.set(d.interior.x, w.groundY(d.interior.x, d.interior.z), d.interior.z);
+      ch.root.rotation.y = faceYaw(d.interior, d.mid);
+      // Reappear strictly at the 100%-occluded house center (zero visible pixels), then walk smoothly out through the facade!
+      ch.hidden = false; ch.root.visible = true; this.hiddenKind = null;
+      const landing = this._pickExitSpot(d);
+      const wps = [
+        { x: d.mid.x, z: d.mid.z, doorLeg: true, doorHouse: d.house, tol: 0.16 },
+        { x: d.threshold.x, z: d.threshold.z, doorLeg: true, doorHouse: d.house, tol: 0.16 },
+        { x: d.porch.x, z: d.porch.z, doorLeg: true, doorHouse: d.house, tol: 0.18 },
+      ];
+      if (Math.hypot(landing.x - d.porch.x, landing.z - d.porch.z) > 0.2) {
+        wps.push({ x: landing.x, z: landing.z, tol: 0.22 });
+      }
+      this.wps = wps; this.wpi = 0; this.sp = 0; ch.speed = ch.pace(); ch.pose = 'idle';
+      this.task = null; w.release(ch);
+      this.doorPhase = 'walkOut'; this._doorTransitT = 0;
+      return;
+    }
+    if (this.doorPhase === 'walkOut') {
+      this._doorTransitT += dt;
+      const wp = this.wps[this.wpi];
+      const dist = this.moveToward(wp.x, wp.z, dt, 1, wp);
+      if (dist < (wp.tol ?? 0.18) || this._doorTransitT > 14.5) {
+        this.wpi++;
+        if (this.wpi >= this.wps.length || this._doorTransitT > 14.5) {
+          this._releaseDoorLock();
+          const opts = this._exitOpts || {}; this._exitOpts = null;
+          this.doorPhase = null; this.doorSpec = null; this.doorIdx = -1;
+          ch.moving = false; ch.pose = 'idle'; this.state = 'idle'; this.timer = rnd(0.5, 3);
+          w.theme.onExitHome?.(ch);
+          if (opts.onDone) opts.onDone();
+          else if (opts.afterReact) this.reactTo(opts.afterReact[0], opts.afterReact[1]);
+          else if (opts.afterTask && !this.frozen) this.begin(opts.afterTask);
+        }
+      }
+    }
   }
   goOffstage(task) {
     const ch = this.ch; ch.restoreHat(); this.errand = null;
@@ -278,17 +626,22 @@ export class Brain {
 
   command(x, z) {
     const ch = this.ch;
-    if (this.state === 'hidden' && this.hiddenKind === 'home') this.exitHome();
+    if (this.state === 'doorEnter' || this.state === 'doorExit') return;
+    if (this.state === 'hidden' && this.hiddenKind === 'home') {
+      this.exitHome({ onDone: () => this.command(x, z) });
+      return;
+    }
     if (this.state === 'hidden') return;
     this.cancelMicro();
     if (this.task) this.task.exit?.(ch, this.w, this);
+    this.visitAt = null; this._sitDownT = 0;
     ch.holdItem(null); this.w.release(ch); this.task = null; this.react = null; this.partner = null;
     this.wps = [{ x, z }]; this.wpi = 0; this.state = 'travel'; this.cmd = true; this.travelT = 0; this.stuckT = 0; this.stuckRef = 1e9; this.detours = 0;
     ch.pose = 'idle'; ch.speed = ch.pace() * 1.35;
   }
 
   afterDrop() {
-    this.cancelMicro(); this.w.release(this.ch); this.task = null; this.react = null; this.cmd = false; this.partner = null;
+    this.cancelMicro(); this.w.release(this.ch); this.task = null; this.react = null; this.cmd = false; this.partner = null; this.visitAt = null; this._sitDownT = 0;
     this.ch.moving = false; this.state = 'idle'; this.timer = rnd(0.6, 1.4); this.ch.pose = 'idle';
   }
 
@@ -326,42 +679,63 @@ export class Brain {
   cancelMicro() { if (this.micro) { this.micro.def.exit?.(this.ch, this.w, this, this.micro); this.micro = null; this.ch.pt = 0; } }
 
   // ---- movement -----------------------------------------------------------------------
-  moveToward(tx, tz, dt, speedMul = 1) {
+  moveToward(tx, tz, dt, speedMul = 1, wp = null) {
     const ch = this.ch, p = ch.root.position, w = this.w;
     const dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz);
     if (dist < 0.001) return 0;
+    const curWp = wp || this.wps?.[this.wpi];
+    const ignoreRect = curWp?.doorHouse || curWp?.bypass || ((p.z < -88 && p.x > -3.9 && p.x < 0.5) ? 'church' : null);
+    const isDoorLeg = !!curWp?.doorLeg;
+    const isEscape = !!curWp?.escape;
+    // Natural step-across-threshold pace: ease smoothly when passing directly through a doorway facade plane
+    if (isDoorLeg && this.doorSpec) {
+      const td = Math.hypot(p.x - this.doorSpec.threshold.x, p.z - this.doorSpec.threshold.z);
+      const frontFacing = Math.abs(this.doorSpec.nz) > 0.5;
+      if (td < 0.78) speedMul *= frontFacing ? 0.30 : 0.48;
+      else if (td < 1.12) speedMul *= frontFacing ? 0.52 : 0.68;
+    }
+    // Far offstage lane turns horizontally behind the church's west edge (x ~ -2.6 at z ~ -94): ease pace across the occlusion edge so silhouette area drops smoothly <= 25%/tick
+    if (p.x > -3.6 && p.x < -0.8 && p.z < -91.5 && p.z > -95.5) {
+      if (p.x > -3.0 && p.x < -1.8) speedMul *= 0.42;
+      else speedMul *= 0.65;
+    }
     let px = 0, pz = 0;
-    for (const o of w.obstacles) {
-      let ox, oz, d, m;
-      if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 1.3 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going
-      if (o.type === 'circle') {
-        ox = p.x - o.x; oz = p.z - o.z; d = Math.hypot(ox, oz); m = o.r + 0.5;
-      } else {
-        const nx = clamp(p.x, o.x0, o.x1), nz = clamp(p.z, o.z0, o.z1);
-        ox = p.x - nx; oz = p.z - nz; d = Math.hypot(ox, oz);
-        m = 0.62; // keep a gentle clearance from building faces so nobody grinds along a wall
-        if (d < 1e-3) { ox = 1; oz = 0; d = 1; } // inside the rect: shove out along the short axis
+    if (!isDoorLeg) {
+      for (const o of w.obstacles) {
+        if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
+        let ox, oz, d, m;
+        if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 1.3 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going
+        if (o.type === 'circle') {
+          ox = p.x - o.x; oz = p.z - o.z; d = Math.hypot(ox, oz); m = o.r + 0.5;
+        } else {
+          const nx = clamp(p.x, o.x0, o.x1), nz = clamp(p.z, o.z0, o.z1);
+          ox = p.x - nx; oz = p.z - nz; d = Math.hypot(ox, oz);
+          m = 0.62; // keep a gentle clearance from building faces so nobody grinds along a wall
+          if (d < 1e-3) { ox = 1; oz = 0; d = 1; } // inside the rect: shove out along the short axis
+        }
+        if (d < m && d >= 0) { const s = (m - Math.min(d, m)) / m * (d > 1e-3 ? 1 : 1); px += (ox / d) * s; pz += (oz / d) * s; }
       }
-      if (d < m && d >= 0) { const s = (m - Math.min(d, m)) / m * (d > 1e-3 ? 1 : 1); px += (ox / d) * s; pz += (oz / d) * s; }
     }
     // other people: personal space + yielding. Anyone ahead of me inside my path is steered around (never walked through);
     // a standing person is simply an obstacle, two walkers meeting head-on settle it by priority (the junior slows and lets go).
     let yieldF = 1; const myR = this.radius(), tx0 = dx / dist, tz0 = dz / dist;
-    for (const c of w.characters) {
-      if (c === ch || c.hidden || c.dragged) continue;
-      const cx = c.root.position.x - p.x, cz = c.root.position.z - p.z, d = Math.hypot(cx, cz);
-      const space = myR + c.brain.radius() + 0.35;
-      if (d < 1e-3 || d > space * 2.4) continue;
-      if (Math.hypot(c.root.position.x - tx, c.root.position.z - tz) < space * 1.3) continue;   // I am walking up to this person (chat, a hand-over): no repulsion; the hard floor below still keeps bodies apart
-      const ahead = (cx * tx0 + cz * tz0) / d;                         // 1 = directly in my way
-      if (d < space) { const s2 = (space - d) / space; px -= (cx / d) * s2 * 1.1; pz -= (cz / d) * s2 * 1.1; }
-      if (ahead > 0.25 && d < space * 2.2) {
-        const cross = tx0 * cz - tz0 * cx;
-        const side = Math.abs(cross) < 0.22 * d ? 1 : (cross > 0 ? 1 : -1);   // nearly head-on: everyone keeps to the same hand, so two walkers pass instead of mirroring each other
-        px += -tz0 * side * (0.9 * ahead); pz += tx0 * side * (0.9 * ahead);
-        // two walkers closing on each other: the junior one eases off (never to a stop) and lets the other through
-        const theirMoving = c.moving && c.brain.state === 'travel';
-        if (theirMoving && d < space * 1.6 && this.pri() < c.brain.pri()) yieldF = Math.min(yieldF, clamp((d - space * 0.7) / (space * 0.9), 0.35, 1));
+    if (!isDoorLeg) {
+      for (const c of w.characters) {
+        if (c === ch || c.hidden || c.dragged) continue;
+        const cx = c.root.position.x - p.x, cz = c.root.position.z - p.z, d = Math.hypot(cx, cz);
+        const space = myR + c.brain.radius() + 0.35;
+        if (d < 1e-3 || d > space * 2.4) continue;
+        if (Math.hypot(c.root.position.x - tx, c.root.position.z - tz) < space * 1.3) continue;   // I am walking up to this person (chat, a hand-over): no repulsion; the hard floor below still keeps bodies apart
+        const ahead = (cx * tx0 + cz * tz0) / d;                         // 1 = directly in my way
+        if (d < space) { const s2 = (space - d) / space; px -= (cx / d) * s2 * 1.1; pz -= (cz / d) * s2 * 1.1; }
+        if (ahead > 0.25 && d < space * 2.2) {
+          const cross = tx0 * cz - tz0 * cx;
+          const side = Math.abs(cross) < 0.22 * d ? 1 : (cross > 0 ? 1 : -1);   // nearly head-on: everyone keeps to the same hand, so two walkers pass instead of mirroring each other
+          px += -tz0 * side * (0.9 * ahead); pz += tx0 * side * (0.9 * ahead);
+          // two walkers closing on each other: the junior one eases off (never to a stop) and lets the other through
+          const theirMoving = c.moving && c.brain.state === 'travel';
+          if (theirMoving && d < space * 1.6 && this.pri() < c.brain.pri()) yieldF = Math.min(yieldF, clamp((d - space * 0.7) / (space * 0.9), 0.35, 1));
+        }
       }
     }
     this.yielding = yieldF < 0.6;
@@ -374,20 +748,29 @@ export class Brain {
     const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
     const want = Math.atan2(sx, sz); let hd = ch.root.rotation.y;
     const diff = wrapAngle(want - hd);
-    hd += clamp(diff, -4.6 * dt, 4.6 * dt); ch.root.rotation.y = hd;       // people turn, they do not pivot on a spot
+    const turnRate = isDoorLeg ? 8.5 : 4.6;
+    hd += clamp(diff, -turnRate * dt, turnRate * dt); ch.root.rotation.y = hd;       // people turn, they do not pivot on a spot
     // ease in and out: nobody starts or stops at full speed, and the last leg slows into the destination
     const lastLeg = this.wpi >= this.wps.length - 1;
-    const goal = ch.speed * speedMul * yieldF * Math.max(0.15, Math.cos(diff)) * (lastLeg ? clamp(dist / 1.1, 0.4, 1) : 1);
-    this.sp = (this.sp ?? 0) + (goal - (this.sp ?? 0)) * Math.min(1, dt * (goal < this.sp ? 7 : 3.2));
+    const goal = ch.speed * speedMul * yieldF * Math.max(isDoorLeg ? 0.35 : 0.15, Math.cos(diff)) * (lastLeg ? clamp(dist / (isDoorLeg ? 0.6 : 1.1), 0.4, 1) : 1);
+    this.sp = (this.sp ?? 0) + (goal - (this.sp ?? 0)) * Math.min(1, dt * (goal < this.sp ? 7 : (isDoorLeg ? 6.0 : 3.2)));
     const step = Math.min(dist, this.sp * dt);
     p.x += Math.sin(hd) * step; p.z += Math.cos(hd) * step;
     // hard floor: two bodies never overlap, whatever happened above (a push, a spawn, a crowded spot)
-    for (const c of w.characters) {
-      if (c === ch || c.hidden || c.dragged) continue;
-      const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.82;
-      if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
+    if (!isDoorLeg && !isEscape) {
+      for (const c of w.characters) {
+        if (c === ch || c.hidden || c.dragged) continue;
+        const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.82;
+        if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
+      }
+      const rx0 = p.x, rz0 = p.z;
+      w.resolve(p, 0.2, { x: tx, z: tz }, false, ignoreRect ? { ignoreRect } : null);
+      // Bounded obstacle escape: never single-tick teleport > 0.35 m if an actor somehow started deep inside an obstacle
+      const rdx = p.x - rx0, rdz = p.z - rz0, rd = Math.hypot(rdx, rdz);
+      if (rd > 0.35) { p.x = rx0 + (rdx / rd) * 0.35; p.z = rz0 + (rdz / rd) * 0.35; }
+    } else if (isDoorLeg && ignoreRect) {
+      w.resolve(p, 0.2, { x: tx, z: tz }, false, { ignoreRect, skipBounds: true, skipSoft: true });
     }
-    w.resolve(p, 0.2, { x: tx, z: tz });
     ch.moving = true;
     return Math.hypot(tx - p.x, tz - p.z);
   }
@@ -437,7 +820,12 @@ export class Brain {
       let vx = px * 1.6, vz = pz * 1.6;
       const vm = Math.hypot(vx, vz), cap = ch.pace() * 0.85;
       if (vm > cap) { vx *= cap / vm; vz *= cap / vm; }
-      p.x += vx * dt; p.z += vz * dt; w.resolve(p, 0.2); this.overlapT = (this.overlapT || 0) + dt;
+      p.x += vx * dt; p.z += vz * dt;
+      const sx0 = p.x, sz0 = p.z;
+      w.resolve(p, 0.2);
+      const sdx = p.x - sx0, sdz = p.z - sz0, sd = Math.hypot(sdx, sdz);
+      if (sd > 0.35) { p.x = sx0 + (sdx / sd) * 0.35; p.z = sz0 + (sdz / sd) * 0.35; }
+      this.overlapT = (this.overlapT || 0) + dt;
     } else this.overlapT = 0;
     // wedged (a corner, a crowd): after a moment the one with lower priority walks a few steps to open ground
     if (this.overlapT > 2.5 && (this.state === 'idle' || this.state === 'micro' || (this.state === 'perform' && !this.task?.noAbort && !this.task?.keepPlace))) {   // keepPlace: a reserved place in a group (the choir) - they ease apart, they do not walk off
@@ -460,9 +848,26 @@ export class Brain {
     const ch = this.ch, w = this.w, p = ch.root.position;
     if (ch.dragged) { this.cancelMicro(); ch.moving = false; ch.pose = 'dragged'; return; }
 
-    const seated = this.state === 'perform' && this.wps.length && this.wps[this.wps.length - 1].y != null;
-    this.targetY = seated ? this.wps[this.wps.length - 1].y : w.groundY(p.x, p.z);
-    p.y = damp(p.y, this.targetY, 14, dt);
+    const gY = w.groundY(p.x, p.z);
+    const lastWp = this.wps.length ? this.wps[this.wps.length - 1] : null;
+    const seated = this.state === 'perform' && lastWp?.y != null && lastWp.y > gY + 0.15;
+    const sittingDown = this.state === 'travel' && this._sitDownT > 0 && lastWp?.y != null && lastWp.y > gY + 0.15;
+    const standingUp = !ch.__hapRide && !seated && !sittingDown && p.y > gY + 0.035;
+    this.targetY = (seated || sittingDown) ? lastWp.y : gY;
+    // Do not fight scripted vertical motion (ladders, vehicles, leaps) when a happening owns vertical elevation
+    if (!ch.__hapRide) {
+      if (standingUp) {
+        const stepY = Math.min(p.y - gY, 1.35 * dt);
+        p.y = (p.y - stepY <= gY + 0.035) ? gY : (p.y - stepY);
+      } else if (sittingDown) {
+        p.y = damp(p.y, this.targetY, 10, dt);
+      } else {
+        p.y = damp(p.y, this.targetY, seated ? 9 : 12, dt);
+      }
+    }
+
+    if (this.state === 'doorEnter') { this._updateDoorEnter(dt); return; }
+    if (this.state === 'doorExit') { this._updateDoorExit(dt); return; }
 
     if (this.state === 'hidden') {
       const t = this.task;
@@ -506,6 +911,7 @@ export class Brain {
 
     if (this.state === 'idle') {
       ch.moving = false; if (this.separate(dt)) return;
+      if (standingUp) { ch.pose = 'chairUp'; return; }
       if (this.frozen) { this.timer = 1e9; return; } // debug/test: no self-started behaviour (can still react / be pulled into a pair task)
       this.timer -= dt; this.microT -= dt;
       if (ch.pose !== 'idle') ch.pose = 'idle';
@@ -518,8 +924,23 @@ export class Brain {
     }
 
     if (this.state === 'travel') {
+      if (standingUp) {
+        // Complete grounded stand-up (Sit_Chair_StandUp) before stepping off a raised bench
+        ch.moving = false; ch.pose = 'chairUp';
+        return;
+      }
+      if (ch.pose === 'chairUp') ch.pose = this.task?.travelPose || 'idle';
       this.travelT += dt; this.microT -= dt;
       const wp = this.wps[this.wpi];
+      const finalLeg = this.wpi >= this.wps.length - 1;
+      if (this._sitDownT > 0 && finalLeg && wp?.y != null && wp.y > gY + 0.15) {
+        // Smooth seated transition (Sit_Chair_Down) before entering bench perform (Sit_Chair_Idle)
+        ch.moving = false; ch.pose = 'chairDown';
+        if (wp.yaw != null) this.turnToward(wp.yaw, dt);
+        this._sitDownT -= dt;
+        if (this._sitDownT <= 0) { this._sitDownT = 0; this.arrive(); }
+        return;
+      }
       const d = this.moveToward(wp.x, wp.z, dt);
       if (d < this.stuckRef - 0.05) { this.stuckRef = d; this.stuckT = 0; } else if (!this.yielding) this.stuckT += dt;
       this.task?.travelUpdate?.(dt, ch, w, this);
@@ -528,9 +949,14 @@ export class Brain {
         const q = this.localDetour(wp); if (q) { this.wps.splice(this.wpi, 0, { x: q.x, z: q.z, detour: true }); this.detours++; this.stuckRef = 1e9; this.stuckT = 0; return; }
       }
       if (this.stuckT > 4 || this.travelT > 150) { this.cmd = false; this.endTask(this.stuckT > 4 ? 'stuck' : 'travelTimeout'); return; }   // a wide hamlet: long errands are normal
-      const finalLeg = this.wpi >= this.wps.length - 1, tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
+      const tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
       if (d < tol) {
-        this.stuckRef = 1e9; this.stuckT = 0; this.wpi++;
+        this.stuckRef = 1e9; this.stuckT = 0;
+        if (finalLeg && wp.y != null && wp.y > gY + 0.15 && !this.cmd && !this.task?.offstage && !this.task?.hide) {
+          this._sitDownT = 0.34; ch.moving = false; ch.pose = 'chairDown';
+          return;
+        }
+        this.wpi++;
         if (!wp.detour) this.task?.onReach?.(this.wps.slice(0, this.wpi).filter((q) => !q.detour).length - 1, ch, w, this); // task waypoint index (sidesteps don't count): pick something up, open a door
         if (this.state !== 'travel') return;                           // the hook may have ended or changed the task
         if (this.wpi >= this.wps.length) { this.arrive(); return; }
@@ -556,8 +982,9 @@ export class Brain {
   }
 
   maybeAbort() {
-    const c = this.ctx(), t = this.task;
+    const c = this.ctx(), t = this.task, b = this.w.theme.bounds, p = this.ch.root.position;
     if (this.cmd || !t || t.sleep || t.hide || t.offstage || t.noAbort) return;
+    if (p.z < b.minZ + 0.5 || p.z > b.maxZ - 0.5) return; // finish walking back onto the main street before switching tasks
     // Only abort for bedtime if there is still room under sleepCap; once the cap is full, the night crew keeps going.
     const sleepers = this.w.characters.filter((o) => o.brain.task?.sleep).length;
     if (c.sleepy && sleepers < (this.w.theme.sleepCap ?? 6) && Math.random() < 0.7) { this.endTask('sleepy'); return; }
@@ -573,6 +1000,7 @@ export class Brain {
     this.timer = rnd(t.dur[0], t.dur[1]);
     this.state = 'perform'; this.checkT = 0;
     if (t.hide) { this.enterHome(!!t.sleep); return; }
+    if (t.item && !ch.item) ch.holdItem(t.item(ch), t.hand || 'A');
     t.enter?.(ch, this.w, this);
   }
 }

@@ -349,8 +349,8 @@ export function buildVictorian(world) {
 
   // ------------------------------------------------------------------ what is solid (from the Blender scene)
   const obstacles = [];
-  for (const r of layout.rects) obstacles.push({ type: 'rect', x0: r.x0, x1: r.x1, z0: -r.y1, z1: -r.y0 });
-  for (const c of layout.circles) { const p = toEngine(c); obstacles.push({ type: 'circle', x: p.x, z: p.z, r: c.r }); }
+  for (const r of layout.rects) obstacles.push({ type: 'rect', name: r.name, x0: r.x0, x1: r.x1, z0: -r.y1, z1: -r.y0 });
+  for (const c of layout.circles) { const p = toEngine(c); obstacles.push({ type: 'circle', name: c.name, x: p.x, z: p.z, r: c.r }); }
 
   // ------------------------------------------------------------------ snow that remembers (paths wear in where people walk; snowfall smooths them away; kept between visits)
   const dir = world.director, VIC = (dir.state.vic ||= { angels: [], folk: [], lantern: 0 });
@@ -441,8 +441,69 @@ export function buildVictorian(world) {
   const homeDoor = house.find((d) => d.house === layout.home) || house[0];
   const outward = (d) => Math.atan2(d.fx, -d.fy);                                           // the way a person faces when leaving the door
   const stepOut = (d, k) => ({ x: d.p.x + d.fx * k, z: d.p.z - d.fy * k });
-  const hp = stepOut(homeDoor, 0.2);
-  const home = { x: hp.x, z: hp.z, yaw: outward(homeDoor), shared: true };
+  const rectByName = new Map(layout.rects.map((r) => [r.name, r]));
+  const clearStatic = (q) => obstacles.every((o) => o.soft || (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) >= o.r + 0.24 : q.x <= o.x0 - 0.24 || q.x >= o.x1 + 0.24 || q.z <= o.z0 - 0.24 || q.z >= o.z1 + 0.24));
+  // Physical doorway geometry for every house in layout.json: porch (outside clear of obstacles) -> threshold (exact facade plane)
+  // -> mid (1.1 m inward perpendicular to door) -> interior (house center, verified 100% depth-occluded by depth.png across all 59 doors).
+  const doors = house.map((d, id) => {
+    const nlen = Math.hypot(d.fx, d.fy) || 1;
+    const nx = d.fx / nlen, nz = -d.fy / nlen;
+    const yaw = Math.atan2(nx, nz), yawIn = Math.atan2(-nx, -nz);
+    const r = rectByName.get(d.house);
+    let threshold, interior;
+    if (r) {
+      const x0 = r.x0, x1 = r.x1, z0 = -r.y1, z1 = -r.y0;
+      threshold = Math.abs(nx) > 0.5
+        ? { x: nx > 0 ? x1 : x0, z: d.p.z }
+        : { x: d.p.x, z: nz > 0 ? z1 : z0 };
+      interior = { x: (x0 + x1) * 0.5, z: (z0 + z1) * 0.5 };
+    } else {
+      threshold = { x: d.p.x - nx * 0.65, z: d.p.z - nz * 0.65 };
+      interior = { x: threshold.x - nx * 2.0, z: threshold.z - nz * 2.0 };
+    }
+    // Pull `mid` partway toward house center along Z on side-facing doors (eliminating front-corner depth.png speckle),
+    // and add a subtle 0.42 m shoulder-angle lead inside front-facing doorways so the torso crosses the facade plane progressively.
+    const mid = {
+      x: threshold.x - nx * 0.95 + (Math.abs(nz) > 0.5 ? (interior.x >= threshold.x ? 0.42 : -0.42) : 0),
+      z: threshold.z - nz * 0.95 + (Math.abs(nx) > 0.5 ? (interior.z - threshold.z) * 0.60 : 0),
+    };
+    // Porch standing spot: ~0.95 m outside wall plane (clear of 0.4 m nav inflation & 0.2 m resolve radius), avoiding nearby lamps/barrels
+    let porch = { x: threshold.x + nx * 0.95, z: threshold.z + nz * 0.95 };
+    if (!clearStatic(porch)) {
+      const tx = -nz, tz = nx;
+      const cands = [
+        [0.85, 0], [1.1, 0], [1.3, 0], [1.55, 0],
+        [1.05, 0.35], [1.05, -0.35], [1.3, 0.45], [1.3, -0.45],
+      ];
+      for (const [fn, ft] of cands) {
+        const q = { x: threshold.x + nx * fn + tx * ft, z: threshold.z + nz * fn + tz * ft };
+        if (clearStatic(q)) { porch = q; break; }
+      }
+    }
+    return { id, house: d.house, nx, nz, yaw, yawIn, porch, threshold, mid, interior, busyBy: null, busySince: 0 };
+  });
+  const homeDoorSpec = doors[house.indexOf(homeDoor)] || doors[0];
+  const doorFor = (ref) => {
+    if (ref == null) return homeDoorSpec;
+    if (typeof ref === 'number') return doors[ref] || homeDoorSpec;
+    if (typeof ref === 'string') return doors.find((d) => d.house === ref) || homeDoorSpec;
+    if (ref.doorSpec) return ref.doorSpec;
+    if (ref.threshold && ref.interior && ref.porch) return ref;
+    if (ref.doorIdx != null && doors[ref.doorIdx]) return doors[ref.doorIdx];
+    if (ref.id != null && typeof ref.id === 'number' && doors[ref.id]) return doors[ref.id];
+    if (typeof ref.house === 'string') { const f = doors.find((d) => d.house === ref.house); if (f) return f; }
+    const pt = ref.porch || ref.door || ref.p || ref;
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.z)) {
+      let best = homeDoorSpec, bd = 1e9;
+      for (const d of doors) {
+        const dd = Math.min(Math.hypot(d.porch.x - pt.x, d.porch.z - pt.z), Math.hypot(d.threshold.x - pt.x, d.threshold.z - pt.z));
+        if (dd < bd) { bd = dd; best = d; }
+      }
+      return best;
+    }
+    return homeDoorSpec;
+  };
+  const home = { x: homeDoorSpec.porch.x, z: homeDoorSpec.porch.z, yaw: homeDoorSpec.yaw, shared: true, doorIdx: homeDoorSpec.id, doorSpec: homeDoorSpec };
   // Bonfire standing ring: placed at r = 2.38 m (outside campfire's 1.615 m obstacle + 0.5 m steering repulsion and 0.4 m nav inflation)
   // plus outer-gap spots between the fire benches so crowded evenings never wedge walkers against the fire ring.
   const fireStand = [], ringN = 10;
@@ -503,10 +564,16 @@ export function buildVictorian(world) {
     occ.fill(0);
     for (const c of world.characters) {
       const s = seenAt.get(c); if (!s) continue;
-      if (!c.hidden) { s.x = c.x; s.z = c.z; continue; }
+      if (!c.hidden) {
+        if (c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit') { s.x = c.x; s.z = c.z; }
+        continue;
+      }
       if (c.brain.hiddenKind !== 'home') continue;
-      let bi = -1, bd = 2.8;                                         // the door they went in at is the one nearest to where they vanished
-      for (let i = 0; i < doorAt.length; i++) { const dd = Math.hypot(doorAt[i].x - s.x, doorAt[i].z - s.z); if (dd < bd) { bd = dd; bi = i; } }
+      let bi = (c.brain.doorIdx != null && c.brain.doorIdx >= 0 && c.brain.doorIdx < house.length) ? c.brain.doorIdx : -1;
+      if (bi < 0) {
+        let bd = 2.8;                                         // fallback for tests that hide characters manually at doorAt[i]
+        for (let i = 0; i < doorAt.length; i++) { const dd = Math.hypot(doorAt[i].x - s.x, doorAt[i].z - s.z); if (dd < bd) { bd = dd; bi = i; } }
+      }
       if (bi >= 0) occ[bi] = 1;
     }
     let litN = 0;
@@ -550,9 +617,10 @@ export function buildVictorian(world) {
     ...[-2.4, 2.4].flatMap((x) => [8, -6, -18, -26, -38, -50].map((z) => ({ x, z, yaw: pick([0, Math.PI / 2, -Math.PI / 2, Math.PI]) })))].filter((q) => inWalk(q) && clearSolid(q));
   const gates = [
     { id: 'front', approach: { x: 1.0, z: BOUNDS.maxZ - 1.2 }, edge: { x: 1.0, z: BOUNDS.maxZ + 4.5 }, far: { x: 1.0, z: BOUNDS.maxZ + 12 } },
-    { id: 'far', approach: { x: -1.0, z: BOUNDS.minZ + 1.2 }, edge: { x: -1.0, z: BOUNDS.minZ - 8 }, far: { x: -1.0, z: BOUNDS.minZ - 20 } },
+    // Far lane walks past the west corner of the church (x = -3.2) then turns horizontally behind the church wall to (-0.6, -94.8) (100% plate-occluded even with tall hats & log bundles, immune to far-Z quantization)
+    { id: 'far', approach: { x: -3.2, z: BOUNDS.minZ + 1.2, bypass: 'church' }, edge: { x: -3.2, z: -94.0, bypass: 'church' }, far: { x: -0.6, z: -94.8, bypass: 'church' } },
   ];
-  const walkways = [{ axis: 'z', x0: 0.2, x1: 1.8, z0: BOUNDS.maxZ - 1.5, z1: BOUNDS.maxZ + 14 }, { axis: 'z', x0: -1.8, x1: -0.2, z0: BOUNDS.minZ - 22, z1: BOUNDS.minZ + 1.5 }];
+  const walkways = [{ axis: 'z', x0: 0.2, x1: 1.8, z0: BOUNDS.maxZ - 1.5, z1: BOUNDS.maxZ + 14 }, { axis: 'z', x0: -3.9, x1: -0.2, z0: -98, z1: BOUNDS.minZ + 1.5 }];
 
   // ------------------------------------------------------------------ live set pieces: the snow folk, the old shed, skating, marshmallows
   // Shift slightly forward of the raw layout marker (-28, -23) so the shed's 3.8 m footprint clears house ca_s2 (z1 = -24.24)
@@ -625,7 +693,7 @@ export function buildVictorian(world) {
     { id: 'bringSoup', errand: true, pose: 'bow', travelPose: 'carry', dur: [2.6, 3.6], item: bowlItem, hand: 'both', outdoor: true, micro: false,
       weight: (c) => { const a = sickBram(); return a && c.daylight > 0.3 && c.pI < 0.85 && !c.ch.skatesOn && canBringSoup(a, c.ch.name, today()) ? 45 : 0; },
       waypoints: () => [{ x: doorStep.x, z: doorStep.z + 0.3, yaw: stepYaw + Math.PI, tol: 0.35 }],
-      enter(ch) { const a = sickBram(); if (a) { noteBowl(a, ch.name, today()); a.count = (a.count || 0) + 1; for (let i = 0; i < 4; i++) world.fx.puff(doorStep.x + rnd(-0.2, 0.2), 0.5 + rnd(0, 0.3), doorStep.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 1.0, life: 1.4, vy: 0.5, opacity: 0.6 }); dir.dirty = true; } ch.holdItem(null); },
+      enter(ch) { const a = sickBram(); if (a) { noteBowl(a, ch.name, today()); a.count = (a.count || 0) + 1; for (let i = 0; i < 4; i++) world.fx.puff(doorStep.x + rnd(-0.2, 0.2), 0.5 + rnd(0, 0.3), doorStep.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 1.0, life: 1.4, vy: 0.5, opacity: 0.6 }); dir.dirty = true; } ch.holdItem(null, 'both', { toWorld: { x: doorStep.x, y: STREET_Y + 0.12, z: doorStep.z }, dur: 0.30 }); },
       exit(ch) { ch.pose = 'idle'; } },
     { id: 'benchTalk', errand: true, pose: 'sit', dur: [26, 40], outdoor: true, micro: false,
       weight: (c) => {
@@ -676,7 +744,7 @@ export function buildVictorian(world) {
   ];
 
   // ------------------------------------------------------------------ errands with a purpose (visits, market runs, a walk up the street and away)
-  const doorList = house.map((d) => { const p = stepOut(d, 0.95); return { x: p.x, z: p.z, yaw: outward(d) }; });
+  const doorList = doors.map((d) => ({ x: d.porch.x, z: d.porch.z, yaw: d.yaw, doorIdx: d.id, doorSpec: d, house: d.house }));
   // Live interactive sleds live on the left front snow meadow beside the snow fort (away from the two baked plate sleds on the right meadow)
   const sleds = liveSledSpots.map((s) => {
     const g = new THREE.Group(), yaw = s.yaw ?? 0.6;
@@ -845,7 +913,6 @@ export function buildVictorian(world) {
     const p = toEngine(sortedLamps[i]);
     plateLights[i + 1].set(p.x, p.z, 0.72);
   }
-  const rectByName = new Map(layout.rects.map((r) => [r.name, r]));
   const HOUSE_EAVES = [
     ['sq_w1', 4.65, 6.65], ['sq_e1', 4.55, 6.65], ['sq_w2', 4.35, 5.90], ['sq_e2', 4.10, 5.20],
     ['sq_w3', 3.95, 5.10], ['sq_e3', 3.85, 4.45], ['ml0', 3.85, 4.70], ['mr0', 4.45, 5.80],
@@ -958,7 +1025,7 @@ export function buildVictorian(world) {
     world, group, updaters, streetY: STREET_Y, params: { mode: happenMode },
     geo: {
       bounds: BOUNDS, street: { x0: -3.3, x1: 3.3, z0: -60, z1: 13 }, plazaPt: { x: 0, z: -7 }, plaza: { x: 0, z: -7, rx: 11, rz: 8 }, fire: { x: FP.x, z: FP.z }, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry },
-      houses: house.map((d, i) => ({ id: i, p: d.p, door: stepOut(d, 1.15), yaw: outward(d) })),
+      houses: house.map((d, i) => ({ id: i, house: d.house, p: d.p, door: doors[i].porch, doorSpec: doors[i], yaw: doors[i].yaw })),
       slabs: layout.slabs.map(([x0, y0, x1, y1]) => ({ x0, x1, z0: -y1, z1: -y0 })), spots, obstacles,
     },
   });
@@ -979,7 +1046,7 @@ export function buildVictorian(world) {
   };
 
   return {
-    id: 'victorian', name: 'Victorian town', group, obstacles, spots, gates, walkways, arriveTask, pois, tasks,
+    id: 'victorian', name: 'Victorian town', group, obstacles, spots, doors, doorFor, gates, walkways, arriveTask, pois, tasks,
     onDayRoll, flushSave, coldByDefault: true,
     micros: [...commonMicros(),
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },

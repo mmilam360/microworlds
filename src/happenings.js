@@ -147,8 +147,12 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   const sleeping = (b) => b.task?.sleep || b.task?.hide;
   function claimable(ch, o = {}) {
     const b = ch.brain; if (!b || owner.has(ch) || b.frozen || ch.dragged) return false;
-    if (ch.hidden) { if (!(o.home && b.hiddenKind === 'home' && !b.task?.sleep && world.env.night < 0.7)) return false; }
-    else if (b.state === 'react' || b.state === 'hidden') return false;
+    if (b.state === 'doorEnter') return false;
+    if (b.state === 'doorExit') {
+      if (b.task?.sleep) return false;
+    } else if (ch.hidden) {
+      if (!(o.home && b.hiddenKind === 'home' && !b.task?.sleep && world.env.night < 0.7)) return false;
+    } else if (b.state === 'react' || b.state === 'hidden') return false;
     if (b.cargo || (b.task && (b.task.offstage || b.task.sleep))) return false;
     if (b.task?.errand && !b.task.hap && !o.errands) return false;
     if (o.kid === true && !ch.kid) return false; if (o.kid === false && ch.kid) return false;
@@ -157,9 +161,9 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   }
   function prepare(ch) {
     const b = ch.brain;
-    if (ch.hidden) b.exitHome();
+    if (ch.hidden && b.state === 'hidden' && b.hiddenKind === 'home') b.exitHome();
     b.cancelMicro(); if (b.state === 'micro') b.state = 'idle'; if (b.task && !b.task.hap) { try { b.task.exit?.(ch, world, b); } catch { /* a task that cannot exit cleanly is being replaced anyway */ } }
-    if (b.cargo) { ch.holdItem(null); b.cargo.done?.(ch, world); b.cargo = null; }
+    if (b.cargo) { ch.holdItem(null, 'both', { instant: true }); b.cargo.done?.(ch, world); b.cargo = null; }
     world.release(ch); b.react = null; b.partner = null; b.cmd = false; b.errand = null; b.frozen = true;
   }
 
@@ -215,11 +219,27 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     ch.__hapRide = null;
     if (ch.__hapHeld) ch.__hapHeld = null;
     b.frozen = false; b.scripted = null;
+    ch.root.rotation.z = 0;
+    ch.holdItem(null, 'A', { instant: true });
+    if (ch.hidden && b.hiddenKind === 'home') {
+      // If a scenario ended early while the actor was indoors, walk them back out cleanly through the door
+      b.exitHome();
+      return;
+    }
+    if (b.state === 'doorEnter' || b.state === 'doorExit') return;
     if (b.task?.hap) { b.task.exit?.(ch, world, b); b.endTask('complete'); }
-    else if (b.state === 'idle' || b.state === 'perform') { ch.holdItem(null); ch.pose = 'idle'; b.state = 'idle'; b.task = null; }
-    ch.holdItem(null); ch.pose = 'idle'; ch.root.position.y = world.groundY(ch.x, ch.z);
+    else if (b.state === 'idle' || b.state === 'perform') { ch.pose = 'idle'; b.state = 'idle'; b.task = null; }
+    ch.pose = 'idle';
+    const gy = world.groundY(ch.x, ch.z);
+    if (!Number.isFinite(ch.root.position.y) || Math.abs(ch.root.position.y - gy) > 2.5) ch.root.position.y = gy;
     b.timer = rnd(1.2, 4); b.microT = rnd(2, 6);
-    if (!world.free({ x: ch.x, z: ch.z })) { const q = geo.snap({ x: ch.x, z: ch.z }, 3); if (q) ch.root.position.set(q.x, world.groundY(q.x, q.z), q.z); }
+    if (!world.free({ x: ch.x, z: ch.z })) {
+      const q = geo.snap({ x: ch.x, z: ch.z }, 3);
+      if (q) {
+        if (Math.hypot(q.x - ch.x, q.z - ch.z) <= 0.35) ch.root.position.set(q.x, ch.root.position.y, q.z);
+        else b.begin(world.theme.arriveTask, [{ x: q.x, z: q.z, escape: true, tol: 0.25 }]);
+      }
+    }
   }
 
   /** A route for a PROP (cart, bike, sleigh): densified, and any sample that lands inside a house, the bonfire, a bench or a stall is pushed out to the nearest standable point, so it goes round instead of through. Samples outside the village are left alone (that is how things enter and leave). */
@@ -270,17 +290,25 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
         if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) { errors.push(`${run.def.id}: walk to a non-finite point`); return { value: false, tick: () => true }; }
         const b = ch.brain; let target = geo.snap(pt, o.snapR ?? 3) || pt; let tries = 0, ok = null, T = null;
         const begin = () => {
-          tries++; if (ch.hidden) b.exitHome(); b.cancelMicro();
+          tries++;
+          if (ch.hidden && b.hiddenKind === 'home') { b.exitHome(); return 'waitDoor'; }
+          if (b.state === 'doorExit' || b.state === 'doorEnter') return 'waitDoor';
+          b.cancelMicro();
           T = { id: 'hap:' + run.def.id, hap: true, dur: [1e6, 1e6], errand: true, noAbort: true, stormProof: true, micro: false, outdoor: false, pose: o.pose || 'idle', travelPose: o.travelPose || (ch.item ? 'carry' : 'idle'), speed: o.run ? 1.9 : (o.speed || 1) };
           const wp = { x: target.x, z: target.z, tol: o.tol ?? 0.3 }; if (o.yaw != null) wp.yaw = o.yaw;
           const keep = ch.item, keepHand = ch.__hapHeld?.hand; world.release(ch);
-          const started = b.begin(T, [wp]); if (keep && ch.item !== keep) ch.holdItem(keep, keepHand || 'A');
+          const started = b.begin(T, [wp]); if (keep && ch.item !== keep) ch.holdItem(keep, keepHand || 'A', { instant: true });
           if (!started) { ok = false; return false; }
           b.frozen = true; b.scripted = run.def.id; if (o.run) ch.speed = ch.pace() * 1.9; return true;
         };
         const w = { value: null, t: 0, tick(dt) {
           if (ok !== null) return true; w.t += dt;
-          if (!T) { if (!begin()) { w.value = false; return true; } return false; }
+          if (!T) {
+            const st = begin();
+            if (st === 'waitDoor') { T = null; if (w.t > (o.timeout ?? 60)) { ok = false; w.value = false; return true; } return false; }
+            if (!st) { w.value = false; return true; }
+            return false;
+          }
           if (b.task === T && b.state === 'perform') { ok = true; w.value = true; return true; }
           if (b.task !== T) {                                      // knocked off (a gust, a snowball, a stuck step): get up and try again
             if (b.state === 'idle' || b.state === 'perform') { if (tries >= (o.retries ?? 4)) { ok = false; w.value = false; return true; } begin(); }
@@ -292,11 +320,68 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
         w.tick(0); return w;
       },
       walkAll(pairs, o) { return pairs.map(([c, p]) => H.walk(c, p, o)); },
+      /** Physical doorway enter/exit for happenings (wraps world.door while keeping actor ownership). */
+      door(ch, houseOrDoor) {
+        if (!ch?.brain) return { enter: () => ({ value: false, tick: () => true }), exit: () => ({ value: false, tick: () => true }) };
+        if (!run.actors.has(ch)) H.claim(ch);
+        const dApi = world.door(ch, houseOrDoor);
+        return {
+          ...dApi,
+          enter(opts = {}) {
+            const b = ch.brain; b.frozen = true; b.scripted = run.def.id;
+            const waiter = dApi.enter({ ...opts, onDone: () => { b.frozen = true; b.scripted = run.def.id; opts.onDone?.(); } });
+            return waiter;
+          },
+          exit(opts = {}) {
+            const b = ch.brain; b.frozen = true; b.scripted = run.def.id;
+            const waiter = dApi.exit({ ...opts, onDone: () => { b.frozen = true; b.scripted = run.def.id; opts.onDone?.(); } });
+            return waiter;
+          },
+        };
+      },
+      /** Smoothly interpolate a character's position/elevation/tilt over `dur` seconds, scaling duration by distance so peak speed never teleports. */
+      ease(ch, to, dur = 0.45, o = {}) {
+        if (!ch?.root) return { value: true, tick: () => true };
+        let t = 0, from = null, fromRotZ = 0, effDur = dur;
+        const arc = o.arc || 0, keepRide = o.keepRide ?? false, targetRotZ = o.rotZ;
+        const maxSpdXZ = o.maxSpeed ?? 2.4; // smoothstep peak = 1.5 * maxSpdXZ <= 3.6 m/s (<= 0.18 m/tick at 20 Hz)
+        const maxSpdY = o.maxSpeedY ?? 1.8; // smoothstep peak <= 2.7 m/s (<= 0.135 m/tick at 20 Hz)
+        return {
+          value: true,
+          tick(dt) {
+            if (!from) {
+              from = ch.root.position.clone();
+              fromRotZ = ch.root.rotation.z;
+              ch.__hapRide = true;
+              const tx0 = to.x ?? from.x, ty0 = to.y ?? from.y, tz0 = to.z ?? from.z;
+              const dxz = Math.hypot(tx0 - from.x, tz0 - from.z), dy = Math.abs(ty0 - from.y);
+              effDur = Math.max(dur, dxz / maxSpdXZ, dy / maxSpdY, arc ? (Math.PI * Math.abs(arc)) / 3.2 : 0);
+            }
+            t += dt;
+            const u = effDur > 1e-4 ? clamp(t / effDur, 0, 1) : 1;
+            const e = u * u * (3 - 2 * u);
+            const tx = to.x ?? from.x, ty = to.y ?? from.y, tz = to.z ?? from.z;
+            ch.root.position.set(
+              lerp(from.x, tx, e),
+              lerp(from.y, ty, e) + Math.sin(u * Math.PI) * arc,
+              lerp(from.z, tz, e),
+            );
+            if (targetRotZ != null) ch.root.rotation.z = lerp(fromRotZ, targetRotZ, e);
+            if (o.yaw != null) ch.root.rotation.y = o.yaw;
+            o.onStep?.(u, e);
+            if (u >= 1) {
+              if (!keepRide) ch.__hapRide = null;
+              return true;
+            }
+            return false;
+          },
+        };
+      },
       /** stand still where you are and hold a pose (an authored clip name from the pose table in kaykitrig.js) */
       pose(ch, name) { ch.pose = name; },
       face(ch, to) { const yaw = yawTo(ch, to); if (yaw == null) return; ch.brain.faceTo = yaw; ch.brain.turnToward?.(yaw, 99); ch.root.rotation.y = yaw; },
       look(ch, to) { ch.lookAtYaw(to == null ? null : yawTo(ch, to)); },
-      item(ch, mesh, hand = 'A') { ch.holdItem(mesh, hand); ch.__hapHeld = mesh ? { hand } : null; if (mesh) run.props.push(mesh); return mesh; },
+      item(ch, mesh, hand = 'A', opts = {}) { if (mesh) { mesh.userData._hapProp = true; run.props.push(mesh); } ch.holdItem(mesh, hand, opts); ch.__hapHeld = mesh ? { hand } : null; return mesh; },
       react(ch, type, opts) { ch.brain.reactTo(type, opts); },
       /** everybody nearby glances over (and may wave a hand): the town noticing, not a command */
       notice(pt, o = {}) { world.notice(pt, { radius: o.radius ?? 12, prob: o.prob ?? 0.6, emote: o.emote ?? null }); },
@@ -305,8 +390,8 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       stopWork(ch) { run.work.delete(ch); ch.reachClear?.(); },
       wait(sec) { return sec; },
       until(fn, timeout = 60) { let t = 0; return { tick: (dt) => { t += dt; return !!fn() || t > timeout; } }; },
-      /** run fn(dt, t) every frame until the run ends (or fn returns true) */
-      each(fn) { const h = { fn, t: 0 }; run.hooks.push(h); return h; },
+      /** run fn(dt, t) every frame until the run ends (or fn returns true); yieldable so `yield H.each(fn)` waits until fn returns true */
+      each(fn) { const h = { fn, t: 0, done: false, tick() { return h.done; } }; run.hooks.push(h); return h; },
       onEnd(fn) { run.cleanups.push(fn); },
       /** add an Object3D to the world for the length of the run (unless keep). at = {x, z, y?}; returns the object */
       prop(obj, { at = null, yaw = null, keep = false, y = null } = {}) {
@@ -333,8 +418,23 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       /** a random standable point on the framed part of the street */
       streetPt(o = {}) { const s = geo.street; return geo.inRect({ x0: s.x0 + 0.3, x1: s.x1 - 0.3, z0: o.z0 ?? Math.max(s.z0, geo.viewZ.far), z1: o.z1 ?? Math.min(s.z1, geo.viewZ.near) }) || { x: 0, z: -6 }; },
       houseDoor(i) { return geo.houses[i]; },
-      nearestHouse(pt, o = {}) { let best = null, bd = 1e9; for (const h of geo.houses) { if (o.visible !== false && (h.door.z < geo.viewZ.far || h.door.z > geo.viewZ.near + 4)) continue; const d = dist(h.door, pt); if (d < bd) { bd = d; best = h; } } return best; },
-      randomHouse(o = {}) { const L = geo.houses.filter((h) => h.door.z > geo.viewZ.far && h.door.z < geo.viewZ.near + 4 && (!o.within || dist(h.door, o.within.pt) < o.within.r)); return L.length ? pick(L) : null; },
+      nearestHouse(pt, o = {}) {
+        const b = geo.bounds;
+        let best = null, bd = 1e9;
+        for (const h of geo.houses) {
+          if (o.visible !== false && (h.door.z < geo.viewZ.far || h.door.z > geo.viewZ.near + 4)) continue;
+          if (b && (h.door.x <= b.minX + 0.6 || h.door.x >= b.maxX - 0.6 || h.door.z <= b.minZ + 0.6 || h.door.z >= b.maxZ - 0.6)) continue;
+          const d = dist(h.door, pt); if (d < bd) { bd = d; best = h; }
+        }
+        return best;
+      },
+      randomHouse(o = {}) {
+        const b = geo.bounds;
+        const L = geo.houses.filter((h) => h.door.z > geo.viewZ.far && h.door.z < geo.viewZ.near + 4
+          && (!b || (h.door.x > b.minX + 0.6 && h.door.x < b.maxX - 0.6 && h.door.z > b.minZ + 0.6 && h.door.z < b.maxZ - 0.6))
+          && (!o.within || dist(h.door, o.within.pt) < o.within.r));
+        return L.length ? pick(L) : null;
+      },
       /** The ledger item nearest to pt of these kinds, claimed so another crew does not walk to it too. */
       damageNear(pt, kinds, maxD) { return ledger.nearest(pt, kinds, maxD); },
     };
@@ -431,7 +531,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       const run = runs[i]; if (run.done) continue; run.t += dt;
       if (run.t > (run.def.maxDur || 180)) { trace(`${run.def.id}: maxDur`); endRun(run, 'timeout'); continue; }
       for (const [ch, w] of run.work) { if (ch.hidden) continue; workAtPoint(ch, w.at, w.o); }
-      for (const h of run.hooks.slice()) { h.t += dt; let stop = false; try { stop = h.fn(dt, h.t) === true; } catch (e) { fail(run, e); break; } if (stop) run.hooks.splice(run.hooks.indexOf(h), 1); }
+      for (const h of run.hooks.slice()) { h.t += dt; let stop = false; try { stop = h.fn(dt, h.t) === true; } catch (e) { fail(run, e); break; } if (stop) { h.done = true; const hi = run.hooks.indexOf(h); if (hi >= 0) run.hooks.splice(hi, 1); } }
       if (run.done) continue;
       if (run.wait && run.wait.tick(dt)) { const v = run.wait.value; run.wait = null; advance(run, v); }
     }

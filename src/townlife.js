@@ -67,7 +67,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
   const call = {
     id: 'callOnNeighbour', errand: true, pose: 'idle', dur: [3.4, 3.8], outdoor: true, micro: false,
     weight: (c) => (day(c) ? 2.6 : 0),
-    waypoints(c, w, ch, br) { const d = pickDoor(ch, w); if (!d) return null; br.callAt = { x: d.x, z: d.z, yaw: d.yaw }; return [{ x: d.x, z: d.z, yaw: d.yaw + Math.PI, tol: 0.3 }]; },
+    waypoints(c, w, ch, br) { const d = pickDoor(ch, w); if (!d) return null; br.callAt = { x: d.x, z: d.z, yaw: d.yaw, doorIdx: d.doorIdx, doorSpec: d.doorSpec, house: d.house }; return [{ x: d.x, z: d.z, yaw: d.yaw + Math.PI, tol: 0.3 }]; },
     enter(ch, w, br) { br.st.t = 0; },
     update(dt, ch, w, br) {
       br.st.t += dt; ch.lookAtYaw(null);
@@ -85,9 +85,28 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
       const s = pick(stalls), d = pickDoor(ch, w, { far: 0.9 }); if (!s || !d || !w.free(s)) return null;
       br.callAt = { x: d.x, z: d.z, yaw: d.yaw }; return [{ x: s.x, z: s.z, yaw: s.yaw, tol: 0.35 }, { x: d.x, z: d.z, yaw: d.yaw + Math.PI, tol: 0.3 }];
     },
-    onReach(i, ch) { if (i === 0) { ch.holdItem(basket(), 'both'); for (let k = 0; k < 3; k++) world.fx.puff(ch.x + rnd(-0.3, 0.3), 0.9, ch.z + rnd(-0.3, 0.3), { color: '#f1e3c4', size: 0.06, grow: 0.5, life: 0.7, vy: 0.3, opacity: 0.6 }); } },
+    onReach(i, ch) {
+      if (i === 0) {
+        const yaw = ch.root.rotation.y;
+        const fromWorld = { x: ch.x + Math.sin(yaw) * 0.45, y: 0.72, z: ch.z + Math.cos(yaw) * 0.45 };
+        ch.holdItem(basket(), 'both', { fromWorld });
+        for (let k = 0; k < 3; k++) world.fx.puff(ch.x + rnd(-0.3, 0.3), 0.9, ch.z + rnd(-0.3, 0.3), { color: '#f1e3c4', size: 0.06, grow: 0.5, life: 0.7, vy: 0.3, opacity: 0.6 });
+      }
+    },
     enter(ch, w, br) { br.st.t = 0; },
-    update(dt, ch, w, br) { br.st.t += dt; ch.lookAtYaw(null); ch.pose = br.st.t < 0.4 ? 'idle' : br.st.t < 1.2 ? 'poke' : 'bow'; if (br.st.t > 1.5 && ch.item) { ch.holdItem(null); ch.say('heart', 1.4); } },
+    update(dt, ch, w, br) {
+      br.st.t += dt; ch.lookAtYaw(null);
+      ch.pose = br.st.t < 0.4 ? 'idle' : br.st.t < 1.2 ? 'poke' : 'bow';
+      if (br.st.t > 1.2 && br.st.t < 1.6 && ch.item) {
+        const yaw = ch.root.rotation.y;
+        ch.reachAt?.({ x: ch.x + Math.sin(yaw) * 0.45, y: 0.25, z: ch.z + Math.cos(yaw) * 0.45 }, { lean: 0.3 });
+      }
+      if (br.st.t > 1.5 && ch.item) {
+        const yaw = ch.root.rotation.y;
+        ch.holdItem(null, 'both', { toWorld: { x: ch.x + Math.sin(yaw) * 0.42, y: 0.14, z: ch.z + Math.cos(yaw) * 0.42 } });
+        ch.say('heart', 1.4);
+      }
+    },
     exit(ch, w, br) { ch.holdItem(null); ch.pose = 'idle'; },
   };
 
@@ -124,7 +143,13 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     update(dt, ch, w, br) {
       br.st.t += dt; ch.lookAtYaw(null);
       ch.pose = br.st.t < 0.4 ? 'idle' : 'crouch';                                            // the knock, then the parcel down on the step
-      if (!br.st.dropped && br.st.t > 1.2) { br.st.dropped = true; ch.holdItem(null); parcels?.deliverAt(br.st.doorIdx); }
+      const yaw = ch.root.rotation.y;
+      if (br.st.t >= 0.4 && br.st.t < 1.25) ch.reachAt?.({ x: ch.x + Math.sin(yaw) * 0.42, y: 0.18, z: ch.z + Math.cos(yaw) * 0.42 }, { lean: 0.35 });
+      if (!br.st.dropped && br.st.t > 1.2) {
+        br.st.dropped = true;
+        ch.holdItem(null, 'A', { toWorld: { x: ch.x + Math.sin(yaw) * 0.42, y: 0.14, z: ch.z + Math.cos(yaw) * 0.42 } });
+        parcels?.deliverAt(br.st.doorIdx);
+      }
       if (br.st.t > 1.9) { ch.pose = 'idle'; br.timer = Math.min(br.timer ?? 9, 0.15); }
     },
     exit(ch, w, br) {
@@ -145,35 +170,55 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     id: 'woodRun', errand: true, noAbort: true, pose: 'idle', travelPose: 'idle', dur: [1.7, 2.1], outdoor: true, micro: false,
     weight: (c) => (far && adultFree(c) && c.daylight > 0.35 && c.ch.brain.lastTask !== 'postRound' && c.ch.brain.lastTask !== 'postLeave'
       && !world.characters.some((o) => o !== c.ch && o.brain.task?.id === 'woodRun') ? 1.5 : 0),
-    waypoints(c, w, ch, br) { if (!far) return null; br.wood = { dest: ownDoor }; return [{ ...far.approach }, { ...far.edge, tight: true }]; },
+    waypoints(c, w, ch, br) { if (!far) return null; br.wood = { dest: ownDoor }; return [{ ...far.approach }, { ...far.edge, tight: true }, { ...far.far, tight: true, gate: far }]; },
     enter(ch, w, br) {
       if (br.st.phase === 1) { br.st.t = 0; br.timer = 1e9; return; }                          // back at the door, setting it down
       br.st.t = 0; br.st.wait = rnd(35, 80); br.st.phase = 0;
-      ch.hidden = true; ch.root.visible = false; ch.holdItem(null); ch.pose = 'idle'; br.timer = 1e9;   // out at the woodpile: nobody in the frame
+      // Now strictly at far.far (behind church facade, 100% depth-occluded) before hiding
+      ch.hidden = true; ch.root.visible = false; br.hiddenKind = 'offstage'; ch.holdItem(null, 'both', { instant: true }); ch.pose = 'idle'; br.timer = 1e9;
     },
     update(dt, ch, w, br) {
       const st = br.st; st.t += dt;
       if (st.phase !== 1) {
         br.timer = 1e9;
         if (st.t < st.wait) return;
-        st.phase = 1; st.t = 0; ch.hidden = false; ch.root.visible = true;
+        st.phase = 1; st.t = 0;
+        ch.root.position.set(far.far.x, w.groundY(far.far.x, far.far.z), far.far.z);
+        ch.root.rotation.y = faceYaw(far.far, far.edge);
+        ch.hidden = false; ch.root.visible = true; br.hiddenKind = null;
         const f = fireOf(), lit = !!f?.lit;
         const dest = lit && f ? { x: f.group.position.x + 2.3, z: f.group.position.z + 0.75 } : { x: br.wood.dest.x, z: br.wood.dest.z };
-        ch.holdItem(logBundle(), 'both'); ch.pose = 'carry';
+        ch.holdItem(logBundle(), 'both', { instant: true }); ch.pose = 'carry';
         br.state = 'travel'; br.wps = w.route(ch.root.position, [{ ...far.edge, tight: true }, { ...far.approach }, { x: dest.x, z: dest.z, tol: 0.4 }]);
         br.wpi = 0; br.travelT = 0; br.stuckRef = 1e9; br.stuckT = 0;
         return;
       }
       ch.pose = st.t < 1.0 ? 'crouch' : 'idle';                                                // the armful goes down
+      const yaw = ch.root.rotation.y;
+      if (st.t < 1.0 && ch.item) ch.reachAt?.({ x: ch.x + Math.sin(yaw) * 0.42, y: 0.22, z: ch.z + Math.cos(yaw) * 0.42 }, { lean: 0.35 });
       if (st.t > 1.0 && ch.item) {
-        ch.holdItem(null);
+        ch.holdItem(null, 'both', { toWorld: { x: ch.x + Math.sin(yaw) * 0.45, y: 0.14, z: ch.z + Math.cos(yaw) * 0.45 } });
         const f = fireOf();
         if (f?.lit) for (let i = 0; i < 3; i++) world.fx.puff(f.group.position.x + rnd(-0.2, 0.2), 0.5 + rnd(0, 0.3), f.group.position.z + rnd(-0.2, 0.2), { color: '#ffb347', size: 0.04, grow: 0.4, life: rnd(0.9, 1.6), vy: rnd(0.6, 1.1), opacity: 0.9, gravity: -0.05, tag: 'woodEmber' });
         else for (let i = 0; i < 3; i++) world.fx.puff(ch.x + rnd(-0.25, 0.25), 0.22 + rnd(0, 0.2), ch.z + rnd(-0.25, 0.25), { color: '#cbb08a', size: 0.07, grow: 0.7, life: 1.1, vy: 0.3, opacity: 0.7, gravity: 1.2 });
       }
       if (st.t > 1.6) br.timer = Math.min(br.timer ?? 9, 0.15);
     },
-    exit(ch, w, br) { ch.hidden = false; ch.root.visible = true; ch.holdItem(null); ch.pose = 'idle'; },
+    exit(ch, w, br) {
+      const wasHidden = ch.hidden;
+      if (wasHidden && far) {
+        ch.root.position.set(far.far.x, w.groundY(far.far.x, far.far.z), far.far.z);
+        ch.root.rotation.y = faceYaw(far.far, far.edge);
+        ch.hidden = false; ch.root.visible = true; br.hiddenKind = null;
+        // If aborted while hidden behind the church, walk back out around far.edge -> far.approach instead of cutting south through the church wall
+        w.later(0, () => {
+          if (!br.frozen && !ch.hidden && br.state === 'idle' && ch.z < -90.5) {
+            br.begin(w.theme.arriveTask, [{ ...far.edge, tight: true }, { ...far.approach }]);
+          }
+        });
+      }
+      ch.holdItem(null); ch.pose = 'idle';
+    },
   };
 
   // ---- the sled: borrow one, drag it to the green, slide twice, put it down where it stopped
@@ -210,7 +255,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         let clear = true;
         for (let k = 1, n = Math.ceil(len / 0.1); k <= n && clear; k++) clear = sledFree(w, ch.x + dx * k / n, ch.z + dz * k / n);     // every 10 cm of the slide, benches as solid as walls
         if (!clear) continue;
-        return { x0: ch.x, z0: ch.z, dx, dz, yaw, gdur: len > 9.5 ? 1.85 : 1.65, gt: 0, spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
+        return { x0: ch.x, z0: ch.z, dx, dz, yaw, gdur: Math.max(1.85, len / 4.2), gt: 0, spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
       }
     }
     return null;
@@ -229,7 +274,12 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
       return [{ x: sled.x, z: sled.z, tol: 0.4 }, { x: start.x, z: start.z, tol: 0.5 }];
     },
     onReach(i, ch, w, br) {
-      if (i === 0 && br.sled) { const s = br.sled.sled; s.by = ch; s.group.visible = false; br.sled.carried = true; ch.holdItem(dragSled(), 'both'); }
+      if (i === 0 && br.sled) {
+        const s = br.sled.sled;
+        const fromWorld = s.group.position.clone(); fromWorld.y += 0.12;
+        s.by = ch; s.group.visible = false; br.sled.carried = true;
+        ch.holdItem(dragSled(), 'both', { fromWorld, dur: 0.34 });
+      }
       if (i === 1) { ch.pose = 'sitSled'; br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } }
     },
     enter(ch, w, br) { br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } },
@@ -249,7 +299,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
           if (st.glides < 2) { const g = linear(ch, w); if (g) { Object.assign(st, g); return; } }
           const s = br.sled?.sled;
           if (s && s.by === ch) { putDown(s, w, ch.x, ch.z, ch.root.rotation.y); br.sled.carried = false; }
-          ch.holdItem(null); ch.pose = 'idle'; ch.say?.('star', 1.4); br.timer = Math.min(br.timer ?? 9, 0.4);
+          ch.holdItem(null, 'both', s ? { toWorld: { x: s.x, y: w.groundY(s.x, s.z) + 0.1, z: s.z }, dur: 0.28 } : {}); ch.pose = 'idle'; ch.say?.('star', 1.4); br.timer = Math.min(br.timer ?? 9, 0.4);
         }
       } else if (br.timer > 1e8) br.timer = 0.6;
     },

@@ -8,6 +8,8 @@ test('bench-seated tasks play Sit_Chair_Idle even when holding single-handed or 
     assert.equal(r.target, 'Sit_Chair_Idle', `${pose} on bench should play Sit_Chair_Idle`);
     assert.equal(r.walking, false);
   }
+  assert.equal(selectKayKitClip({ pose: 'chairDown', seatedOnBench: false, moving: false, vel: 0.5, brainState: 'travel' }).target, 'Sit_Chair_Down');
+  assert.equal(selectKayKitClip({ pose: 'chairUp', seatedOnBench: false, moving: false, vel: 0.5, brainState: 'travel' }).target, 'Sit_Chair_StandUp');
 });
 
 test('sledRun glide stays seated (Sit_Floor_Idle) at 6 m/s even while carrying the sled', () => {

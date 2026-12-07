@@ -198,27 +198,61 @@ export default function register(R) {
     id: 'leapfrog', cat: 'sport', maxDur: 120, cooldown: 480, watch: 1.2, dormant: 0.35,
     weight: (c) => (c.night > 0.65 ? 0 : 1) * (c.free >= 3 ? 1 : 0),
     *run(H, c) {
-      const area = H.streetPt({ z0: -16, z1: 8 });
+      // Pick an open lane whose full leapfrog span (z-2.6..z+2.6, x-0.7..x+0.7) clears every obstacle (campfire, benches, stalls)
+      const laneClear = (pt) => {
+        if (!pt) return false;
+        for (const dx of [-0.7, 0, 0.7]) {
+          for (let dz = -2.6; dz <= 2.61; dz += 0.65) {
+            if (!H.geo.free({ x: pt.x + dx, z: pt.z + dz })) return false;
+          }
+        }
+        return true;
+      };
+      let area = null;
+      for (let tries = 0; tries < 36; tries++) {
+        const cand = H.streetPt({ z0: -16, z1: 8 });
+        if (laneClear(cand)) { area = cand; break; }
+      }
+      if (!area) {
+        const fallbacks = [{ x: -2.6, z: 3.0 }, { x: 2.8, z: 3.0 }, { x: -2.4, z: -13.0 }, { x: 2.4, z: -13.0 }];
+        area = fallbacks.find(laneClear) || null;
+      }
+      if (!area) return;
+
       const kids = H.actors(3, { kid: true, near: area, fuzz: 12, min: 3 });
       if (!kids) return;
-      const line = [
-        { x: area.x, z: area.z - 1.5 },
-        { x: area.x, z: area.z },
-        { x: area.x, z: area.z + 1.5 },
+
+      // 4 fixed clear slots along the verified lane: 3 kids occupy 3 slots and leap into the empty 4th slot,
+      // staying 100% inside the cleared lane and never landing inside an obstacle or on top of another child.
+      const slots = [
+        { x: area.x, z: area.z - 1.95 },
+        { x: area.x, z: area.z - 0.65 },
+        { x: area.x, z: area.z + 0.65 },
+        { x: area.x, z: area.z + 1.95 },
       ];
-      yield H.walkAll(kids.map((k, i) => [k, line[i]]));
+      const atSlot = [0, 1, 2];
+      let freeSlot = 3;
+      yield H.walkAll(kids.map((k, i) => [k, slots[atSlot[i]]]), { tol: 0.25 });
       for (const k of kids) H.pose(k, 'crouch');
       yield H.wait(0.8);
       for (let round = 0; round < 4 + Math.floor(Math.random() * 2); round++) {
-        const idx = round % 3;
-        const jumper = kids[idx];
+        // Pick the kid farthest along the lane from the open slot so they leapfrog over the other two crouched kids
+        let jumperIdx = 0, bestD = -1;
+        for (let i = 0; i < 3; i++) {
+          const d = Math.abs(slots[atSlot[i]].z - slots[freeSlot].z);
+          if (d > bestD) { bestD = d; jumperIdx = i; }
+        }
+        const jumper = kids[jumperIdx];
+        const target = { x: slots[freeSlot].x, y: geo.streetY, z: slots[freeSlot].z };
+        if (!H.geo.free(target)) break;
         H.pose(jumper, 'jump');
         H.kick(jumper.x, jumper.z, 2);
-        const newZ = line[(idx + 2) % 3].z;
-        jumper.root.position.z = newZ;
-        yield H.wait(0.5);
+        const leapDur = Math.max(0.65, Math.hypot(target.x - jumper.x, target.z - jumper.z) / 2.8);
+        yield H.ease(jumper, target, leapDur, { arc: 0.58, maxSpeed: 2.4 });
         H.pose(jumper, 'crouch');
-        line[idx].z = newZ - (idx === 0 ? -1.5 : idx === 1 ? 0 : 1.5);
+        const oldSlot = atSlot[jumperIdx];
+        atSlot[jumperIdx] = freeSlot;
+        freeSlot = oldSlot;
         yield H.wait(0.4);
       }
       for (const k of kids) H.pose(k, 'idle'); yield H.wait(1.2);

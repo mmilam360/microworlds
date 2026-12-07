@@ -188,11 +188,14 @@ export class World {
 
   // ---------------------------------------------------------------- world queries used by Brain
   groundY(x, z) { return this.theme.groundY(x, z); }
-  resolve(p, rad = 0.16, to = null, solidSoft = false) {
-    clampToWalkable(p, rad, this.theme.bounds, this.theme.walkways);
+  resolve(p, rad = 0.16, to = null, solidSoft = false, opts = null) {
+    if (!opts?.skipBounds) clampToWalkable(p, rad, this.theme.bounds, this.theme.walkways);
+    const ignoreRect = opts?.ignoreRect || ((p.z < -88 && p.x > -3.9 && p.x < 0.5) ? 'church' : null);
+    const skipSoft = !!opts?.skipSoft;
     for (const o of this.obstacles) {
+      if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
       // Furniture people sit on: only skipped when walking directly to/from a seat on that bench (or standing idle on it after rising), never for free() checks or distant travel.
-      if (o.soft && !solidSoft && ((to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.5) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
+      if (o.soft && !solidSoft && (skipSoft || (to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.5) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
       if (o.type === 'circle') {
         let dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz); const m = o.r + rad;
         if (d < m) { if (d < 1e-4) { dx = 1; dz = 0; d = 1; } p.x = o.x + (dx / d) * m; p.z = o.z + (dz / d) * m; }
@@ -202,6 +205,83 @@ export class World {
       }
     }
     return p;
+  }
+
+  /** Reusable physical doorway API for Brain tasks and Happenings generators:
+   *  `world.door(ch, houseOrDoor).enter(opts)` walks ch through the facade until 100% occluded and hides them.
+   *  `world.door(ch, houseOrDoor).exit(opts)` reveals ch at the occluded interior point and walks them out onto the porch.
+   *  Both return a yieldable waiter `{ value, tick(dt) }` usable directly with `yield` in happening generators. */
+  door(ch, houseOrDoor = null) {
+    const w = this;
+    const spec = w.theme?.doorFor ? w.theme.doorFor(houseOrDoor) : null;
+    const enter = (opts = {}) => {
+      if (!ch?.brain || !spec) return { value: false, tick: () => true };
+      const b = ch.brain;
+      let done = false, started = false, t = 0;
+      const dist0 = Math.hypot(ch.root.position.x - spec.porch.x, ch.root.position.z - spec.porch.z);
+      const timeout = opts.timeout ?? Math.max(45, (dist0 / Math.max(0.5, ch.pace?.() || 1.2)) * 2.2 + 24);
+      const start = () => {
+        started = true;
+        b.timer = opts.dur ?? 1e9;
+        b.beginDoorEnter(spec, { sleep: !!opts.sleep, onDone: () => { done = true; opts.onDone?.(); } });
+      };
+      const waiter = {
+        value: false,
+        spec,
+        tick(dt) {
+          if (done) { waiter.value = true; return true; }
+          if (!started) { start(); return false; }
+          t += dt;
+          if (ch.hidden && b.state === 'hidden') { done = true; waiter.value = true; return true; }
+          if (t > timeout || (b.state !== 'doorEnter' && b.state !== 'hidden')) {
+            waiter.value = ch.hidden;
+            return true;
+          }
+          return false;
+        },
+      };
+      waiter.tick(0);
+      return waiter;
+    };
+    const exit = (opts = {}) => {
+      if (!ch?.brain || !spec) return { value: false, tick: () => true };
+      const b = ch.brain;
+      let done = false, started = false, t = 0;
+      const timeout = opts.timeout ?? 25;
+      const start = () => {
+        started = true;
+        if (!ch.hidden && b.state !== 'doorExit') { done = true; return; }
+        b.exitHome({
+          door: spec,
+          afterReact: opts.afterReact,
+          afterTask: opts.afterTask,
+          onDone: () => { done = true; opts.onDone?.(); },
+        });
+      };
+      const waiter = {
+        value: false,
+        spec,
+        tick(dt) {
+          if (done) { waiter.value = true; return true; }
+          if (!started) { start(); if (done) { waiter.value = true; return true; } return false; }
+          t += dt;
+          if (!ch.hidden && b.state !== 'doorExit') { done = true; waiter.value = true; return true; }
+          if (t > timeout) { waiter.value = !ch.hidden; return true; }
+          return false;
+        },
+      };
+      waiter.tick(0);
+      return waiter;
+    };
+    return {
+      spec,
+      porch: spec?.porch || null,
+      threshold: spec?.threshold || null,
+      interior: spec?.interior || null,
+      yaw: spec?.yaw ?? 0,
+      enter,
+      exit,
+    };
   }
   free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2, null, true); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
   /** Themes with real streets (theme.pathfind) get routes around houses and stalls; the open snow box walks straight as ever. */
@@ -279,19 +359,21 @@ export class World {
     Object.assign(this.env.viewer, v);
     if (!was && v.present) this.viewerArrived(); else if (was && !v.present) this.viewerLeft();
   }
-  /** Someone walked up to the frame: a few villagers pop out to greet, kids first, and everyone nearby turns. */
+  /** Someone walked up to the frame: a few villagers walk out through the door to greet, kids first, and everyone nearby turns. */
   viewerArrived() {
     if (this.t < BOOT_GRACE) return;                                                // the page just opened: whoever is at the screen is not 'walking up' to it
     if (this._greetT && this.t - this._greetT < 25) return;                        // not every footstep in the room
     this._greetT = this.t;
     const porch = this.theme.spots.home?.[0]; if (!porch) return;
+    const greetTask = this.theme.tasks.find?.((t) => t.id === 'greetViewer') || this.theme.tasks[0];
     const inside = this.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home');
     const kids = inside.filter((c) => c.kid), grown = inside.filter((c) => !c.kid);
     const picks = [...kids, ...grown].slice(0, 3);
-    picks.forEach((c, k) => this.later(0.4 + k * 0.9, () => { if (c.hidden) c.brain.exitHome(); }));
-    this.later(1.0, () => { for (const c of picks) if (!c.hidden && c.brain.state === 'idle') c.brain.begin(this.theme.tasks.find?.((t) => t.id === 'greetViewer') || this.theme.tasks[0]); });
+    picks.forEach((c, k) => this.later(0.4 + k * 1.1, () => {
+      if (c.hidden && c.brain.hiddenKind === 'home') c.brain.exitHome({ afterTask: greetTask });
+    }));
     const door = { x: porch.x + 0.1, z: porch.z + 1.6 };
-    for (const c of this.characters) if (!c.hidden && Math.random() < 0.5) this.later(0.3 + Math.random(), () => c.brain.reactTo('wave', { toward: door }));
+    for (const c of this.characters) if (!c.hidden && c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit' && Math.random() < 0.5) this.later(0.3 + Math.random(), () => c.brain.reactTo('wave', { toward: door }));
   }
   viewerLeft() { /* they drift back to their day on their own */ }
   setRoomDark(dark) { if (dark !== this.time.roomDark) this._switchT = 2.5; this.time.roomDark = dark; if (this.t < BOOT_GRACE) this.settleHour(); this.emit('lights', { on: !dark }); }
@@ -307,10 +389,10 @@ export class World {
     const awake = this.characters.filter((c) => !c.hidden && !c.dragged);
     const p = dir > 0 ? clamp(0.55 + mag * 0.4 + (night ? 0.1 : 0), 0, 0.95) : clamp(0.45 + mag * 0.35, 0, 0.85);
     for (const c of awake) if (Math.random() < p) this.later(0.02 + Math.random() * (dir > 0 ? 0.22 : 0.4), () => c.brain.reactTo(dir > 0 ? 'glare' : 'dimmed', { level: mag }));
-    if (dir > 0 && night) {                                                   // the light woke someone: a face at the door to see what it is
+    if (dir > 0 && night) {                                                   // the light woke someone: a face stepping out of the door to see what it is
       const inside = this.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home');
       const who = inside.find((c) => c.kid) || inside[0];
-      if (who && Math.random() < 0.55) this.later(0.6 + Math.random() * 0.8, () => { if (who.hidden) { who.brain.exitHome(); who.brain.reactTo('glare', { level: mag }); } });
+      if (who && Math.random() < 0.55) this.later(0.6 + Math.random() * 0.8, () => { if (who.hidden) who.brain.exitHome({ afterReact: ['glare', { level: mag }] }); });
     }
     this.emit('lightStep', { dir, mag });
   }
@@ -404,7 +486,7 @@ export class World {
   /** Something happened at (x, z): characters nearby may turn to look, with an emote. */
   notice(pos, { radius = 9, prob = 0.7, emote = null } = {}) {
     for (const c of this.characters) {
-      if (c.hidden || c.dragged || ['react', 'hidden'].includes(c.brain.state)) continue;
+      if (c.hidden || c.dragged || ['react', 'hidden', 'doorEnter', 'doorExit'].includes(c.brain.state)) continue;
       if (Math.hypot(c.x - pos.x, c.z - pos.z) > radius || Math.random() > prob) continue;
       this.later(0.15 + Math.random() * 0.9, () => c.brain.reactTo('notice', { toward: pos, emote }));
     }

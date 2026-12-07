@@ -70,35 +70,35 @@ export default function register(R) {
       yield H.walk(ch, { x: -1.5, z: 10 }, { tol: 0.3 });
       H.face(ch, { x: 0, z: -20 });
 
-      // Pose: sitting on the bike (ride pose adjusts root.y down to the saddle)
+      // Smoothly mount onto the saddle (never snap +0.70 m vertically)
       H.pose(ch, 'ride');
       const riderBaseY = ch.root.position.y;
-      ch.root.position.y = 0.75; // down to saddle height
+      yield H.ease(ch, { x: -1.5, y: 0.75, z: 10 }, 0.45, { keepRide: true });
 
-      // Path: down the street then loop the plaza
+      // Path: down the street then loop the plaza (skirting the bonfire cleanly)
       const path = [
         { x: -1.5, z: 10 },
-        { x: 0, z: -5 },
+        { x: -2.2, z: -6 },
         { x: 2.0, z: -15 },
         { x: 2.5, z: -25 },
         { x: 1.0, z: -35 },
         { x: -2.0, z: -35 },
         { x: -2.5, z: -20 },
-        { x: -1.5, z: -8 },
-        { x: 0.5, z: -5 },
+        { x: -2.2, z: -8 },
+        { x: -1.5, z: -2 },
       ];
 
       let pathIdx = 0;
       let distToNext = 0;
-      let currentSpeed = 1.2;
+      let currentSpeed = 1.85;
       let wobble = 0;
 
       // Animation loop: move rider + bike in sync, spin wheels, slight lean into turns
       const driveHook = H.each((dt, t) => {
-        if (pathIdx >= path.length) return true; // done
+        if (pathIdx >= path.length - 1) return true; // done (avoid wrap-back teleport to path[0])
 
         const current = path[pathIdx];
-        const next = path[(pathIdx + 1) % path.length];
+        const next = path[pathIdx + 1];
         const dir = new THREE.Vector3(next.x - current.x, 0, next.z - current.z);
         const dist = dir.length();
         if (dist < 0.1) { pathIdx++; return false; }
@@ -107,7 +107,7 @@ export default function register(R) {
         if (distToNext > dist) {
           distToNext -= dist;
           pathIdx++;
-          if (pathIdx >= path.length) return true;
+          if (pathIdx >= path.length - 1) return true;
           return false;
         }
 
@@ -122,8 +122,7 @@ export default function register(R) {
         const yaw = Math.atan2(next.x - current.x, next.z - current.z);
         bike.position.copy(pos);
         bike.rotation.y = yaw;
-        ch.root.position.copy(pos);
-        ch.root.position.y = 0.75;
+        ch.root.position.set(pos.x, 0.75, pos.z);
         ch.root.rotation.y = yaw;
 
         // Slight wobble/lean into turns
@@ -147,11 +146,10 @@ export default function register(R) {
 
       yield driveHook;
 
-      // Dismount: restore pose and walk off
-      ch.root.position.y = riderBaseY;
-      ch.root.rotation.z = 0;
+      // Smoothly dismount off saddle onto ground before walking away
+      yield H.ease(ch, { x: ch.root.position.x + 0.45, y: riderBaseY, z: ch.root.position.z }, 0.45, { rotZ: 0 });
       H.pose(ch, 'idle');
-      yield H.walk(ch, { x: ch.root.position.x + 2, z: ch.root.position.z + 2 }, { tol: 0.4 });
+      yield H.walk(ch, { x: ch.root.position.x + 1.8, z: ch.root.position.z + 1.8 }, { tol: 0.4 });
       H.drop(bike);
     },
   });
@@ -312,44 +310,47 @@ export default function register(R) {
         return g;
       };
 
-      const pony = H.prop(makePony(), { at: { x: -0.5, z: -5 }, yaw: 0 });
+      // Walk kid to the pony (on the clear west side of the plaza, well clear of the bonfire at (0.5, -6)) and smoothly mount
+      const ponyStart = { x: -2.6, z: -4.5 };
+      const pony = H.prop(makePony(), { at: ponyStart, yaw: 0 });
 
-      // Walk kid to the pony
-      yield H.walk(ch, { x: -0.5, z: -5 }, { tol: 0.3 });
+      yield H.walk(ch, ponyStart, { tol: 0.3 });
+      const baseY = ch.root.position.y;
       H.pose(ch, 'ride');
-      ch.root.position.y = 0.75;
+      yield H.ease(ch, { x: ponyStart.x, y: 0.75, z: ponyStart.z }, 0.45, { keepRide: true });
 
-      // Pony walk loop
+      // Pony walk loop (skirting bonfire cleanly; segment-local clock prevents multi-meter teleports)
       const path = [
-        { x: -0.5, z: -5 },
-        { x: 1.0, z: -15 },
+        ponyStart,
+        { x: -2.4, z: -15 },
         { x: 2.0, z: -30 },
-        { x: 1.0, z: -20 },
-        { x: 0.0, z: -10 },
+        { x: -2.0, z: -20 },
+        { x: -2.6, z: -10 },
       ];
 
-      let idx = 0;
-      yield H.each((dt, t) => {
+      let idx = 0, segT = 0;
+      yield H.each((dt) => {
         if (idx >= path.length - 1) return true;
         const curr = path[idx];
         const next = path[idx + 1];
         const d = Math.hypot(next.x - curr.x, next.z - curr.z);
-        const dur = d / 0.8;
-        const u = Math.min(1, t / dur);
-        if (u >= 1) {
-          idx++;
-          return idx >= path.length - 1;
-        }
+        const dur = Math.max(0.1, d / 1.45);
+        segT += dt;
+        const u = Math.min(1, segT / dur);
         const pos = { x: curr.x + (next.x - curr.x) * u, z: curr.z + (next.z - curr.z) * u };
         const yaw = Math.atan2(next.x - curr.x, next.z - curr.z);
         pony.position.set(pos.x, 0.05, pos.z);
         pony.rotation.y = yaw;
         ch.root.position.set(pos.x, 0.75, pos.z);
         ch.root.rotation.y = yaw;
+        if (u >= 1) {
+          idx++; segT = 0;
+          return idx >= path.length - 1;
+        }
         return false;
       });
 
-      ch.root.position.y = 0.05; // restore
+      yield H.ease(ch, { x: ch.root.position.x + 0.45, y: baseY, z: ch.root.position.z }, 0.45);
       H.pose(ch, 'idle');
       yield H.walk(ch, { x: ch.root.position.x + 1, z: ch.root.position.z + 1 }, { tol: 0.3 });
     },
@@ -399,38 +400,27 @@ export default function register(R) {
       yield H.walk(ch, { x: -2.0, z: 12 }, { tol: 0.3 });
       H.pose(ch, 'ride');
       const riderBaseY = ch.root.position.y;
-      ch.root.position.y = 0.9;
+      yield H.ease(ch, { x: -2.0, y: 0.9, z: 12 }, 0.5, { keepRide: true });
 
-      // Ride down the street with exaggerated wobble
+      // Ride down the street with exaggerated wobble (skirting the bonfire at (0.5, -6) cleanly)
       const path = [
         { x: -2.0, z: 12 },
-        { x: 0, z: -8 },
-        { x: 2.5, z: -25 },
+        { x: -2.6, z: -6 },
+        { x: -1.8, z: -15 },
+        { x: 2.0, z: -25 },
         { x: 2.0, z: -40 },
       ];
 
-      let idx = 0;
+      let idx = 0, segT = 0;
       let wobbleMult = 1.0;
       yield H.each((dt, t) => {
-        if (idx >= path.length - 1) {
-          if (t > 2) return true; // settle after wipe-out
-          return false;
-        }
-
+        if (idx >= path.length - 1) return true;
         const curr = path[idx];
         const next = path[idx + 1];
         const d = Math.hypot(next.x - curr.x, next.z - curr.z);
-        const dur = d / 1.1;
-        const u = Math.min(1, t / dur);
-        if (u >= 1) {
-          idx++;
-          if (idx >= path.length - 1) {
-            // time to wipe out!
-            wobbleMult = 2.0;
-            return false;
-          }
-          return false;
-        }
+        const dur = Math.max(0.1, d / 1.85);
+        segT += dt;
+        const u = Math.min(1, segT / dur);
 
         const pos = { x: curr.x + (next.x - curr.x) * u, z: curr.z + (next.z - curr.z) * u };
         const yaw = Math.atan2(next.x - curr.x, next.z - curr.z);
@@ -446,20 +436,23 @@ export default function register(R) {
 
         // Spin wheels
         for (const wheel of bike.userData.wheels) {
-          wheel.rotation.x += (1.1 * dt * 8) % (Math.PI * 2);
+          wheel.rotation.x += (1.85 * dt * 8) % (Math.PI * 2);
         }
 
+        if (u >= 1) {
+          idx++; segT = 0;
+          if (idx >= path.length - 1) { wobbleMult = 2.0; return true; }
+        }
         return false;
       });
 
-      // Wipe-out: lean far, then spring back up
+      // Wipe-out: smoothly tip and tumble down to the snow, then spring back up
       H.pose(ch, 'fall');
-      ch.root.rotation.z = 0.6;
-      yield H.wait(0.8);
+      yield H.ease(ch, { x: ch.root.position.x + 0.5, y: riderBaseY, z: ch.root.position.z }, 0.45, { rotZ: 0.6, keepRide: true });
+      yield H.wait(0.6);
       H.kick(ch.root.position.x, ch.root.position.z, 2);
       H.pose(ch, 'idle');
-      ch.root.position.y = riderBaseY;
-      ch.root.rotation.z = 0;
+      yield H.ease(ch, { x: ch.root.position.x, y: riderBaseY, z: ch.root.position.z }, 0.35, { rotZ: 0 });
       bike.rotation.z = 0;
       H.drop(bike); // Release the bike
 
@@ -516,50 +509,31 @@ export default function register(R) {
         return g;
       };
 
-      const carriage = H.prop(makeCarriage(), { at: { x: -2.5, z: -50 }, yaw: 0 });
+      const carriageStart = { x: -1.2, z: -95 }; // starts depth-occluded behind the church
+      const carriage = H.prop(makeCarriage(), { at: carriageStart, yaw: 0 });
+      const stopPt = H.geo.snap({ x: doorPt.x + Math.sin(house.yaw || 0) * 1.4, z: doorPt.z + Math.cos(house.yaw || 0) * 1.4 }, 3) || { x: 0, z: doorPt.z };
 
-      // Carriage drives up to the house
-      const path = [
-        { x: -2.5, z: -50 },
-        { x: doorPt.x - 1.5, z: doorPt.z + 1 },
-      ];
-
-      let idx = 0;
-      yield H.each((dt, t) => {
-        if (idx >= path.length - 1) return true;
-        const curr = path[idx];
-        const next = path[idx + 1];
-        const d = Math.hypot(next.x - curr.x, next.z - curr.z);
-        const dur = d / 0.8;
-        const u = Math.min(1, t / dur);
-        if (u >= 1) {
-          idx++;
-          return idx >= path.length - 1;
-        }
-        const pos = { x: curr.x + (next.x - curr.x) * u, z: curr.z + (next.z - curr.z) * u };
-        const yaw = Math.atan2(next.x - curr.x, next.z - curr.z);
-        carriage.position.set(pos.x, 0.05, pos.z);
-        carriage.rotation.y = yaw;
-        // Spin wheels
-        for (const wheel of carriage.userData.wheels) {
-          wheel.rotation.x += (0.8 * dt * 8) % (Math.PI * 2);
-        }
-        return false;
+      // Carriage rolls smoothly down the main street from behind the church
+      yield H.drive(carriage, [carriageStart, { x: -1.2, z: -65 }, { x: 0, z: stopPt.z - 4 }, stopPt], {
+        speed: 3.0,
+        onStep: (dt) => { for (const wheel of carriage.userData.wheels) wheel.rotation.x += (3.0 * dt * 6) % (Math.PI * 2); },
       });
 
-      // Guest steps out and greets
-      yield H.walk(guest, doorPt, { tol: 0.4 });
+      // Guest approaches door and greets greeter; greeter welcomes guest inside through the physical door
+      yield H.walkAll([[guest, doorPt], [greeter, { x: doorPt.x + 0.6, z: doorPt.z + 0.5 }]]);
       H.face(greeter, guest);
       H.face(guest, greeter);
       H.pose(greeter, 'wave');
       H.pose(guest, 'wave');
-      yield H.wait(1.5);
+      yield H.wait(1.2);
       H.pose(greeter, 'idle');
       H.pose(guest, 'idle');
 
-      // Carriage departs
-      const exit = { x: carriage.position.x + Math.sin(carriage.rotation.y) * 3, z: carriage.position.z + Math.cos(carriage.rotation.y) * 3 };
-      yield H.drive(carriage, [carriage.position, exit], { speed: 0.8 });
+      // Carriage departs off-screen through the front street gate (z = 26)
+      yield H.drive(carriage, [carriage.position.clone(), { x: 1.0, z: 10 }, { x: 1.0, z: 26 }], {
+        speed: 3.0,
+        onStep: (dt) => { for (const wheel of carriage.userData.wheels) wheel.rotation.x += (3.0 * dt * 6) % (Math.PI * 2); },
+      });
       H.drop(carriage);
 
       // Guest walks away
@@ -703,33 +677,42 @@ export default function register(R) {
         return g;
       };
 
-      const boat = H.prop(makeBoat(), { at: { x: H.geo.pond.x, z: H.geo.pond.z }, yaw: 0 });
+      const shorePt = H.geo.snap({ x: H.geo.pond.x + (H.geo.pond.rx || 3.2) * 0.95, z: H.geo.pond.z }, 3) || { x: H.geo.pond.x + 2.6, z: H.geo.pond.z };
+      const boatStart = { x: H.geo.pond.x + Math.min(2.2, (H.geo.pond.rx || 3.0) * 0.65), z: H.geo.pond.z };
+      const boat = H.prop(makeBoat(), { at: boatStart, yaw: 0 });
 
-      // Walk to water and get in
-      yield H.walk(ch, { x: H.geo.pond.x - 1.0, z: H.geo.pond.z }, { tol: 0.3 });
+      // Walk to pond shore right beside the boat and smoothly step in
+      yield H.walk(ch, shorePt, { tol: 0.35 });
+      const baseY = ch.root.position.y;
       H.pose(ch, 'sitChair');
-      ch.root.position.set(H.geo.pond.x, 0.3, H.geo.pond.z);
+      yield H.ease(ch, { x: boatStart.x, y: 0.3, z: boatStart.z }, 0.65, { keepRide: true });
 
-      // Row in a small circle - just move the boat in a loop
-      const radius = 2.5;
-      const dur = 20;
-      
-      // Build a circular path around the pond
+      // Row in a smooth loop starting and ending at boatStart, carrying the rower IN the boat
+      const radius = Math.min(2.1, (H.geo.pond.rx || 3.0) * 0.62);
       const circlePath = [];
-      for (let i = 0; i <= 12; i++) {
-        const angle = (i / 12) * Math.PI * 2;
+      for (let i = 0; i <= 14; i++) {
+        const angle = (i / 14) * Math.PI * 2;
         circlePath.push({
           x: H.geo.pond.x + Math.cos(angle) * radius,
           z: H.geo.pond.z + Math.sin(angle) * radius,
         });
       }
-      
-      yield H.drive(boat, circlePath, { speed: 0.5, yawOff: Math.PI / 2 });
-      
-      // Get out
+      circlePath.push(boatStart);
+
+      yield H.drive(boat, circlePath, {
+        raw: true,
+        speed: 0.75,
+        yawOff: Math.PI / 2,
+        onStep: () => {
+          ch.root.position.set(boat.position.x, 0.3, boat.position.z);
+          ch.root.rotation.y = boat.rotation.y;
+        },
+      });
+
+      // Smoothly step back onto shore before walking away
+      yield H.ease(ch, { x: shorePt.x, y: baseY, z: shorePt.z }, 0.65);
       H.pose(ch, 'idle');
-      ch.root.position.y = 0.05; // restore from sitChair
-      yield H.walk(ch, { x: ch.root.position.x + 1.5, z: ch.root.position.z }, { tol: 0.3 });
+      yield H.walk(ch, { x: shorePt.x + 1.2, z: shorePt.z }, { tol: 0.35 });
       H.drop(boat);
     },
   });

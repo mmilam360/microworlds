@@ -30,7 +30,7 @@ export class Character {
     this._build();
     this.pose = 'idle'; this.moving = false; this.speed = spec.kid ? 1.15 : 0.95;
     this.walkPhase = Math.random() * 6; this.t = Math.random() * 20; this.pt = 0;
-    this.lookYaw = null; this.item = null;
+    this.lookYaw = null; this.item = null; this._stowing = [];
     this.dragged = false; this.selected = false; this.hidden = false;
     this.squash = 0; this.hop = 0;
     this._sayT = 0; this._sayDur = 0;
@@ -125,14 +125,86 @@ export class Character {
   get x() { return this.root.position.x; }
   get z() { return this.root.position.z; }
 
-  holdItem(mesh, hand = 'A') {
+  _stowPrev(prev, opts = {}) {
+    if (!prev) return;
+    delete prev.userData.pop; delete prev.userData.glide;
+    // Immediate removal when hidden, explicitly instant, or owned by a happening that manages its own disposal
+    if (opts.instant || this.hidden || !this.root.visible || !this.root.parent || prev.userData._hapProp) {
+      prev.parent?.remove(prev);
+      return;
+    }
+    const worldPos = new THREE.Vector3();
+    prev.getWorldPosition(worldPos);
+    const baseScale = prev.scale.clone();
+    if (opts.toWorld) {
+      const dst = opts.toWorld.isVector3 ? opts.toWorld.clone() : new THREE.Vector3(opts.toWorld.x, opts.toWorld.y ?? 0.12, opts.toWorld.z);
+      this.root.parent.attach(prev);
+      this._stowing.push({ mesh: prev, t: 0, dur: opts.dur ?? 0.28, from: prev.position.clone(), to: dst, baseScale: prev.scale.clone(), endScale: 0.25 });
+    } else {
+      // Smoothly stow toward hip/coat pocket instead of vanishing in 1 frame
+      this.root.attach(prev);
+      const hip = new THREE.Vector3(0.14, 0.36, 0.04);
+      this._stowing.push({ mesh: prev, t: 0, dur: opts.dur ?? 0.24, from: prev.position.clone(), to: hip, baseScale: prev.scale.clone(), endScale: 0.12 });
+    }
+  }
+
+  _tickItemAnim(dt) {
+    // Active held-item pickup / draw glide (world pickup -> hand, or hip pocket -> hand)
+    const it = this.item;
+    const gl = it?.userData?.glide;
+    if (gl) {
+      gl.t += dt;
+      const u = Math.min(1, gl.t / gl.dur), e = u * u * (3 - 2 * u);
+      it.position.lerpVectors(gl.from, gl.to, e);
+      const s = gl.fromScale + (1 - gl.fromScale) * e;
+      it.scale.copy(gl.baseScale).multiplyScalar(s);
+      if (u >= 1) { it.position.copy(gl.to); it.scale.copy(gl.baseScale); delete it.userData.glide; }
+    }
+    for (const m of [this.item, this.hat]) {
+      const pop = m?.userData?.pop;
+      if (pop) { pop.t += dt; const u = Math.min(1, pop.t / pop.dur), e = 1 - Math.pow(1 - u, 3); m.scale.copy(pop.base).multiplyScalar(0.55 + 0.45 * e); if (u >= 1) { m.scale.copy(pop.base); delete m.userData.pop; } }
+    }
+    // Short-lived stowing / put-down transitions (this.item is already null)
+    if (this._stowing?.length) {
+      for (let i = this._stowing.length - 1; i >= 0; i--) {
+        const st = this._stowing[i];
+        if (!st.mesh.parent) { this._stowing.splice(i, 1); continue; }
+        st.t += dt;
+        const u = Math.min(1, st.t / st.dur), e = u * u * (3 - 2 * u);
+        st.mesh.position.lerpVectors(st.from, st.to, e);
+        const s = 1 + (st.endScale - 1) * e;
+        st.mesh.scale.copy(st.baseScale).multiplyScalar(Math.max(0.05, s));
+        if (u >= 1) { st.mesh.parent?.remove(st.mesh); this._stowing.splice(i, 1); }
+      }
+    }
+  }
+
+  holdItem(mesh, hand = 'A', opts = {}) {
     if (hand === 'both') hand = 'front';
-    if (this.item) this.item.parent?.remove(this.item);
-    this.item = mesh;
+    const prev = this.item;
+    this.item = mesh || null;
     if (!mesh && this.carryMode) this.carryMode = false;
+    if (prev && prev !== mesh) this._stowPrev(prev, opts);
     if (mesh) {
-      (hand === 'front' ? this.j.front : hand === 'A' ? this.j.handA : this.j.handB).add(mesh);
-      mesh.userData.pop = { t: 0, dur: 0.16, base: mesh.scale.clone() }; // taken out of a pocket, not teleported
+      const grip = hand === 'front' ? this.j.front : hand === 'A' ? this.j.handA : this.j.handB;
+      const toPos = mesh.position.clone(), baseScale = mesh.scale.clone();
+      grip.add(mesh);
+      if (opts.instant || this.hidden || !this.root.visible) {
+        mesh.position.copy(toPos); mesh.scale.copy(baseScale);
+      } else if (opts.fromWorld) {
+        const fw = opts.fromWorld.isVector3 ? opts.fromWorld.clone() : new THREE.Vector3(opts.fromWorld.x, opts.fromWorld.y ?? 0.2, opts.fromWorld.z);
+        grip.updateWorldMatrix(true, false);
+        const fromLocal = grip.worldToLocal(fw.clone());
+        if (fromLocal.length() > 1.6) fromLocal.setLength(1.6);
+        mesh.position.copy(fromLocal);
+        mesh.userData.glide = { t: 0, dur: opts.dur ?? 0.34, from: fromLocal, to: toPos, baseScale, fromScale: 0.92 };
+        this.reachAt?.(fw, { lean: 0.25 });
+      } else {
+        const fromLocal = toPos.clone().add(new THREE.Vector3(hand === 'B' ? -0.08 : 0.08, -0.22, -0.10));
+        mesh.position.copy(fromLocal);
+        mesh.scale.copy(baseScale).multiplyScalar(0.22);
+        mesh.userData.glide = { t: 0, dur: opts.dur ?? 0.28, from: fromLocal, to: toPos, baseScale, fromScale: 0.22 };
+      }
     }
   }
   /** No floating speech/emote icons: the world must read as real little people, so feelings show in body language only. */
@@ -241,11 +313,8 @@ export class Character {
     let yawT = 0;
     if (this.lookYaw != null) yawT = clamp(wrapAngle(this.lookYaw - this.root.rotation.y), -1.1, 1.1);
     j.head.rotation.y = damp(j.head.rotation.y, yawT, 8, dt);
-    // item pop-in (taken out of a pocket)
-    for (const m of [this.item, this.hat]) {
-      const pop = m?.userData?.pop;
-      if (pop) { pop.t += dt; const u = Math.min(1, pop.t / pop.dur), e = 1 - Math.pow(1 - u, 3); m.scale.copy(pop.base).multiplyScalar(0.55 + 0.45 * e); if (u >= 1) { m.scale.copy(pop.base); delete m.userData.pop; } }
-    }
+    // item lift/draw/stow & hat pop-in
+    this._tickItemAnim(dt);
     // hat being put on: chase the head anchor in world space, re-parent only when it is already there
     const h = this.hat;
     if (h && h.chase) {

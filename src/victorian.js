@@ -954,8 +954,11 @@ export function buildVictorian(world) {
     const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.19 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.15 : 0), 0, 0.34);
     const lt = env.lightning;
     // Cool-tinted bounded ambient lightning lift on walls/ground (stays well below photosensitivity cap while lighting the plate visibly)
-    const gFl = lt ? lt.groundFlash : (env.flash || 0) * 0.35;
-    const sFl = lt ? lt.skyFlash : (env.flash || 0) * 0.65;
+    // Photosensitivity headroom: a flash lifts a dark frame by a bigger share of its own brightness, and soaked night cobbles are the darkest
+    // frame the town has (qa/lightning-wet.mjs measures it). So the flash is trimmed with darkness, and a little more with wetness: up to -22%.
+    const flashK = 1 - env.night * (0.15 + 0.07 * clamp(env.wetness || 0, 0, 1));
+    const gFl = (lt ? lt.groundFlash : (env.flash || 0) * 0.35) * flashK;
+    const sFl = (lt ? lt.skyFlash : (env.flash || 0) * 0.65) * flashK;
     plateMat.uniforms.uTint.value.set(1 - dark + gFl * 1.44, 1 - dark * 0.96 + gFl * 1.52, 1 - dark * 0.74 + gFl * 1.72);
     plateMat.uniforms.uDesat.value = clamp(dark * 0.75, 0, 0.24);
     plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);

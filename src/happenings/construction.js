@@ -593,10 +593,90 @@ export default function register(R) {
     },
   });
 
-  // 41. flowerBoxes - DROPPED (prop cleanup issues)
-  // 46. shedRaise - DROPPED (prop cleanup issues)
-  // 47. chimneySweep - DROPPED (prop cleanup issues)
-  // 50. archBuild - DROPPED (NaN + prop cleanup issues)
-  // 51. woodpileStack - DROPPED (NaN issues)
-  // 52. whitewash - DROPPED (NaN + prop cleanup issues)
+  // 52. whitewash - two villagers paint a weathered fence white, picket by picket, moving along as each section turns. It ends as the
+  // same 3-panel fence upgrade fenceBuild leaves behind (so the swap from the working fence to the finished one is seamless and it persists).
+  R.scenario({
+    id: 'whitewash', cat: 'build', maxDur: 200, cooldown: 1100, watch: 1.0, dormant: 0.15,
+    weight: (c) => {
+      if (c.night > 0.7 || c.precipI > 0.3 || c.stormy) return 0;
+      return (c.free >= 2 ? 1 : 0) * (c.mood === 'industrious' ? 1.3 : 1);
+    },
+    *run(H, c) {
+      if (H.ledger.upgradeCount('fence') >= 4) return;
+      const PANELS = 3, PER = 6, N = PANELS * PER, SPACING = 1.3, FRONT = 0.78;
+      const pickX = (g) => (Math.floor(g / PER) - (PANELS - 1) / 2) * SPACING - 0.52 + (g % PER) * 0.208;   // world-x offset of picket g from the fence centre
+      // a clear stretch: the fence line and the strip the painters stand on must be open ground
+      let site = null;
+      for (let tries = 0; tries < 8 && !site; tries++) {
+        const q = geo.snap(H.streetPt(), 3); if (!q) continue;
+        const open = [-2, -1, 0, 1, 2].every((k) => H.world.free({ x: q.x + k * 0.95, z: q.z }) && H.world.free({ x: q.x + k * 0.95, z: q.z + FRONT }));
+        if (open) site = q;
+      }
+      if (!site) return;
+      const crew = H.actors(2, { near: site, fuzz: 8, min: 2 });
+      if (!crew) return;
+      const [a, b] = crew;
+      const stand = (g, side) => ({ x: site.x + pickX(g) + side * 0.35, z: site.z + FRONT });
+      yield H.walkAll([[a, stand(1, -1)], [b, stand(N - 2, 1)]], { tol: 0.2 });
+      if (H.dist(a.root.position, stand(1, -1)) > 2.5 || H.dist(b.root.position, stand(N - 2, 1)) > 2.5) return;
+
+      // the weathered fence they came to paint (own materials per picket so the paint can fade in without touching shared ones)
+      const WOODCOL = new THREE.Color('#8a7860'), WHITE = new THREE.Color('#efe9dc');
+      const fence = new THREE.Group(), pickets = [];
+      for (let i = 0; i < PANELS; i++) {
+        const pn = kit.fencePanel('#8a7860'); pn.position.x = (i - (PANELS - 1) / 2) * SPACING;
+        pn.children.slice(2, 2 + PER).forEach((pk) => { pk.material = new THREE.MeshStandardMaterial({ color: WOODCOL.clone(), roughness: 0.95 }); pickets.push(pk); });
+        fence.add(pn);
+      }
+      H.prop(fence, { at: site, yaw: 0 });
+      fence.userData.pop = null;
+      const potA = H.prop(kit.tool.paintPot('#f4f1e8'), { at: { x: stand(1, -1).x - 0.5, z: site.z + FRONT }, y: geo.streetY + 0.12 });
+      const potB = H.prop(kit.tool.paintPot('#f4f1e8'), { at: { x: stand(N - 2, 1).x + 0.5, z: site.z + FRONT }, y: geo.streetY + 0.12 });
+      H.item(a, kit.tool.paintbrush('#f2efe6'), 'A');
+      H.item(b, kit.tool.paintbrush('#f2efe6'), 'A');
+      const painted = new Array(N).fill(0), live = [];                                                // 0 bare .. 1 white, per picket
+      H.each((dt) => {
+        for (let i = live.length - 1; i >= 0; i--) {
+          const f = live[i]; f.t += dt; const k = Math.min(1, f.t / 0.7); painted[f.g] = k;
+          pickets[f.g].material.color.copy(WOODCOL).lerp(WHITE, k);
+          if (k >= 1) live.splice(i, 1);
+        }
+      });
+      const brush = (g) => live.push({ g, t: 0 });
+      H.face(a, { x: site.x, z: site.z }); H.face(b, { x: site.x, z: site.z });
+
+      // three passes: A works in from the left end, B from the right, three pickets at a time
+      const order = Math.random() < 0.5 ? 1 : -1;
+      for (let k = 0; k < 3; k++) {
+        const ga = 3 * k + 1, gb = N - 2 - 3 * k;
+        if (k > 0) {
+          H.stopWork(a); H.stopWork(b); H.pose(a, 'idle'); H.pose(b, 'idle');
+          yield H.walkAll([[a, stand(ga, -1)], [b, stand(gb, 1)]], { tol: 0.15 });
+          H.face(a, { x: site.x, z: site.z }); H.face(b, { x: site.x, z: site.z });
+        }
+        H.pose(a, 'hammer'); H.pose(b, 'hammer');
+        for (let s = 0; s < 3; s++) {
+          const pa = 3 * k + s, pb = N - 1 - 3 * k - s;
+          H.work(a, { x: site.x + pickX(pa), y: 0.35 + Math.random() * 0.3, z: site.z + 0.05 }, { rate: 2.1 + Math.random() * 0.8, amp: 0.1 });
+          H.work(b, { x: site.x + pickX(pb), y: 0.35 + Math.random() * 0.3, z: site.z + 0.05 }, { rate: 2.1 + Math.random() * 0.8, amp: 0.1 });
+          yield H.wait(1.0 + Math.random() * 0.9 + (H.chance(0.12) ? 1.5 : 0));                       // now and then somebody dips the brush
+          brush(pa); brush(pb);
+        }
+        yield H.wait(0.5 + Math.random() * 0.6);
+      }
+      H.stopWork(a); H.stopWork(b);
+      H.pose(a, 'idle'); H.pose(b, 'idle');
+      yield H.wait(0.9);                                                                               // the last pickets finish fading in
+      // step back and look it over
+      yield H.walkAll([[a, { x: site.x - 0.9 * order, z: site.z + 1.9 }], [b, { x: site.x + 0.9 * order, z: site.z + 1.9 }]], { tol: 0.25 });
+      H.face(a, { x: site.x, z: site.z }); H.face(b, { x: site.x, z: site.z });
+      yield H.wait(0.8 + Math.random() * 0.8);
+      H.pose(a, 'point'); yield H.wait(1.1 + Math.random() * 0.8);
+      H.pose(a, 'idle');
+      if (H.chance(0.55)) { H.pose(a, 'cheer'); H.pose(b, 'cheer'); yield H.wait(1.1); H.pose(a, 'idle'); H.pose(b, 'idle'); }
+      // the finished fence is the real thing from here on: hand over seamlessly (same layout, same white) and take the working fence away
+      H.ledger.upgrade('fence', { x: site.x, z: site.z, yaw: 0, meta: { paint: '#efe9dc' }, anim: false });
+      H.drop(fence); H.drop(potA); H.drop(potB);
+    },
+  });
 }

@@ -51,7 +51,6 @@ export class Stage {
   update(dt) {
     this.acc += dt; if (this.acc < this.every) return; this.acc = 0;
     const w = this.w, day = 1 - (w.env?.night ?? 0);
-    this.want = day > 0.5 ? 3 : 2;
     for (const c of w.characters) {                                                 // learn where each fixed-place task really happens (never partner/social tasks that happen anywhere)
       const b = c.brain; if (c.hidden || b.state !== 'perform' || !b.task || b.task.spot || b.task.partner || b.task.partnerPick || b.task.id === 'chat') continue;
       const l = this.learned.get(b.task.id) || { x: c.x, z: c.z, n: 0, spread: 0 }, a = l.n < 4 ? 0.34 : 0.1;
@@ -59,6 +58,8 @@ export class Stage {
     }
     const vis = w.characters.filter((c) => !c.hidden && !c.dragged && this.inZone(c.root.position));
     this.occ = vis.length;
+    // Scale target scene count to awake stage population: a 12-awake Victorian night (~9 on stage) needs a 3rd-scene buffer so 2 scenes stay steady.
+    this.want = (day > 0.5 || this.occ >= 7) ? 3 : 2;
     const comp = new Map(); let id = 0;                                             // single-linkage clusters
     for (const a of vis) { if (comp.has(a)) continue; const stack = [a]; comp.set(a, id); while (stack.length) { const q = stack.pop(); for (const c of vis) if (!comp.has(c) && Math.hypot(q.x - c.x, q.z - c.z) < LINK) { comp.set(c, id); stack.push(c); } } id++; }
     const groups = Array.from({ length: id }, () => []); for (const [c, g] of comp) groups[g].push(c);
@@ -89,9 +90,9 @@ export class Stage {
         } else if (near.n < 3) smallJoin++;
       }
       if (deficit > 0) {
-        if (pairLoner > 0) return 1 + Math.min(2, deficit) * 1.6;                   // turns a lone villager into a new 2-person scene
-        if (free > 0) return 1 + Math.min(2, deficit) * 0.65;                       // seed an empty in-zone spot to start a second scene
-        if (smallJoin > 0) return 1.2;
+        if (pairLoner > 0) return 1 + Math.min(2, deficit) * 1.6;                   // turns a lone villager into a new 2-person scene (paired via preferSlots)
+        if (smallJoin > 0) return 1.25;
+        if (free > 0) return 1 + Math.min(2, deficit) * 0.25;                       // modest seed for an empty spread-out spot without scattering loners
         return 0.3;
       }
       return free === 0 && pairLoner === 0 && smallJoin === 0 ? 0.8 : 1;
@@ -109,5 +110,20 @@ export class Stage {
     }
     if (joins && near.n >= 6) return 0.8;                                           // enough scenes: still avoid one giant huddle
     return 1;
+  }
+
+  /** When scenes are scarce and a task has spread-out spots (benches, pond edge), prefer open in-zone slots that actually pair with a loner instead of scattering to an empty corner. */
+  preferSlots(pool, ch) {
+    if (!this.on || pool.length <= 1) return null;
+    const deficit = this.want - this.scenes.length;
+    if (deficit <= 0) return null;
+    const inZ = pool.filter((s) => this.inZone(s));
+    if (!inZ.length) return null;
+    const awayFromBig = (s) => this.scenes.every((sc) => sc.n < 3 || Math.hypot(sc.x - s.x, sc.z - s.z) >= LINK + 1.2);
+    const nearLoner = inZ.filter((s) => awayFromBig(s) && this.loners.some((l) => Math.hypot(l.x - s.x, l.z - s.z) < LINK && (!ch?.root?.position || Math.hypot(l.x - ch.root.position.x, l.z - ch.root.position.z) > 0.4)));
+    if (nearLoner.length) return nearLoner;
+    const joinSmall = inZ.filter((s) => awayFromBig(s) && this.scenes.some((sc) => sc.n === 2 && Math.hypot(sc.x - s.x, sc.z - s.z) < LINK));
+    if (joinSmall.length) return joinSmall;
+    return null;
   }
 }

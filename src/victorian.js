@@ -47,12 +47,17 @@ export async function preloadVictorian(base = './assets/victorian/') {
 const VERT = `varying vec2 vUv; uniform vec2 uScale;
 void main() { vUv = position.xy * uScale * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const FRAG = `precision highp float; varying vec2 vUv;
-uniform sampler2D tDay, tDusk, tNight, tDepth; uniform vec3 uW; uniform float uNear, uFar, uBias; uniform vec3 uTint; uniform float uFog; uniform vec3 uFogCol; uniform float uCool;
+uniform sampler2D tDay, tDusk, tNight, tDepth; uniform vec3 uW; uniform float uNear, uFar, uBias; uniform vec3 uTint; uniform float uFog; uniform vec3 uFogCol; uniform float uCool; uniform float uDesat; uniform float uHiRoll;
 void main() {
   vec3 c = texture2D(tDay, vUv).rgb * uW.x + texture2D(tDusk, vUv).rgb * uW.y + texture2D(tNight, vUv).rgb * uW.z;
   c = mix(c, uFogCol, uFog) * uTint;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  // overcast desaturation: mild wintry mute without crushing luminance into gloomy grey
+  c = mix(c, vec3(l), uDesat);
+  // dusk/night highlight shoulder: preserve warm shading on lamp-lit plaster walls instead of clipping flat white and blooming into haze
+  float hi = max(0.0, l - 0.50);
+  c *= 1.0 / (1.0 + hi * 0.68 * uHiRoll);
   // blue hour: the shadows lean cool (the lamps, windows and fire stay warm because they are bright)
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
   c *= mix(vec3(1.0), vec3(0.84, 0.94, 1.16), uCool * (1.0 - smoothstep(0.03, 0.35, l)));
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.6 / 255.0);   // dither: no banding in the sky
   vec4 d = texture2D(tDepth, vUv);
@@ -67,19 +72,127 @@ void main() {
 const sstep = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const toEngine = (p) => ({ x: p.x, z: -p.y });
 
+let _shedShadowTex = null;
+function shedShadowTexture() {
+  if (_shedShadowTex) return _shedShadowTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  // Soft rounded-box contact shadow: dark core right under the shed walls, smooth penumbra into the snow
+  const grd = g.createRadialGradient(64, 64, 16, 64, 64, 60);
+  grd.addColorStop(0.0, 'rgba(18, 22, 42, 0.85)');
+  grd.addColorStop(0.55, 'rgba(18, 22, 42, 0.52)');
+  grd.addColorStop(0.82, 'rgba(18, 22, 42, 0.16)');
+  grd.addColorStop(1.0, 'rgba(18, 22, 42, 0.0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  _shedShadowTex = new THREE.CanvasTexture(c); _shedShadowTex.colorSpace = THREE.SRGBColorSpace;
+  return _shedShadowTex;
+}
+
+/** Tiny portable clip-space depth bias for depthWrite:false overlays (shed contact shadow and base-skirt speckle fill)
+ *  that must clear depth.png's +-0.86 m snow quantization steps while staying behind foreground props (baked bench 3.65 m closer)
+ *  and NEVER writing biased depth ahead of live villagers. */
+function applyShedDepthBias(mat, bias = 0.00024, maxWorldY = null) {
+  mat.customProgramCacheKey = () => `shedBias_${bias}_${maxWorldY ?? 'all'}`;
+  mat.onBeforeCompile = (sh) => {
+    if (maxWorldY != null) {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vShedWorldY;')
+        .replace('#include <project_vertex>', `#include <project_vertex>\n  vShedWorldY = (modelMatrix * vec4(transformed, 1.0)).y;\n  gl_Position.z -= ${bias.toFixed(6)} * gl_Position.w;`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vShedWorldY;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n  if (vShedWorldY > ${maxWorldY.toFixed(3)}) discard;`);
+    } else {
+      sh.vertexShader = sh.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>\n  gl_Position.z -= ${bias.toFixed(6)} * gl_Position.w;`
+      );
+    }
+  };
+  return mat;
+}
+
 /** A weathered little shed, live: the gust that takes it down and the villagers who raise it again are real (src/setpieces.js). */
 function makeShed(x, z) {
   const c = new THREE.Group(); c.position.set(x, STREET_Y, z); c.rotation.y = 0.5; c.scale.setScalar(1.15);
   const WH = 1.9;
-  const walls = rbox(2.4, WH, 2.2, '#a3744a', { r: 0.1 }); walls.position.y = WH / 2; c.add(walls);
-  for (let i = 0; i < 5; i++) { const lg = cyl(0.08, 0.08, 2.46, i % 2 ? '#9a6238' : '#aa7143', 12); lg.rotation.z = Math.PI / 2; lg.position.set(0, 0.2 + i * 0.4, 1.1); c.add(lg); }
+  // Pass A (opaque, depthWrite: true, UNBIASED): writes the shed's exact true 3D depth so villagers standing in front of the shed
+  // are never occluded while villagers behind it are properly occluded.
+  const mkMat = (color, rough = 0.92) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
+  const wallMat = mkMat('#a3744a', 0.94), logMatA = mkMat('#aa7143', 0.94), logMatB = mkMat('#9a6238', 0.94);
+  const roofMat = mkMat('#8f6a4a', 0.9), snowMat = mkMat('#e2eaf5', 0.96), doorMat = mkMat('#6b4630', 0.92);
+  // Disable ShadowMaterial floor casting (which z-fought pixel-by-pixel with depth.png's +-0.86 m snow quantization steps behind the shed)
+  // and ground the shed with a dedicated soft contact shadow instead.
+  const noShadow = (m, order = -820) => { m.castShadow = false; m.receiveShadow = false; m.renderOrder = order; return m; };
+  const walls = noShadow(rbox(2.4, WH, 2.2, '#a3744a', { r: 0.1, material: wallMat })); walls.position.y = WH / 2; c.add(walls);
+  let log0 = null;
+  for (let i = 0; i < 5; i++) {
+    const lg = noShadow(cyl(0.08, 0.08, 2.46, '#aa7143', 12, i % 2 ? logMatB : logMatA));
+    lg.rotation.z = Math.PI / 2; lg.position.set(0, 0.2 + i * 0.4, 1.1); c.add(lg);
+    if (i === 0) log0 = lg;
+  }
   const tri = new THREE.Shape(); tri.moveTo(-1.5, 0); tri.lineTo(1.5, 0); tri.lineTo(0, 1.2); tri.closePath();
   const geo = new THREE.ExtrudeGeometry(tri, { depth: 2.7, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.06, bevelSegments: 3 }); geo.translate(0, 0, -1.35);
-  const roof = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#8f6a4a', roughness: 0.9 })); roof.position.y = WH; roof.castShadow = roof.receiveShadow = true; c.add(roof);
+  const roof = noShadow(new THREE.Mesh(geo, roofMat)); roof.position.y = WH; c.add(roof);
   const slope = Math.atan2(1.2, 1.5), slen = Math.hypot(1.5, 1.2);
-  for (const sgn of [1, -1]) { const sn = rbox(slen + 0.1, 0.24, 2.9, '#f4f8ff', { r: 0.1 }); sn.rotation.z = -sgn * slope; sn.position.set(sgn * 0.75, WH + 0.66, 0); c.add(sn); }
-  const door = rbox(0.8, 1.35, 0.08, '#6b4630', { r: 0.03 }); door.position.set(0, 0.68, 1.12); c.add(door);
-  return { x, z, group: c, scale: 1.15, logCount: 6 };
+  for (const sgn of [1, -1]) { const sn = noShadow(rbox(slen + 0.1, 0.24, 2.9, '#e2eaf5', { r: 0.1, material: snowMat })); sn.rotation.z = -sgn * slope; sn.position.set(sgn * 0.75, WH + 0.66, 0); c.add(sn); }
+  const door = noShadow(rbox(0.8, 1.35, 0.08, '#6b4630', { r: 0.03, material: doorMat })); door.position.set(0, 0.68, 1.12); c.add(door);
+
+  // Pass B (depthWrite: false, renderOrder -810..-808 before charGroup at 0, clipped to bottom skirt y <= STREET_Y + 0.34):
+  // fills the bottom-edge pixels where depth.png's +-0.86 m snow quantization ridge poked through Pass A, while writing ZERO depth
+  // so villagers standing anywhere in front of the shed stay 100% unoccluded and the baked bench still occludes the lower-right corner.
+  const mkBaseFillMat = (srcMat) => {
+    const m = srcMat.clone();
+    m.depthWrite = false;
+    return applyShedDepthBias(m, 0.00024, STREET_Y + 0.34);
+  };
+  const wallFillMat = mkBaseFillMat(wallMat), doorFillMat = mkBaseFillMat(doorMat), log0FillMat = mkBaseFillMat(logMatA);
+  const addBaseFill = (srcMesh, fillMat, order) => {
+    const m = new THREE.Mesh(srcMesh.geometry, fillMat);
+    m.position.copy(srcMesh.position); m.rotation.copy(srcMesh.rotation); m.scale.copy(srcMesh.scale);
+    m.castShadow = false; m.receiveShadow = false; m.renderOrder = order;
+    c.add(m);
+    return m;
+  };
+  const baseFills = [
+    addBaseFill(walls, wallFillMat, -810),
+    addBaseFill(door, doorFillMat, -809),
+    addBaseFill(log0, log0FillMat, -808),
+  ];
+
+  // Soft contact shadow directly under the standing shed (depthWrite: false so it never occludes live villagers,
+  // biased to clear depth.png's snow quantization steps while staying occluded behind the baked bench).
+  const shadowMat = applyShedDepthBias(new THREE.MeshBasicMaterial({ map: shedShadowTexture(), transparent: true, opacity: 0.42, depthWrite: false }), 0.00021);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.1), shadowMat);
+  shadow.rotation.set(-Math.PI / 2, 0, -0.5);
+  shadow.position.set(x + 0.22, STREET_Y + 0.03, z - 0.12);
+  shadow.renderOrder = -850;
+  let shadowFactor = 1, shadowBaseOp = 0.42;
+  const syncShadow = () => {
+    const op = shadowBaseOp * shadowFactor;
+    shadowMat.opacity = op;
+    shadow.visible = op > 0.01;
+    const upright = shadowFactor > 0.95;
+    for (const bf of baseFills) bf.visible = upright;
+  };
+  const mats = [
+    { m: wallMat, e: new THREE.Color('#b57c4b'), k: 0.28 },
+    { m: wallFillMat, e: new THREE.Color('#b57c4b'), k: 0.28 },
+    { m: logMatA, e: new THREE.Color('#bc7d48'), k: 0.28 },
+    { m: log0FillMat, e: new THREE.Color('#bc7d48'), k: 0.28 },
+    { m: logMatB, e: new THREE.Color('#a66c3e'), k: 0.26 },
+    { m: roofMat, e: new THREE.Color('#8e6a4b'), k: 0.22 },
+    { m: doorMat, e: new THREE.Color('#744d35'), k: 0.20 },
+    { m: doorFillMat, e: new THREE.Color('#744d35'), k: 0.20 },
+    { m: snowMat, e: new THREE.Color('#cbb6a4'), k: 0.36 },
+  ];
+  const setPlateAmbient = (duskW, nightW, overcast = 0) => {
+    const warm = clamp(duskW * 0.42 + nightW * 0.95, 0, 1);
+    for (const it of mats) { it.m.emissive.copy(it.e); it.m.emissiveIntensity = warm * it.k; }
+    shadowBaseOp = (0.42 - nightW * 0.10 - duskW * 0.06) * (1 - clamp(overcast, 0, 1) * 0.42);
+    syncShadow();
+  };
+  const setShadowFactor = (k) => { shadowFactor = clamp(k, 0, 1); syncShadow(); };
+  return { x, z, group: c, shadow, scale: 1.15, logCount: 6, setPlateAmbient, setShadowFactor };
 }
 
 export function buildVictorian(world) {
@@ -90,7 +203,7 @@ export function buildVictorian(world) {
   const plateMat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true, transparent: false, fog: false,   // (GL writes depth only while the depth test is ON; AlwaysDepth = always pass, still write)
     uniforms: { tDay: { value: day }, tDusk: { value: dusk }, tNight: { value: night }, tDepth: { value: depth }, uW: { value: new THREE.Vector3(0, 1, 0) }, uScale: { value: new THREE.Vector2(1, 1) },
-      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) } },
+      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) } },
   });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plateMat); plate.frustumCulled = false; plate.renderOrder = -1000; plate.matrixAutoUpdate = false;
   group.add(plate);
@@ -273,7 +386,7 @@ export function buildVictorian(world) {
       const ci = doorChim[i]; if (ci < 0) continue;
       st.gap -= dt; if (st.gap > 0) continue; st.gap = rnd(0.9, 1.7);
       const h = chims[ci];
-      world.fx.puff(h.x, h.y, h.z, { color: '#e8edf2', size: 0.2, grow: 2.6, life: 3.5, vy: 0.5, opacity: 0.55, gravity: -0.03, tag: 'homeSmoke' });
+      world.fx.puff(h.x, h.y, h.z, { color: '#dde4ee', nightColor: '#4e5976', size: 0.2, grow: 2.6, life: 3.5, vy: 0.5, opacity: 0.48, nightOpacity: 0.24, gravity: -0.03, tag: 'homeSmoke' });
     }
     // Idle chimney drift runs AFTER chimLived is refreshed from current occupancy, so a house entering occupancy never emits both plumes on tick 0.
     for (let ci = 0; ci < chims.length; ci++) {
@@ -282,7 +395,7 @@ export function buildVictorian(world) {
       if (h.left <= 0) { if (h.on) { h.on = false; smoking--; h.left = rnd(60, 300); } else if (smoking < 5) { h.on = true; smoking++; h.left = rnd(30, 120); h.gap = 0; } else h.left = rnd(15, 60); }
       if (!h.on || chimLived[ci]) continue;
       h.gap -= dt; if (h.gap > 0) continue; h.gap = rnd(1.4, 3.6);
-      world.fx.puff(h.x, h.y, h.z, { color: '#e9edf5', size: 0.3, grow: 3.2, life: 4.6, vx: 0.1 + env.wind * 0.8, vy: 0.5, vz: 0, opacity: 0.4 + env.night * 0.06, gravity: -0.03 });
+      world.fx.puff(h.x, h.y, h.z, { color: '#dde4ee', nightColor: '#4e5976', size: 0.3, grow: 3.2, life: 4.6, vx: 0.1 + env.wind * 0.8, vy: 0.5, vz: 0, opacity: 0.38, nightOpacity: 0.20, gravity: -0.03 });
     }
     // Track house state transitions for visualization
     const dir = world.director, houses = dir.s.houses;
@@ -310,7 +423,7 @@ export function buildVictorian(world) {
   // Shift slightly forward of the raw layout marker (-28, -23) so the shed's 3.8 m footprint clears house ca_s2 (z1 = -24.24)
   const rawShed = S.shed?.[0] || { x: -30.5, z: -26.5 };
   const shedAt = { x: rawShed.x === -28 ? -27.8 : rawShed.x, z: Math.max(rawShed.z, -21.8) };
-  const shed = makeShed(shedAt.x, shedAt.z); group.add(shed.group); obstacles.push({ type: 'rect', x0: shed.x - 1.9, x1: shed.x + 1.9, z0: shed.z - 1.9, z1: shed.z + 1.9 });
+  const shed = makeShed(shedAt.x, shedAt.z); group.add(shed.shadow, shed.group); obstacles.push({ type: 'rect', x0: shed.x - 1.9, x1: shed.x + 1.9, z0: shed.z - 1.9, z1: shed.z + 1.9 });
   const AT_FIRE = new Set(['warm', 'cocoa', 'stokeFire', 'roast', 'evening-read']);
   const fireCrowd = (me) => {
     const n = world.characters.filter((o) => o !== me && !o.hidden && AT_FIRE.has(o.brain.task?.id)).length;
@@ -591,9 +704,15 @@ export function buildVictorian(world) {
     for (const u of updaters) u(dt, env);
     setpieces.update(dt, env);
     const d = 1 - env.night, w3 = weights(d); plateMat.uniforms.uW.value.set(w3[0], w3[1], w3[2]); plateMat.uniforms.uCool.value = w3[1] * 0.12 + w3[2] * 0.2;
-    const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.22 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.2 : 0), 0, 0.4);
-    const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark + fl, 1 - dark * 0.7 + fl); plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
-    const fc = d > 0.5 ? [0.82, 0.86, 0.92] : d > 0.2 ? [0.48, 0.44, 0.58] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
+    plateMat.uniforms.uHiRoll.value = clamp(w3[1] + w3[2], 0, 1);
+    // Single-pass overcast calibration (CSS overcast filter is disabled for plate themes in world.js): muted wintry sky/town, not gloomy grey.
+    const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.19 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.15 : 0), 0, 0.34);
+    const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark * 0.96 + fl, 1 - dark * 0.74 + fl);
+    plateMat.uniforms.uDesat.value = clamp(dark * 0.75, 0, 0.24);
+    plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
+    const fc = d > 0.5 ? [0.58, 0.63, 0.70] : d > 0.2 ? [0.42, 0.40, 0.54] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
+    shed.setPlateAmbient?.(w3[1], w3[2], env.overcast || 0);
+    for (const f of folk) f.sm.setPlateAmbient?.(w3[1], w3[2]);
     const n = env.night; for (const l of lampLights) l.intensity = clamp(n * 1.4 + (d > 0.15 && d < 0.55 ? 0.6 : 0), 0, 1.6) * 7;
     for (let i = angelPatches.length - 1; i >= 0; i--) { const a = angelPatches[i]; a.life -= dt; a.mesh.material.opacity = Math.min(0.5, (a.life / 600) * 0.5); if (a.life <= 0) { group.remove(a.mesh); angelPatches.splice(i, 1); } }
     tickClock();
@@ -658,10 +777,10 @@ export function buildVictorian(world) {
     onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
     cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',
-    fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 2.2, rainW: 2.6, rainL: 1.5 }, noClouds: true, wallBg: '#0a1148',
+    fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 1.42, flakeFar: 0.62, flakeNear: 0.55, nearSoft: 1.0, flakeOpacity: 0.84, rainW: 1.8, rainL: 1.35 }, noClouds: true, wallBg: '#0a1148', plateOvercast: true,
     outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 1.9,       // a fine dark line: the plate behind is rich enough that a pale rim only reads as a sticker edge
     sunPos: () => [-26, 38, 14], sunTarget: [0, 0, -22], shadowExtent: 42, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
-    postCfg: { sat: 1.0, contrast: 1.0, bloom: 0.45, threshold: 0.78, maxBlur: 2.0, falloff: 0.42, focusPad: 0.03 },
+    postCfg: { sat: 1.0, contrast: 1.04, bloom: 0.42, threshold: 1.05, maxBlur: 2.0, falloff: 0.28, focusPad: 0.03 },
     update,
     onBlow(s) { fire.blow(s); const sp = setpieces.state; if (s > 1.7 && sp.standing && !sp.anim && Math.random() < 0.5) setpieces.poke.collapse(); },   // a strong real gust may take the old shed early
     onQuake() {},

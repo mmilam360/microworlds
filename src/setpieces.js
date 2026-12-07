@@ -96,6 +96,7 @@ export function makeSetPieces(o) {
     shedState.tip = th; shed.group.rotation.z = th;
     const dx = HW - HW * Math.cos(th), dy = -HW * Math.sin(th);                // local offset that keeps the pivot edge planted
     shed.group.position.set(BASE.x + dx * Math.cos(YAW), BASE.y + Math.max(0, dy) * 0.999, BASE.z - dx * Math.sin(YAW));
+    shed.setShadowFactor?.(clamp(1 - Math.abs(th) / 0.75, 0, 1));
   };
   const logMesh = (i) => { const g = cyl(0.13, 0.13, 0.95, i % 2 ? '#8a5a36' : '#a2703f', 10); g.rotation.z = Math.PI / 2; g.castShadow = true; return g; };
   const putDown = (lg, x, z) => {                                               // a log lying in the snow (an obstacle people step around)

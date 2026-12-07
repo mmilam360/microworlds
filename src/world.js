@@ -257,8 +257,11 @@ export class World {
       // pick the slot with maximum clearance rather than returning null; Brain.separate() clears bystanders as the claimant arrives.
       pool = soft.length ? soft : [s.slice().sort((a, b) => this.spotClearDist(b, ch) - this.spotClearDist(a, ch))[0]];
     }
+    // When the scene director is active and scenes are scarce, prefer an open slot that actually pairs with a loner (e.g. adjacent bench seat / pond edge) instead of scattering across town.
+    const staged = this.stage?.preferSlots?.(pool, ch);
+    if (staged?.length) pool = staged;
     // For multi-slot anchors (like the bonfire ring), prefer one of the nearer open slots so walkers don't cut across a crowd to the opposite side.
-    if (pool.length > 3 && ch?.root?.position) {
+    else if (pool.length > 3 && ch?.root?.position) {
       const px = ch.root.position.x, pz = ch.root.position.z;
       pool = pool.slice().sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)).slice(0, Math.min(4, pool.length));
     }
@@ -549,10 +552,10 @@ export class World {
       if (css !== this._skyCss) { this._skyCss = css; this.container.style.background = css; }
     }
     // overcast grade: desaturate + dim the whole picture (cheaper and more convincing than re-tinting every material)
-    // ...and the eye's own response to the room: a lamp switched on floods the whole picture (sky included) and fades as
-    // eyes adjust; a lamp switched off sinks it for a moment
-    const grade = oc > 0.02 || gl > 0.01 || dm > 0.01;
-    const filter = grade ? `saturate(${(1 - oc * 0.55 - gl * 0.2).toFixed(3)}) brightness(${((1 - oc * 0.16) * (1 + gl * 0.45) * (1 - dm * 0.32)).toFixed(3)}) contrast(${(1 - oc * 0.06 - gl * 0.1).toFixed(3)})` : '';
+    // Plate themes (e.g. Victorian) already apply calibrated overcast tint/desaturation in the plate shader, so skip CSS overcast darkening there to prevent double darkening; keep CSS filter for room-lamp glare/dim.
+    const cssOc = this.theme?.plateOvercast ? 0 : oc;
+    const grade = cssOc > 0.02 || gl > 0.01 || dm > 0.01;
+    const filter = grade ? `saturate(${(1 - cssOc * 0.55 - gl * 0.2).toFixed(3)}) brightness(${((1 - cssOc * 0.16) * (1 + gl * 0.45) * (1 - dm * 0.32)).toFixed(3)}) contrast(${(1 - cssOc * 0.06 - gl * 0.1).toFixed(3)})` : '';
     if (filter !== this._filter) { this._filter = filter; this.renderer.domElement.style.filter = filter; }
     env.overcast = oc;
     // fog is real scene fog (depth-based on the orthographic camera, ~60 units from the eye), tinted to the sky

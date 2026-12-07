@@ -29,7 +29,7 @@ const errs = []; p.on('pageerror', (e) => errs.push(e.message));
 await p.goto(URL, { waitUntil: 'load' });
 await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18 && window.__mw.sensors.state.camera && window.__mw.sensors.state.mic, null, { timeout: 120000 });
 await p.evaluate(() => {
-  const mw = window.__mw, w = mw.world, s = mw.sensors, rec = (window.__fb = { steps: [], ev: [], audio: [], reacts: [], frames: 0 });
+  const mw = window.__mw, w = mw.world, s = mw.sensors, rec = (window.__fb = { steps: [], ev: [], audio: [], reacts: [], frames: 0, cutoffAt: 0, cutoffFrames: 0 });
   w.setTimeMode('night');
   // Drawing is switched off for the measurement: under SwiftShader each frame blocks the page ~400 ms (a real GPU takes a few),
   // which would time the software rasteriser, not the sensing. Everything else - sensors, sim, villagers - runs as shipped.
@@ -47,12 +47,17 @@ await p.evaluate(() => {
   const loop = () => { rec.frames++; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 });
 await p.waitForTimeout(SECONDS * 1000);
+// Mark the end of the observation window and drain 1 s so any light switch or clap detected right before the cutoff
+// gets its full scheduled reaction window (world.lightStep schedules reactions up to 420 ms later) before teardown.
+await p.evaluate(() => { window.__fb.cutoffAt = performance.now(); window.__fb.cutoffFrames = window.__fb.frames; });
+await p.waitForTimeout(1000);
 const R = await p.evaluate(() => ({ theme: window.__mw.world.themeId, ...window.__fb, mic: window.__mw.sensors.state.mic, micPath: window.__mw.sensors.state.micPath, ctxState: window.__mw.sensors.audioCtx?.state }));
 await b.close();
 
 // light: the first analysed camera frame whose brightness jumped >40% against the one before it
 const steps = [], warmEnd = (R.steps[0]?.t ?? 0) + 5000;      // the page ignores the camera's first ~4 s (a webcam opens black and ramps its exposure)
 for (let i = 1; i < R.steps.length; i++) {
+  if (R.steps[i].t > R.cutoffAt) break;
   if (R.steps[i].t < warmEnd) continue;
   const a = R.steps[i - 1].br, c = R.steps[i].br;
   if (a > 0 && c > 0 && (c / a > 1.4 || c / a < 0.6) && (!steps.length || R.steps[i].t - steps[steps.length - 1].t > 1500)) steps.push({ t: R.steps[i].t, dir: c > a ? 1 : -1 });
@@ -67,6 +72,7 @@ const lightRows = steps.map((st) => {
 // sound: the first 40 ms window that rose >20 dB over the previous second's median
 const claps = [];
 for (let i = 10; i < R.audio.length; i++) {
+  if (R.audio[i].t > R.cutoffAt) break;
   const prev = R.audio.slice(Math.max(0, i - 25), i).map((a) => a.level).sort((x, y) => x - y), md = prev[prev.length >> 1] || 1e-5;
   if (R.audio[i].level / md > 10 && (!claps.length || R.audio[i].t - claps[claps.length - 1] > 2500)) claps.push(R.audio[i].t);
 }
@@ -79,8 +85,9 @@ const clapRows = claps.map((t) => {
   const r = e && R.reacts.find((x) => (x.type === 'startle' || x.type === 'notice') && x.t >= e.t);
   return { heardMs: e ? Math.round(e.t - t0) : null, reactSimMs: r ? Math.round((r.sim - e.sim) * 1000) : null };
 });
-const fps = +(R.frames / SECONDS).toFixed(1);
-console.log(JSON.stringify({ fps, mic: R.mic, micPath: R.micPath, audioCtx: R.ctxState, audioWindows: R.audio.length, lights: lightRows, claps: clapRows, errs }));
+const audioInWindow = R.audio.filter((a) => a.t <= R.cutoffAt).length;
+const fps = +((R.cutoffFrames || R.frames) / SECONDS).toFixed(1);
+console.log(JSON.stringify({ fps, mic: R.mic, micPath: R.micPath, audioCtx: R.ctxState, audioWindows: audioInWindow, lights: lightRows, claps: clapRows, errs }));
 
 const med = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
 const frameMs = Math.min(100, 1000 / Math.max(0.5, fps));
@@ -93,7 +100,7 @@ for (const r of lightRows) {
   assert.ok(r.sensedMs != null && r.sensedMs <= 120, `light ${r.dir} sensed after ${r.sensedMs} ms (two camera samples allowed)`);
   assert.ok(r.reactSimMs != null && r.reactSimMs <= 260 && r.reactors >= 3, 'villagers too slow / too few: ' + JSON.stringify(r));
 }
-assert.ok(R.mic && R.audio.length > SECONDS * 15, `microphone delivered too little audio: ${R.audio.length} windows (${R.micPath}, AudioContext ${R.ctxState})`);
+assert.ok(R.mic && audioInWindow > SECONDS * 15, `microphone delivered too little audio: ${audioInWindow} windows (${R.micPath}, AudioContext ${R.ctxState})`);
 assert.ok(clapRows.length >= Math.floor(SECONDS / 6) - 1, 'claps were missed: ' + JSON.stringify(clapRows));
 for (const r of clapRows) {
   assert.ok(r.heardMs != null && r.heardMs <= 60 + frameMs, 'clap heard too late: ' + JSON.stringify(r));

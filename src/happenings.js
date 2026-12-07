@@ -146,7 +146,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   const owner = new Map();                                         // Character -> Run that has claimed them
   const sleeping = (b) => b.task?.sleep || b.task?.hide;
   function claimable(ch, o = {}) {
-    const b = ch.brain; if (!b || owner.has(ch) || ch.dragged) return false;
+    const b = ch.brain; if (!b || owner.has(ch) || b.frozen || ch.dragged) return false;
     if (ch.hidden) { if (!(o.home && b.hiddenKind === 'home' && !b.task?.sleep && world.env.night < 0.7)) return false; }
     else if (b.state === 'react' || b.state === 'hidden') return false;
     if (b.cargo || (b.task && (b.task.offstage || b.task.sleep))) return false;

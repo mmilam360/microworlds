@@ -222,7 +222,8 @@ assert.ok(motion.wanderShare < 0.32, `too much standing about / aimless wanderin
 // (c) a conversation: they walk up to each other, stop, face each other and talk for a good while, taking turns
 const talk = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, T = th.tasks.find((t) => t.id === 'chat'); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
-  // Clear all transient state left over from the 12-minute motion soak (micro-behaviors, reactions, revenge, skates, queued w._later notices, and any in-flight shed animation)
+  // Clear all transient state left over from the 12-minute motion soak (micro-behaviors, reactions, revenge, skates, queued w._later notices, in-flight happenings, and any in-flight shed animation)
+  th.props.happenings?.stop(); th.props.happenings?.setMode('off');
   w._later = [];
   for (const c of w.characters) {
     c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.revenge = null; c.brain.cargo = null;
@@ -256,8 +257,9 @@ assert.ok(talk.hasTalk && talk.hasGesture && talk.nods > 0.05, 'talking should s
 // (d) building a snow-person: scoop, carry, lift, press; every piece eases in (no popping), the hands are on the piece when it grows, the figure is finished after the last piece
 const build = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, f = th.props.folk[0], sm = f.sm, THREE = window.__mw.THREE, out = { jumps: 0, maxStep: 0, handFar: 0, stages: [] }, RAD = [0.21, 0.15, 0.11, 0.04, 0.12, 0.12];
+  th.props.happenings?.stop();
   sm.melt(); for (let i = 0; i < 400; i++) sm.update(0.1); f.by = null;
-  for (const c of w.characters) { c.brain.endTask?.(); c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
+  for (const c of w.characters) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.snowSite = null; c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
   const ch = w.characters.find((c) => c.name === 'Mara'); ch.hidden = false; ch.root.visible = true; ch.brain.hiddenKind = null; ch.brain.state = 'idle'; ch.brain.timer = 0.1; ch.brain.frozen = true; ch.root.position.set(f.x + 3.2, 0.05, f.z + 3.0);
   const pos = (o) => o.getWorldPosition(new THREE.Vector3()); const prev = new Map(); let last = 0;
   for (let t = 0; t < 20 * 150 && sm.stage < 6; t++) {

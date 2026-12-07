@@ -208,11 +208,11 @@ export default function register(R) {
 
   // ---- handcartDelivery: A villager pushes a hand cart with barrels
   R.scenario({
-    id: 'handcartDelivery', cat: 'transport', maxDur: 85, cooldown: 480,
+    id: 'handcartDelivery', cat: 'transport', maxDur: 115, cooldown: 480,
     watch: 1.0, dormant: 0.1,
     weight: (c) => (c.free >= 1 ? 1 : 0),
     *run(H, c) {
-      const pusher = H.actors(1, { near: H.geo.plazaPt, fuzz: 15 });
+      const pusher = H.actors(1, { near: { x: -1.0, z: 12 }, fuzz: 8 });
       if (!pusher) return;
       const ch = pusher[0];
 
@@ -286,11 +286,11 @@ export default function register(R) {
 
   // ---- ponyRide: A child rides on a pony prop
   R.scenario({
-    id: 'ponyRide', cat: 'transport', maxDur: 75, cooldown: 450,
+    id: 'ponyRide', cat: 'transport', maxDur: 110, cooldown: 450,
     watch: 1.3, dormant: 0.1,
     weight: (c) => (c.free >= 1 && Math.random() < 0.5 ? 1 : 0),
     *run(H, c) {
-      const kid = H.actors(1, { kid: true, near: H.geo.plazaPt, fuzz: 15 });
+      const kid = H.actors(1, { kid: true, near: { x: -0.5, z: -5 }, fuzz: 6 });
       if (!kid) return;
       const ch = kid[0];
 
@@ -357,11 +357,11 @@ export default function register(R) {
 
   // ---- velocipede: A villager rides a comic big-wheel bike, wobbles, and falls over (comically, bounces back up)
   R.scenario({
-    id: 'velocipede', cat: 'transport', maxDur: 95, cooldown: 500,
+    id: 'velocipede', cat: 'transport', maxDur: 120, cooldown: 500,
     watch: 1.5, dormant: 0.0,
     weight: (c) => (c.night > 0.6 || c.precipI > 0.5 ? 0 : 1) * (c.mood === 'playful' ? 1.5 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H, c) {
-      const rider = H.actors(1, { near: H.geo.plazaPt, fuzz: 15 });
+      const rider = H.actors(1, { near: { x: -2.0, z: 12 }, fuzz: 8 });
       if (!rider) return;
       const ch = rider[0];
 
@@ -569,11 +569,11 @@ export default function register(R) {
 
   // ---- porterTrunks: Two villagers carry a large trunk across the plaza
   R.scenario({
-    id: 'porterTrunks', cat: 'transport', maxDur: 85, cooldown: 480,
+    id: 'porterTrunks', cat: 'transport', maxDur: 120, cooldown: 480,
     watch: 1.0, dormant: 0.1,
     weight: (c) => (c.free >= 2 ? 1 : 0),
     *run(H, c) {
-      const porters = H.actors(2, { near: H.geo.plazaPt, fuzz: 20 });
+      const porters = H.actors(2, { near: { x: -1.0, z: -5 }, fuzz: 8 });
       if (!porters) return;
       const [a, b] = porters;
 

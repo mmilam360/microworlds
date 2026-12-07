@@ -251,24 +251,24 @@ export default function register(R) {
     weight: (c) => (c.fog > 0.5 ? 1.5 : 0.3) * (c.night > 0.3 ? 1.2 : 0.8),
     *run(H, c) {
       const n = 2 + Math.floor(Math.random() * 2);
-      const actors = H.actors(n, { fuzz: 15, min: 1 });
+      const actors = H.actors(n, { near: H.geo.plazaPt, within: 18, fuzz: 8, min: 1 });
       if (!actors) return;
       H.weather({ fog: 0.8, clouds: 0.7, wind: 0.3 });
       yield H.wait(2);
       const leader = actors[0];
+      const followers = actors.slice(1);
       const lantern = H.prop(kit.lantern(), { at: { x: leader.x, y: 0.3, z: leader.z } });
       H.item(leader, lantern, 'A');
       H.pose(leader, 'carry');
-      for (let i = 1; i < actors.length; i++) {
-        const ch = actors[i];
-        yield H.walk(ch, { x: leader.x + (i % 2 ? 1 : -1) * 1.2, z: leader.z + 0.5 });
+      if (followers.length) {
+        yield H.walkAll(followers.map((ch, k) => [ch, { x: leader.x + (k % 2 ? 1 : -1) * 1.1, z: leader.z + 0.6 }]), { tol: 0.6 });
       }
-      yield H.wait(2);
-      yield H.walk(leader, H.geo.plazaPt, { tol: 1, speed: 0.6 });
-      const houseEnd = H.randomHouse();
-      if (houseEnd) yield H.walk(leader, houseEnd.door, { tol: 1, speed: 0.6 });
-      for (let i = 1; i < actors.length; i++) {
-        yield H.walk(actors[i], leader.root.position, { tol: 0.8, speed: 0.6 });
+      yield H.wait(1.5);
+      // Escort together through the fog: plaza first, then to a nearby doorway
+      yield H.walkAll(actors.map((ch, i) => [ch, { x: H.geo.plazaPt.x + (i ? (i % 2 ? 1 : -1) * 1.0 : 0), z: H.geo.plazaPt.z + (i ? 0.8 : 0) }]), { tol: 1, speed: 0.75 });
+      const houseEnd = H.randomHouse({ within: { pt: H.geo.plazaPt, r: 22 } }) || H.nearestHouse(H.geo.plazaPt);
+      if (houseEnd) {
+        yield H.walkAll(actors.map((ch, i) => [ch, { x: houseEnd.door.x + (i ? (i % 2 ? 0.9 : -0.9) : 0), z: houseEnd.door.z + (i ? 0.7 : 0) }]), { tol: 1, speed: 0.75 });
       }
       yield H.wait(1);
       for (const ch of actors) H.pose(ch, 'idle');

@@ -118,6 +118,7 @@ export class MiniaturePost {
     const px = this.H / 1080;                                                       // blur sizes are defined at 1080p and scale with the screen
     if (this.level >= 2) {
       this.qBright.m.uniforms.tScene.value = this.scene.texture; this.qBright.m.uniforms.texel.value.set(1 / this.W, 1 / this.H);
+      this.qBright.m.uniforms.threshold.value = c.threshold;
       r.setRenderTarget(this.b0); r.render(this.qBright.sc, this.cam);
       for (let pass = 0; pass < 2; pass++) {                                         // two H+V rounds at quarter res: a broad, smooth glow
         this.qBlur.m.uniforms.tSrc.value = this.b0.texture; this.qBlur.m.uniforms.dir.value.set(1.6 / this.b0.width, 0); r.setRenderTarget(this.b1); r.render(this.qBlur.sc, this.cam);
@@ -126,10 +127,10 @@ export class MiniaturePost {
     }
     r.setRenderTarget(prev);
     u.tScene.value = this.scene.texture; u.tBloom.value = this.b0.texture; u.texel.value.set(1 / this.W, 1 / this.H);
-    u.focusLo.value = this.focus[0]; u.focusHi.value = this.focus[1];
+    u.focusLo.value = this.focus[0]; u.focusHi.value = this.focus[1]; u.falloff.value = c.falloff;
     u.maxR.value = c.maxBlur * px; u.taps.value = this.level >= 2 ? 22 : 12;
     u.bloomK.value = this.level >= 2 ? c.bloom * (0.1 + 0.9 * night) : 0;           // faint by day, a real glow after dark
-    u.sat.value = c.sat; u.seed.value = (this.t * 37) % 100;
+    u.sat.value = c.sat; u.contrast.value = c.contrast; u.seed.value = (this.t * 37) % 100;
     r.render(this.qComp.sc, this.cam);
   }
 }

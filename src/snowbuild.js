@@ -28,19 +28,32 @@ const GROW_SECONDS = [1.25, 1.1, 0.95, 0.7, 0.8, 0.8];
 
 export function makeBuildableSnowman() {
   const group = new THREE.Group(), parts = [];
+  const snowMat = new THREE.MeshStandardMaterial({ color: '#fbfdff', roughness: 0.95, metalness: 0 });
+  const pileMat = new THREE.MeshStandardMaterial({ color: '#f7fbff', roughness: 0.96, metalness: 0 });
   const add = (mesh, stage, sink = 0) => { mesh.visible = false; mesh.scale.setScalar(0.001); group.add(mesh); parts.push({ mesh, stage, grow: 0, want: 0, home: mesh.position.clone(), sink }); return mesh; };
   const mk = (m, x, y, z) => { m.position.set(x, y, z); return m; };
-  add(mk(ball(0.42, '#fbfdff'), 0, 0.4, 0), 0, 0.2); add(mk(ball(0.3, '#fbfdff'), 0, 1.0, 0), 1, 0.15); add(mk(ball(0.22, '#fbfdff'), 0, 1.44, 0), 2, 0.1);
+  add(mk(ball(0.42, '#fbfdff', { material: snowMat }), 0, 0.4, 0), 0, 0.2); add(mk(ball(0.3, '#fbfdff', { material: snowMat }), 0, 1.0, 0), 1, 0.15); add(mk(ball(0.22, '#fbfdff', { material: snowMat }), 0, 1.44, 0), 2, 0.1);
   const nose = mk(cone(0.04, 0.2, '#f08a2c', 10), 0, 1.44, 0.24); nose.rotation.x = Math.PI / 2; add(nose, 3);
   for (const s of [-1, 1]) add(mk(ball(0.025, '#2a2230', { ws: 8, hs: 6 }), s * 0.08, 1.5, 0.19), 3);
   for (const y of [0.95, 1.1]) add(mk(ball(0.03, '#2a2230', { ws: 8, hs: 6 }), 0, y, 0.29), 3);
   const scarf = mk(new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.05, 10, 24), new THREE.MeshStandardMaterial({ color: '#d9453f', roughness: 0.9 })), 0, 1.27, 0); scarf.rotation.x = Math.PI / 2; add(scarf, 4);
   for (const s of [-1, 1]) { const a = mk(cyl(0.015, 0.02, 0.5, '#6b4a33', 6), s * 0.45, 1.05, 0); a.rotation.z = s * -1.0; add(a, 4); }
   add(mk(cyl(0.15, 0.15, 0.2, '#2a2a33', 16), 0, 1.72, 0), 5); add(mk(cyl(0.24, 0.24, 0.03, '#2a2a33', 16), 0, 1.63, 0), 5);
-  const pile = ball(0.55, '#f7fbff', { ws: 18, hs: 10 }); pile.scale.y = 0.4; pile.position.y = 0.05; group.add(pile);   // the loose heap the first ball is rolled from
+  const pile = ball(0.55, '#f7fbff', { ws: 18, hs: 10, material: pileMat }); pile.scale.y = 0.4; pile.position.y = 0.05; pile.castShadow = false; pile.receiveShadow = false; group.add(pile);   // the loose heap the first ball is rolled from
 
+  const _cDay = new THREE.Color('#c8d8ea'), _cWarm = new THREE.Color('#e2cfc2'), _cEm = new THREE.Color('#ceb39f');
   const api = {
-    group, stage: 0, parts,
+    group, stage: 0, parts, pile,
+    /** Match snow mound & body tint/emissive to baked plate snow lighting (eliminates night blue-purple shift on plate themes). */
+    setPlateAmbient(duskW, nightW) {
+      const warm = clamp(duskW * 0.7 + nightW, 0, 1);
+      pileMat.color.copy(_cDay).lerp(_cWarm, warm);
+      pileMat.emissive.copy(_cEm);
+      pileMat.emissiveIntensity = duskW * 0.18 + nightW * 0.42;
+      snowMat.color.copy(_cDay).lerp(_cWarm, warm * 0.85);
+      snowMat.emissive.copy(_cEm);
+      snowMat.emissiveIntensity = duskW * 0.10 + nightW * 0.24;
+    },
     /** the piece of this stage lands: it grows into place over about a second (the hands that put it there stay on it) */
     place(stage) { for (const p of parts) if (p.stage === stage) { p.want = 1; p.mesh.visible = true; } api.stage = Math.max(api.stage, stage + 1); },
     /** a saved or finished figure appears at once */

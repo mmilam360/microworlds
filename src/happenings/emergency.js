@@ -207,22 +207,21 @@ export default function register(R) {
       H.puff(chimneyX, 2.5, chimneyZ, { color: '#8a8a8a', size: 0.3, grow: 1.5, life: 2, vy: 1.2, opacity: 0.5 });
       yield H.wait(1);
 
-      // workers gather at pond
+      // workers gather at the pond edge and form a bucket chain toward the house in parallel
       const pond = geo.pond || { x: 0, z: -30 };
-      const bucket = H.prop(kit.tool.bucket(), { at: pond });
+      const pondEdge = H.geo.snap({ x: pond.x + (pond.rx || 0) + 1.0, z: pond.z }, 4) || pond;
+      const bucket = H.prop(kit.tool.bucket(), { at: pondEdge });
 
-      // form chain: 1st at water, rest toward house
-      const positions = [pond];
+      // form chain: 1st at pond edge, rest toward house door
+      const positions = [pondEdge];
       for (let i = 1; i < chain.length; i++) {
         positions.push({
-          x: pond.x + (house.p.x - pond.x) * (i / chain.length),
-          z: pond.z + (house.p.z - pond.z) * (i / chain.length),
+          x: pondEdge.x + (house.door.x - pondEdge.x) * (i / chain.length),
+          z: pondEdge.z + (house.door.z - pondEdge.z) * (i / chain.length),
         });
       }
 
-      for (let i = 0; i < chain.length; i++) {
-        yield H.walk(chain[i], positions[i]);
-      }
+      yield H.walkAll(chain.map((ch, i) => [ch, positions[i]]), { tol: 0.6 });
 
       // bucket passing motion
       for (let pass = 0; pass < 4; pass++) {
@@ -361,12 +360,13 @@ export default function register(R) {
       const helpers = H.actors(2, { exclude: painter, near: { x: house.p.x, z: house.p.z }, fuzz: 15, min: 2 });
       if (!helpers) return;
 
-      // set up ladder at house
-      const ladderPt = { x: house.p.x - 1.5, z: house.p.z };
-      const ladder = H.prop(kit.ladder(), { at: ladderPt, yaw: 0 });
+      // set up ladder outside the house along its front wall tangent (never inside the house footprint)
+      const tx = Math.cos(house.yaw || 0), tz = -Math.sin(house.yaw || 0);
+      const ladderPt = H.geo.snap({ x: house.door.x + tx * 1.1, z: house.door.z + tz * 1.1 }, 3) || house.door;
+      const ladder = H.prop(kit.ladder(), { at: ladderPt, yaw: house.yaw || 0 });
 
       // painter climbs and works
-      yield H.walk(painter[0], ladderPt);
+      yield H.walk(painter[0], ladderPt, { tol: 0.5 });
       H.pose(painter[0], 'crouch');
       yield H.wait(1.5);
       H.pose(painter[0], 'point');
@@ -381,12 +381,9 @@ export default function register(R) {
       H.pose(painter[0], 'hurt'); // groans
       yield H.wait(0.5);
 
-      // helpers rush over
-      for (const h of helpers) {
-        H.react(h, 'startle');
-        yield H.walk(h, painter[0]);
-        yield H.wait(0.2);
-      }
+      // helpers rush over together
+      for (const h of helpers) H.react(h, 'startle');
+      yield H.walkAll(helpers.map((h, i) => [h, { x: painter[0].x + (i ? 0.9 : -0.9), z: painter[0].z + 0.5 }]), { tol: 0.6 });
       H.face(helpers[0], painter[0]);
       H.face(helpers[1], painter[0]);
       yield H.wait(0.5);
@@ -608,42 +605,40 @@ export default function register(R) {
     },
   });
 
-  // ---- #24: doctorVisit - doctor walks with bag to house, door opens, stays inside
+  // ---- #24: doctorVisit - doctor walks with bag to house, knocks and tends at the doorstep
   R.scenario({
-    id: 'doctorVisit', cat: 'emergency', maxDur: 90, cooldown: 400, watch: 0.7, dormant: 0.5,
+    id: 'doctorVisit', cat: 'emergency', maxDur: 120, cooldown: 400, watch: 0.7, dormant: 0.5,
     weight: (c) => (c.free >= 1 ? 1 : 0),
     *run(H, c) {
       const house = H.randomHouse();
-      const doctor = H.actors(1, { near: { x: house.p.x + 15, z: house.p.z }, fuzz: 20 });
+      if (!house) return;
+      const doctor = H.actors(1, { near: house.door, fuzz: 10 });
       if (!doctor) return;
 
-      const docBag = H.prop(kit.tool.bucket(), { at: doctor[0] }); // placeholder for doctor's bag
+      const docBag = H.prop(kit.tool.bucket(), { at: doctor[0] }); // doctor's bag
+      const ox = Math.sin(house.yaw || 0), oz = Math.cos(house.yaw || 0);
+      const startPt = H.geo.snap({ x: house.door.x + ox * 3.5, z: house.door.z + oz * 3.5 }, 4) || house.door;
 
-      // doctor approaches house with bag
-      const startPt = { x: house.p.x + 12, z: house.p.z };
-      yield H.walk(doctor[0], startPt);
+      // doctor approaches house with bag along the street outside the door
       H.item(doctor[0], docBag, 'A');
+      yield H.walk(doctor[0], startPt, { tol: 0.6, travelPose: 'carry' });
       yield H.wait(0.3);
 
-      // walks to door
-      const doorPt = { x: house.door.x, z: house.door.z + 0.5 };
-      yield H.walk(doctor[0], doorPt);
-      H.face(doctor[0], house.door);
+      // walks to door and knocks
+      yield H.walk(doctor[0], house.door, { tol: 0.45, travelPose: 'carry' });
+      H.face(doctor[0], house.p || house.door);
       H.pose(doctor[0], 'point'); // knocking gesture
-      yield H.wait(0.5);
+      yield H.wait(0.8);
 
-      // door opens (invisible, but we wait and show entry)
-      H.pose(doctor[0], 'spin');
-      yield H.wait(0.3);
-
-      // doctor steps inside (walks away)
-      H.pose(doctor[0], 'idle');
-      yield H.walk(doctor[0], { x: house.door.x, z: house.door.z - 2 }); // goes deeper into house (off-screen)
-      H.pose(doctor[0], 'sit'); // settling in to visit
+      // brief doorstep check-in / visit
+      H.pose(doctor[0], 'bow');
+      yield H.wait(0.8);
+      H.pose(doctor[0], 'crouch');
       yield H.wait(2 + Math.random() * 2);
 
-      // stays inside (scenario ends, person is now inside)
-      // we release them, so they'll go back to daily tasks
+      // steps back out onto the street and finishes the call
+      H.pose(doctor[0], 'idle');
+      yield H.walk(doctor[0], startPt, { tol: 0.6, travelPose: 'carry' });
       H.drop(docBag);
       H.pose(doctor[0], 'idle');
     },

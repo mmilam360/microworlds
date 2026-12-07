@@ -18,6 +18,35 @@ function puffTexture() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); _puffTex = new THREE.CanvasTexture(c); _puffTex.colorSpace = THREE.SRGBColorSpace; return _puffTex;
 }
 
+const SNOW_VERT = `
+uniform float uZ0, uZ1, uNearSoft;
+varying vec2 vUv;
+varying float vNear;
+void main() {
+  vUv = uv;
+  float s = length(vec3(instanceMatrix[0].xyz));
+  vNear = clamp((instanceMatrix[3].z - uZ0) / max(1.0, uZ1 - uZ0), 0.0, 1.0) * uNearSoft;
+  vec4 mvCenter = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  mvCenter.xy += position.xy * s;
+  gl_Position = projectionMatrix * mvCenter;
+}`;
+
+const SNOW_FRAG = `
+precision highp float;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vNear;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  if (r >= 1.0) discard;
+  float inner = mix(0.28, 0.0, vNear);
+  float shape = smoothstep(1.0, inner, r);
+  float soft = pow(shape, mix(1.25, 1.65, vNear));
+  float alpha = soft * uOpacity * mix(0.92, 0.58, vNear);
+  gl_FragColor = vec4(uColor, alpha);
+}`;
+
 export class WeatherFX {
   constructor(parent) {
     this.group = new THREE.Group(); parent.add(this.group);
@@ -26,9 +55,17 @@ export class WeatherFX {
     this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_MAX);
     this.rain.frustumCulled = false; this.group.add(this.rain);
     this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-14, 14), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
-    // snow
-    this.snowMat = new THREE.MeshBasicMaterial({ color: '#e6f0fc', transparent: true, opacity: 1, depthWrite: false });
-    this.snow = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 7, 6), this.snowMat, SNOW_MAX);
+    // snow: camera-facing soft radial billboards (2 tris/flake, feathered edge & depth-attenuated translucency)
+    this.snowMat = new THREE.ShaderMaterial({
+      vertexShader: SNOW_VERT, fragmentShader: SNOW_FRAG, transparent: true, depthWrite: false,
+      uniforms: {
+        uColor: { value: new THREE.Color('#eef5ff') },
+        uOpacity: { value: 0.8 },
+        uZ0: { value: -7.5 }, uZ1: { value: 7.5 }, uNearSoft: { value: 0.0 },
+      },
+    });
+    this.snowMat.opacity = 0.8;
+    this.snow = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.15, 0.15), this.snowMat, SNOW_MAX);
     this.snow.frustumCulled = false; this.group.add(this.snow);
     this.snowP = Array.from({ length: SNOW_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) }));
     // splashes
@@ -90,14 +127,21 @@ export class WeatherFX {
     const snowOn = env.precipKind === 'snow' ? env.precipI : 0;
     this.snow.visible = snowOn > 0.02; this.snow.count = Math.floor(Math.min(SNOW_MAX, SNOW_N * dens) * Math.min(1, snowOn * 1.1));
     if (this.snow.visible) {
-      const t = env.t;
+      const su = this.snowMat.uniforms;
+      su.uZ0.value = this.vol.z0; su.uZ1.value = this.vol.z1; su.uNearSoft.value = this.vol.nearSoft ?? 0;
+      const baseOp = (this.vol.flakeOpacity ?? 0.82) * (1 - env.night * 0.22);
+      su.uOpacity.value = baseOp; this.snowMat.opacity = baseOp;
+      su.uColor.value.set('#eef5ff').lerp(this._tmp.set('#9bb0d4'), env.night * 0.65);
+      const t = env.t, useCustomDepth = this.vol.flakeFar != null || this.vol.flakeNear != null;
+      const fFar = this.vol.flakeFar ?? 0.55, fNear = this.vol.flakeNear ?? 0.95;
       for (let i = 0; i < this.snow.count; i++) {
         const p = this.snowP[i]; p.y -= p.v * dt;
         p.x += (Math.sin(t * 0.9 + p.ph) * 0.35 + wx * 0.55) * dt; p.z += Math.cos(t * 0.7 + p.ph) * 0.25 * dt;
         if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
         if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
-        const depth = (p.z - this.vol.z0) / Math.max(1, this.vol.z1 - this.vol.z0);                       // near flakes are big and soft, far ones fine
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (this.vol.flake ?? 1) * (0.55 + 0.95 * Math.min(1, Math.max(0, depth)))); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
+        const depth = clamp((p.z - this.vol.z0) / Math.max(1, this.vol.z1 - this.vol.z0), 0, 1);
+        const dScale = useCustomDepth ? (fFar + fNear * depth) : (0.55 + 0.95 * depth);
+        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (this.vol.flake ?? 1) * dScale); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
       }
       this.snow.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
     }
@@ -126,7 +170,13 @@ export class WeatherFX {
       const o = p.o, u = p.age / p.life;
       o.vy -= o.gravity * dt;
       p.m.position.x += (o.vx + wind * 0.8 * dir) * dt; p.m.position.y += o.vy * dt; p.m.position.z += o.vz * dt;
-      p.m.scale.setScalar(o.size * 2 * (1 + u * o.grow)); p.m.material.opacity = o.opacity * (1 - u) * Math.min(1, u * 6 + 0.2);
+      p.m.scale.setScalar(o.size * 2 * (1 + u * o.grow));
+      let op = o.opacity;
+      if (o.nightColor) {
+        p.m.material.color.set(o.color).lerp(this._tmp.set(o.nightColor), env.night);
+        op = lerp(o.opacity, o.nightOpacity ?? o.opacity * 0.55, env.night);
+      }
+      p.m.material.opacity = op * (1 - u) * Math.min(1, u * 6 + 0.2);
       if (p.m.position.y < 0.05 && o.gravity > 0) { p.life = 0; p.m.visible = false; }
     }
     // clouds

@@ -37,22 +37,32 @@ export const KAYKIT_CAST = {
 };
 
 const REGISTRY = new Map(); // model -> { scene, clips, height, stride }
+// Preserve exact unstripped rig reference heights so stripping hidden medieval weapons/headgear never shifts villager scale or proportions.
+const MODEL_HEIGHT = { Barbarian: 2.397801, Knight: 2.466579, Mage: 3.002829, Rogue: 2.187005, Rogue_Hooded: 2.251267 };
 export const rigReady = (name) => { const m = KAYKIT_CAST[name]; return !!m && REGISTRY.has(m.model); };
 
 export async function preloadKaykit() {
-  await Promise.all(KAYKIT_MODELS.map((model) => new Promise((resolve) => {
-    new GLTFLoader().load(`./vendor/kaykit/${model}.glb`, (gltf) => {
-      const byName = new Map(gltf.animations.map((c) => [c.name, c]));
-      const box = new THREE.Box3().setFromObject(gltf.scene);
-      const height = Math.max(0.1, box.max.y - box.min.y || 1.7);
-      const stride = {
-        walk: byName.get('Walking_A') ? measureStride(gltf.scene, byName.get('Walking_A')) : null,
-        run: byName.get('Running_A') ? measureStride(gltf.scene, byName.get('Running_A')) : null,
-      };
-      REGISTRY.set(model, { scene: gltf.scene, clips: gltf.animations, height, stride });
-      resolve();
-    }, undefined, () => resolve());
-  })));
+  const loadGLB = (url) => new Promise((resolve) => {
+    new GLTFLoader().load(url, (gltf) => resolve(gltf), undefined, () => resolve(null));
+  });
+  const [animGltf, ...modelGltfs] = await Promise.all([
+    loadGLB('./vendor/kaykit/animations.glb'),
+    ...KAYKIT_MODELS.map((model) => loadGLB(`./vendor/kaykit/${model}.glb`)),
+  ]);
+  const sharedClips = animGltf?.animations || [];
+  KAYKIT_MODELS.forEach((model, i) => {
+    const gltf = modelGltfs[i];
+    if (!gltf) return;
+    const clips = gltf.animations?.length ? gltf.animations : sharedClips;
+    const byName = new Map(clips.map((c) => [c.name, c]));
+    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const height = MODEL_HEIGHT[model] || Math.max(0.1, box.max.y - box.min.y || 1.7);
+    const stride = {
+      walk: byName.get('Walking_A') ? measureStride(gltf.scene, byName.get('Walking_A')) : null,
+      run: byName.get('Running_A') ? measureStride(gltf.scene, byName.get('Running_A')) : null,
+    };
+    REGISTRY.set(model, { scene: gltf.scene, clips, height, stride });
+  });
 }
 
 /** Nominal ground speed of a locomotion clip, from the lowest skinned vertices ("feet") per side. */

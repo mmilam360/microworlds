@@ -8,6 +8,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildVictorian } from './victorian.js';
 import { buildGrid, planRoute, clampToWalkable } from './nav.js';
 import { WeatherFX } from './weather.js';
+import { RainStorm } from './rainstate.js';
+import { LightningStorm, LightningBoltFX } from './lightning.js';
 import { Character, CAST } from './characters.js';
 import { Brain, faceYaw } from './brain.js';
 import { KayKitCharacter, rigReady as kaykitReady } from './kaykitrig.js';
@@ -68,6 +70,10 @@ export class World {
     this.diorama = new THREE.Group(); this.scene.add(this.diorama);
     this.charGroup = new THREE.Group(); this.diorama.add(this.charGroup);
     this.fx = new WeatherFX(this.diorama);
+    this.rainStorm = new RainStorm({ seed: opts.rainSeed ?? null });
+    this.lightning = new LightningStorm({ seed: opts.rainSeed ?? null });
+    this.boltFx = new LightningBoltFX(this.diorama);
+    if (opts.rainSeed != null) this.fx.setSeed(opts.rainSeed);
 
     this.characters = []; this.obstacles = []; this.theme = null; this.sky = null; this.cloudDay = '#fffdf8'; this.projectiles = [];
     this.time = { mode: 'auto', roomDark: false, sun: null };
@@ -78,6 +84,7 @@ export class World {
     this.t = 0; this._viewerT = 6; this._viewerWas = false; this._kidShown = false;
     this.env = {
       t: 0, night: 0, overcast: 0, wind: 0, quake: 0, precipKind: 'none', precipI: 0, thunder: false, clouds: 0.2, fog: 0, flash: 0, cloudColor: '#fff',
+      wetness: 0, puddles: 0, rainHaze: 0, rainState: null, lightning: null,
       viewer: { present: false, people: 0, audience: 'unknown', x: 0.5, y: 0.5 }, windDir: 1, lively: 0, audio: 0,
     };
     this.director = new Director(this, { storage: (() => { try { return window.localStorage; } catch { return null; } })() });
@@ -326,6 +333,46 @@ export class World {
     } else if (this.env.night < 0.4) this.characters.filter(inBed).forEach((c, k) => this.later(k * 1.5 + Math.random() * 0.6, () => { if (inBed(c)) c.brain.exitHome(); }));   // staggered: one after another through the door
   }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
+  setRainRegime(name, opts) { this.rainStorm?.setRegime(name, opts); }
+  setWetness(v) { this.rainStorm?.setWetness(v); }
+  setRainSeed(seed) {
+    this.rainStorm?.setSeed(seed);
+    this.lightning?.setSeed(seed);
+    this.fx?.setSeed(seed);
+  }
+  /** Force a real world-space lightning strike (used by happenings & dev/QA). Obeys photosensitivity caps. */
+  triggerLightning(kind = 'mid', opts = {}) {
+    const strike = this.lightning?.trigger(kind, opts);
+    if (strike) this._onLightningStrike(strike);
+    return strike;
+  }
+  _onLightningStrike(strike) {
+    this.boltFx?.buildForStrike(strike);
+    this.emit('lightning', {
+      id: strike.id, kind: strike.kind, distM: strike.distM, delay: strike.delay,
+      x: +strike.x.toFixed(1), z: +strike.z.toFixed(1), hasBolt: strike.hasBolt,
+    });
+    // Thunder arrives after distance-scaled acoustic delay (0.38..8.2 s), with staggered, varied villager reactions
+    const intensity = strike.kind === 'near' ? 0.92 : strike.kind === 'mid' ? 0.60 : 0.32;
+    this.later(strike.delay, () => {
+      this.emit('thunder', {
+        id: strike.id, kind: strike.kind, distM: strike.distM, delay: strike.delay,
+        x: +strike.x.toFixed(1), intensity,
+      });
+      const prob = strike.kind === 'near' ? 0.62 : strike.kind === 'mid' ? 0.38 : 0.16;
+      const startleRatio = strike.kind === 'near' ? 0.58 : strike.kind === 'mid' ? 0.36 : 0.10;
+      const spread = strike.kind === 'near' ? 0.45 : strike.kind === 'mid' ? 0.65 : 0.85;
+      const lookPt = { x: strike.x, z: strike.z };
+      for (const c of this.characters) {
+        if (c.hidden || c.dragged || c.brain?.frozen) continue;
+        if (Math.random() > prob) continue;
+        const kind = Math.random() < startleRatio ? 'startle' : 'notice';
+        this.later(0.03 + Math.random() * spread, () => {
+          if (!c.hidden && !c.dragged && !c.brain?.frozen) c.brain.reactTo(kind, { toward: lookPt });
+        });
+      }
+    });
+  }
 
   /** A real shake of the frame itself. Only a heavy thump from the room ever causes this (rare); `strength` 0..1 scales how much. */
   quake(strength = 1) {
@@ -426,7 +473,7 @@ export class World {
     this.director.update(dt, { night: env.night, daylight: 1 - env.night, cold: this.tempC != null ? this.tempC < 3 : true, precip: env.precipKind, lively: env.lively, overcast: env.overcast });
     const pmap = this.theme.precipMap;
     env.precipKind = w.intensity < 0.03 ? 'none' : (pmap[w.precip] || w.precip); env.precipI = w.intensity;
-    env.thunder = w.thunder && w.intensity > 0.3; env.clouds = w.clouds; env.fog = w.fog; env.cloudColor = this.cloudDay;
+    env.thunder = !!w.thunder && w.intensity > 0.25; env.clouds = w.clouds; env.fog = w.fog; env.cloudColor = this.cloudDay;
     // wind direction: a slow random drift of its own, overridden for a few seconds by a gust
     this.baseDirT -= dt; if (this.baseDirT <= 0) { this.baseDir = Math.random() < 0.5 ? -1 : 1; this.baseDirT = rnd(50, 160); }
     this.gustDirT = Math.max(0, this.gustDirT - dt);
@@ -434,12 +481,34 @@ export class World {
     env.wind = clamp(w.wind * 0.85 + this.gustVal * 1.1 + this.breeze, 0, 1.4);
     env.lively = damp(env.lively, this.livelyTarget ?? env.lively, 0.5, dt);
 
-    // lightning
-    if (env.thunder) {
-      this.nextFlash -= dt;
-      if (this.nextFlash <= 0) { this.flash = 1; this.nextFlash = rnd(5, 12); this.later(0.35, () => { for (const c of this.characters) if (!c.hidden && Math.random() < 0.45) c.brain.reactTo('startle'); }); this.emit('lightning'); }
+    // variable rain state machine + wetness hysteresis
+    const rainState = this.rainStorm.update(dt, {
+      precipKind: env.precipKind, baseI: env.precipI, wind: env.wind, windDir: env.windDir,
+      thunder: env.thunder, daylight: this.daylight, gustVal: this.gustVal,
+    });
+    env.rainState = rainState;
+    env.wetness = rainState.wetness;
+    env.puddles = rainState.puddles;
+    env.rainHaze = rainState.haze;
+    // Coherent gust coupling: squall surges gently lift world wind so trees/smoke/rain slant agree
+    if (env.precipKind === 'rain' && rainState.windBoost > 0) {
+      env.wind = clamp(env.wind + rainState.windBoost * 0.35, 0, 1.5);
     }
-    this.flash = Math.max(0, this.flash - dt * 3.2); env.flash = this.flash;
+
+    // world-space lightning & delayed thunder (replaces uniform white screen flash)
+    const firedStrike = this.lightning.update(dt, { thunder: env.thunder, intensity: w.intensity });
+    if (firedStrike) this._onLightningStrike(firedStrike);
+    this.boltFx.sync(this.lightning);
+    const lState = this.lightning.state;
+    env.lightning = lState;
+    this.flash = lState.groundFlash;
+    env.flash = this.flash;
+
+    // adaptive quality coupling: slow-frame post step-downs also step down rain/splash particle budgets
+    if (this.post) {
+      const q = this.post.level >= 2 ? 1.0 : this.post.level === 1 ? 0.72 : 0.48;
+      this.fx.setQualityScale(q);
+    }
 
     // earthquake
     if (this.q) {

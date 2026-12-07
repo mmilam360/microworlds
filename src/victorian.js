@@ -46,11 +46,145 @@ export async function preloadVictorian(base = './assets/victorian/') {
 
 const VERT = `varying vec2 vUv; uniform vec2 uScale;
 void main() { vUv = position.xy * uScale * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const PLATE_LIGHT_MAX = 12;
 const FRAG = `precision highp float; varying vec2 vUv;
-uniform sampler2D tDay, tDusk, tNight, tDepth; uniform vec3 uW; uniform float uNear, uFar, uBias; uniform vec3 uTint; uniform float uFog; uniform vec3 uFogCol; uniform float uCool; uniform float uDesat; uniform float uHiRoll;
+uniform sampler2D tDay, tDusk, tNight, tDepth;
+uniform vec3 uW;
+uniform float uNear, uFar, uBias;
+uniform vec3 uTint;
+uniform float uFog;
+uniform vec3 uFogCol;
+uniform float uCool, uDesat, uHiRoll;
+// Stage 6 rain wetness, shallow puddles, aerial rain haze, and world-space lightning plate illumination
+uniform float uWet, uPuddle, uRainI, uRainHaze, uTime, uNight, uDusk;
+uniform vec3 uHazeCol, uSkyReflCol;
+uniform vec4 uBolt; // (screenU, screenV, skyFlash, groundFlash)
+uniform vec3 uPlateLights[${PLATE_LIGHT_MAX}]; // (worldX, worldZ, strength)
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm2(vec2 p) {
+  return vnoise(p) * 0.65 + vnoise(p * 2.17 + vec2(11.3, 7.1)) * 0.35;
+}
+float inBox(vec2 p, float x0, float x1, float z0, float z1, float feather) {
+  float bx = smoothstep(x0 - feather, x0 + feather, p.x) * (1.0 - smoothstep(x1 - feather, x1 + feather, p.x));
+  float bz = smoothstep(z0 - feather, z0 + feather, p.y) * (1.0 - smoothstep(z1 - feather, z1 + feather, p.y));
+  return bx * bz;
+}
+
 void main() {
   vec3 c = texture2D(tDay, vUv).rgb * uW.x + texture2D(tDusk, vUv).rgb * uW.y + texture2D(tNight, vUv).rgb * uW.z;
+  vec4 d = texture2D(tDepth, vUv);
+  float v = d.r + d.g / 255.0;
+  float z = uNear + v * (uFar - uNear) + uBias;
+  float skyMask = smoothstep(192.0, 214.0, z);
+
+  // Reconstruct exact 3D world position from fixed shift-lens PLATE_CAM ([0,17,56] -> [0,3.62,-10], frameW=62.53, frameH=35.17)
+  vec2 pNdc = vUv * 2.0 - 1.0;
+  float wx = (pNdc.x / 2.1109867) * z;
+  float wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
+  float wz = 56.0 - z;
+  vec2 wxz = vec2(wx, wz);
+
+  // Ground mask derived strictly from baked depth.png world height + layout cobblestone slabs
+  // Wide feather (0.58..0.24) eliminates depth.png 16-bit quantization speckling on cobbles while keeping walls/benches/fences masked out
+  float groundMask = smoothstep(0.58, 0.24, wy) * (1.0 - step(175.0, z));
+  float cobbleSlab = 0.0;
+  if (uWet > 0.002 && groundMask > 0.01) {
+    cobbleSlab = max(cobbleSlab, inBox(wxz, -3.7, 3.7, -90.0, 24.0, 0.40));      // main street
+    cobbleSlab = max(cobbleSlab, inBox(wxz, -12.0, 12.0, -15.0, 3.0, 0.45));     // central plaza
+    cobbleSlab = max(cobbleSlab, inBox(wxz, -46.0, 46.0, -37.0, -29.0, 0.50));   // mid cross avenue
+    cobbleSlab = max(cobbleSlab, inBox(wxz, 13.5, 29.5, -22.0, -0.2, 0.50));     // market square
+    cobbleSlab = max(cobbleSlab, inBox(wxz, -30.0, -11.5, -5.6, -2.4, 0.40));    // west lane
+    // Exclude the burning fire ring itself so puddles never sit inside flames
+    float fireExcl = smoothstep(1.5, 2.7, length(wxz - vec2(0.5, -6.0)));
+    float cobbleMask = groundMask * cobbleSlab * fireExcl;
+    float dampPatch = 0.76 + 0.24 * fbm2(wxz * 0.18);
+
+    // Controlled wet darkening: deeper on porous cobbles, gentler dampness on snow/walls/roofs
+    float cobbleWet = cobbleMask * uWet * dampPatch;
+    c *= mix(1.0, 0.65, cobbleWet);
+    c *= mix(1.0, 0.94, (1.0 - cobbleMask) * (1.0 - skyMask) * uWet * 0.60);
+
+    // Soft grazing wet specular sheen on wet cobbles (cool sky bounce by day, warm sheen at dusk/night)
+    float fres = clamp(0.30 + 0.58 * smoothstep(36.0, 96.0, z), 0.25, 0.92);
+    float microSpec = 0.62 + 0.38 * vnoise(wxz * 2.2);
+    float daySheen = (1.0 - uNight * 0.82) * 0.082 * fres * microSpec * cobbleWet;
+    c += uSkyReflCol * daySheen;
+
+    // Shallow puddles in organic low spots on the street, plaza, and market cobbles (soft feathered shore, zero contour ring)
+    float pField = fbm2(wxz * 0.24 + vec2(3.7, -1.9));
+    float gutterBias = 0.09 * exp(-pow((abs(wx) - 2.1) / 1.5, 2.0)) + 0.06 * inBox(wxz, -9.0, 9.0, -13.5, 1.5, 1.8);
+    float pThresh = mix(0.84, 0.42, uPuddle);
+    float puddle = smoothstep(pThresh, pThresh + 0.24, pField + gutterBias) * cobbleMask * smoothstep(0.05, 0.28, uPuddle);
+
+    if (puddle > 0.005) {
+      // Gentle non-negative raindrop shimmer across standing puddle water
+      float shimmer = 0.0;
+      if (uRainI > 0.04) {
+        float n1 = vnoise(wxz * 2.8 + vec2(uTime * 1.4, -uTime * 1.1));
+        float n2 = vnoise(wxz * 4.3 + vec2(-uTime * 1.9, uTime * 1.5));
+        shimmer = max(0.0, (n1 * n2 - 0.22)) * 0.16 * clamp(uRainI, 0.0, 1.0);
+      }
+      // Subtle water reflection of sky color + lightning sky flash (glossy mirror look, never dark blob)
+      vec3 skyMirror = uSkyReflCol * (1.05 + shimmer) + vec3(0.55, 0.68, 0.88) * uBolt.z * 0.60;
+      float reflAmt = clamp(puddle * (0.32 + 0.22 * fres), 0.0, 0.62);
+      c = mix(c * 0.90, skyMirror, reflAmt);
+    }
+
+    // Dusk/night warm lamp & bonfire mirror reflections on wet cobbles & puddles
+    float warmOn = clamp(uDusk * 0.70 + uNight * 1.15, 0.0, 1.25);
+    if (warmOn > 0.02 && cobbleMask > 0.02) {
+      vec3 warmRefl = vec3(0.0);
+      for (int i = 0; i < ${PLATE_LIGHT_MAX}; i++) {
+        vec3 pl = uPlateLights[i];
+        // Reflections stretch vertically toward the camera (+Z) along wet pavement
+        float dx = (wx - pl.x) * 0.62;
+        float dz = (wz - (pl.y + 1.45)) * 0.22;
+        float att = exp(-(dx * dx + dz * dz)) * pl.z;
+        warmRefl += vec3(1.0, 0.73, 0.40) * att;
+      }
+      float reflStrength = cobbleMask * uWet * warmOn * (0.16 + puddle * 0.65);
+      c += warmRefl * reflStrength;
+    }
+  }
+
+  // Standard weather fog + overcast tint
   c = mix(c, uFogCol, uFog) * uTint;
+
+  // True Beer-Lambert depth-based aerial rain haze (thickens toward clock tower, church, and pine hills; 0 on clear days)
+  if (uRainHaze > 0.002) {
+    float hazeDist = max(0.0, z - 44.0);
+    float hazeAmt = (1.0 - exp(-hazeDist * (0.0042 + uRainHaze * 0.0105))) * clamp(uRainHaze * 0.72, 0.0, 0.56);
+    hazeAmt *= mix(1.0, 0.45, skyMask);
+    c = mix(c, uHazeCol, hazeAmt);
+  }
+
+  // World-integrated lightning sky/cloud burst & localized directional ground bounce (NOT a uniform white flash)
+  // Attenuate uniform uTint flash lift softly over foreground so sky/cloud burst leads and full-frame luma stays safely <= +35%
+  if (uBolt.z > 0.003 || uBolt.w > 0.003) {
+    float fgCalm = mix(0.81, 1.0, smoothstep(42.0, 120.0, z));
+    c *= mix(1.0, fgCalm, clamp(uBolt.w * 2.4, 0.0, 0.85));
+    vec2 cloudDelta = vec2((vUv.x - uBolt.x) * 1.55, (vUv.y - uBolt.y) * 2.4);
+    float cloudGlow = exp(-dot(cloudDelta, cloudDelta) * 6.4);
+    float horizonGlow = exp(-pow((vUv.x - uBolt.x) * 1.35, 2.0)) * smoothstep(0.58, 0.94, vUv.y);
+    // Sky clouds illuminate vividly near the strike origin with cool electric blue-white scatter
+    c += vec3(0.58, 0.70, 0.94) * (cloudGlow * 0.62 + horizonGlow * 0.18) * uBolt.z * skyMask;
+    // Soft rim scatter over distant pine hills & clock tower near the strike column
+    float ridgeRim = smoothstep(86.0, 158.0, z) * (1.0 - skyMask) * exp(-pow((vUv.x - uBolt.x) * 1.6, 2.0));
+    c += vec3(0.24, 0.32, 0.48) * ridgeRim * uBolt.z * 0.22;
+  }
+
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // overcast desaturation: mild wintry mute without crushing luminance into gloomy grey
   c = mix(c, vec3(l), uDesat);
@@ -60,9 +194,6 @@ void main() {
   // blue hour: the shadows lean cool (the lamps, windows and fire stay warm because they are bright)
   c *= mix(vec3(1.0), vec3(0.84, 0.94, 1.16), uCool * (1.0 - smoothstep(0.03, 0.35, l)));
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.6 / 255.0);   // dither: no banding in the sky
-  vec4 d = texture2D(tDepth, vUv);
-  float v = d.r + d.g / 255.0;
-  float z = uNear + v * (uFar - uNear) + uBias;
   gl_FragColor = vec4(c, 1.0);
   gl_FragDepth = clamp((1.0 - uNear / z) / (1.0 - uNear / uFar), 0.0, 1.0);
   #include <tonemapping_fragment>
@@ -200,10 +331,14 @@ export function buildVictorian(world) {
   const group = new THREE.Group(), updaters = [];
 
   // ------------------------------------------------------------------ the plate (full-screen quad that also writes depth)
+  const plateLights = Array.from({ length: PLATE_LIGHT_MAX }, () => new THREE.Vector3(0, -999, 0));
   const plateMat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true, transparent: false, fog: false,   // (GL writes depth only while the depth test is ON; AlwaysDepth = always pass, still write)
     uniforms: { tDay: { value: day }, tDusk: { value: dusk }, tNight: { value: night }, tDepth: { value: depth }, uW: { value: new THREE.Vector3(0, 1, 0) }, uScale: { value: new THREE.Vector2(1, 1) },
-      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) } },
+      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
+      uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },
+      uHazeCol: { value: new THREE.Vector3(0.55, 0.60, 0.68) }, uSkyReflCol: { value: new THREE.Vector3(0.45, 0.52, 0.62) },
+      uBolt: { value: new THREE.Vector4(0.5, 0.88, 0, 0) }, uPlateLights: { value: plateLights } },
   });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plateMat); plate.frustumCulled = false; plate.renderOrder = -1000; plate.matrixAutoUpdate = false;
   group.add(plate);
@@ -700,6 +835,49 @@ export function buildVictorian(world) {
   };
   world.onResizeTheme = fitPlate;
 
+  // ------------------------------------------------------------------ rain geometry context: warm lights, eave runoff lines, roof ridges, and covered stall/house shelter zones
+  const sortedLamps = lampList.slice().sort((a, b) => Math.hypot(a.x, a.y - 2) - Math.hypot(b.x, b.y - 2));
+  const rainWarmLights = [{ x: FP.x, y: STREET_Y + 1.1, z: FP.z }];
+  for (const c of sortedLamps.slice(0, 15)) { const p = toEngine(c); rainWarmLights.push({ x: p.x, y: 2.55, z: p.z }); }
+  // Populate plate shader reflection light sources (bonfire + 11 nearest street/plaza lamps)
+  plateLights[0].set(FP.x, FP.z, 1.0);
+  for (let i = 0; i < Math.min(PLATE_LIGHT_MAX - 1, sortedLamps.length); i++) {
+    const p = toEngine(sortedLamps[i]);
+    plateLights[i + 1].set(p.x, p.z, 0.72);
+  }
+  const rectByName = new Map(layout.rects.map((r) => [r.name, r]));
+  const HOUSE_EAVES = [
+    ['sq_w1', 4.65, 6.65], ['sq_e1', 4.55, 6.65], ['sq_w2', 4.35, 5.90], ['sq_e2', 4.10, 5.20],
+    ['sq_w3', 3.95, 5.10], ['sq_e3', 3.85, 4.45], ['ml0', 3.85, 4.70], ['mr0', 4.45, 5.80],
+    ['ml1', 4.25, 5.20], ['mr1', 4.65, 5.80],
+  ];
+  const rainEaveLines = [], rainRidgeLines = [], rainRoofZones = [];
+  for (const [name, eaveY, ridgeY] of HOUSE_EAVES) {
+    const r = rectByName.get(name); if (!r) continue;
+    const x0 = r.x0, x1 = r.x1, z0 = -r.y1, z1 = -r.y0;
+    // Front overhang eave line (slightly forward of wall so drips clear depth.png cleanly)
+    rainEaveLines.push({ x0: x0 + 0.15, x1: x1 - 0.15, z0: z1 + 0.32, z1: z1 + 0.32, y: eaveY });
+    // Street-facing side eave line
+    const sideX = (x0 + x1) < 0 ? x1 + 0.28 : x0 - 0.28;
+    rainEaveLines.push({ x0: sideX, x1: sideX, z0: z0 + 0.2, z1: z1 - 0.2, y: eaveY });
+    if (z1 > -24) rainRidgeLines.push({ x0: x0 + 0.3, x1: x1 - 0.3, z0: (z0 + z1) * 0.5, z1: (z0 + z1) * 0.5, y: ridgeY });
+    rainRoofZones.push({ x0: x0 - 0.1, x1: x1 + 0.1, z0: z0 - 0.1, z1: z1 + 0.1, y: eaveY });
+  }
+  // Market stall canopies: shelter rain underneath + drip off front awning edge
+  for (const r of layout.rects) {
+    if (!r.name.startsWith('stall')) continue;
+    const x0 = r.x0, x1 = r.x1, z0 = -r.y1, z1 = -r.y0;
+    rainRoofZones.push({ x0: x0 - 0.15, x1: x1 + 0.15, z0: z0 - 0.15, z1: z1 + 0.15, y: 2.55 });
+    rainEaveLines.push({ x0: x0 + 0.1, x1: x1 - 0.1, z0: z1 + 0.18, z1: z1 + 0.18, y: 2.42 });
+  }
+  // Live shed front eave
+  rainEaveLines.push({ x0: shedAt.x - 1.3, x1: shedAt.x + 1.3, z0: shedAt.z + 1.45, z1: shedAt.z + 1.45, y: 2.25 });
+  world.fx.setRainContext({ warmLights: rainWarmLights, eaveLines: rainEaveLines, ridgeLines: rainRidgeLines, roofZones: rainRoofZones });
+
+  // Restore saved wetness decayed by elapsed real wall-clock time (never stuck wet across sessions)
+  if (VIC.wet && world.rainStorm) world.rainStorm.decode(VIC.wet, Date.now());
+  let wetSaveT = 0, lastSavedWet = world.rainStorm?.wetness ?? 0;
+
   const update = (dt, env) => {
     for (const u of updaters) u(dt, env);
     setpieces.update(dt, env);
@@ -707,10 +885,49 @@ export function buildVictorian(world) {
     plateMat.uniforms.uHiRoll.value = clamp(w3[1] + w3[2], 0, 1);
     // Single-pass overcast calibration (CSS overcast filter is disabled for plate themes in world.js): muted wintry sky/town, not gloomy grey.
     const wx = world.weather, dark = clamp((wx.clouds || 0) * 0.19 + (wx.intensity || 0) * (wx.precip !== 'none' ? 0.15 : 0), 0, 0.34);
-    const fl = (env.flash || 0) * 0.9; plateMat.uniforms.uTint.value.set(1 - dark + fl, 1 - dark * 0.96 + fl, 1 - dark * 0.74 + fl);
+    const lt = env.lightning;
+    // Cool-tinted bounded ambient lightning lift on walls/ground (stays well below photosensitivity cap while lighting the plate visibly)
+    const gFl = lt ? lt.groundFlash : (env.flash || 0) * 0.35;
+    const sFl = lt ? lt.skyFlash : (env.flash || 0) * 0.65;
+    plateMat.uniforms.uTint.value.set(1 - dark + gFl * 1.44, 1 - dark * 0.96 + gFl * 1.52, 1 - dark * 0.74 + gFl * 1.72);
     plateMat.uniforms.uDesat.value = clamp(dark * 0.75, 0, 0.24);
     plateMat.uniforms.uFog.value = clamp((wx.fog || 0) * 0.55, 0, 0.7);
     const fc = d > 0.5 ? [0.58, 0.63, 0.70] : d > 0.2 ? [0.42, 0.40, 0.54] : [0.12, 0.15, 0.3]; plateMat.uniforms.uFogCol.value.set(fc[0], fc[1], fc[2]);
+
+    // Wetness, shallow puddles, depth rain haze & lightning cloud glow uniforms (all 0 on dry clear days)
+    const wet = env.wetness || 0, pud = env.puddles || 0, rHaze = env.precipKind === 'rain' ? (env.rainHaze || 0) : 0;
+    const pu = plateMat.uniforms;
+    pu.uWet.value = wet;
+    pu.uPuddle.value = pud;
+    pu.uRainI.value = env.precipKind === 'rain' ? (env.rainState?.intensity ?? env.precipI) : 0;
+    pu.uRainHaze.value = rHaze;
+    pu.uTime.value = env.t;
+    pu.uNight.value = w3[2];
+    pu.uDusk.value = w3[1];
+    pu.uBolt.value.set(lt?.skyX ?? 0.5, lt?.skyY ?? 0.88, sFl, gFl);
+    // Rain haze and sky reflection colors follow time of day (day cool mist -> dusk plum-slate -> night deep indigo)
+    const hzDay = [0.60, 0.65, 0.72], hzDusk = [0.36, 0.35, 0.48], hzNight = [0.10, 0.13, 0.24];
+    pu.uHazeCol.value.set(
+      hzDay[0] * w3[0] + hzDusk[0] * w3[1] + hzNight[0] * w3[2],
+      hzDay[1] * w3[0] + hzDusk[1] * w3[1] + hzNight[1] * w3[2],
+      hzDay[2] * w3[0] + hzDusk[2] * w3[1] + hzNight[2] * w3[2]
+    );
+    const rfDay = [0.56, 0.63, 0.74], rfDusk = [0.48, 0.38, 0.52], rfNight = [0.11, 0.16, 0.32];
+    pu.uSkyReflCol.value.set(
+      rfDay[0] * w3[0] + rfDusk[0] * w3[1] + rfNight[0] * w3[2],
+      rfDay[1] * w3[0] + rfDusk[1] * w3[1] + rfNight[1] * w3[2],
+      rfDay[2] * w3[0] + rfDusk[2] * w3[1] + rfNight[2] * w3[2]
+    );
+    plateLights[0].z = fire.lit ? (0.85 + 0.15 * Math.sin(env.t * 11.7)) : 0;
+
+    // Persist wetness lazily when changed significantly so reloads reflect recent rain without excessive writes
+    wetSaveT += dt;
+    if (wetSaveT > 20 && Math.abs(wet - lastSavedWet) > 0.08 && world.rainStorm) {
+      wetSaveT = 0; lastSavedWet = wet;
+      VIC.wet = world.rainStorm.encode(Date.now());
+      dir.dirty = true;
+    }
+
     shed.setPlateAmbient?.(w3[1], w3[2], env.overcast || 0);
     for (const f of folk) f.sm.setPlateAmbient?.(w3[1], w3[2]);
     const n = env.night; for (const l of lampLights) l.intensity = clamp(n * 1.4 + (d > 0.15 && d < 0.55 ? 0.6 : 0), 0, 1.6) * 7;
@@ -755,6 +972,7 @@ export function buildVictorian(world) {
   };
 
   const flushSave = () => {
+    if (world.rainStorm) { VIC.wet = world.rainStorm.encode(Date.now()); dir.dirty = true; }
     projects.flushSave?.();
     trampleSaver.flush();
     dir.save?.();
@@ -770,7 +988,13 @@ export function buildVictorian(world) {
       { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
         enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } }],
     chatLen: [26, 58], pairReach: 26, pathfind: true, trampleAt: (x, z) => trample.at(x, z), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },   // what the sky over the viewer is doing is what falls here: rain is rain, snow is snow
-    splashZones: [{ x0: -3.4, x1: 3.4, z0: -62, z1: 8, y: STREET_Y + 0.02, w: 0.5 }, { x0: -12, x1: 12, z0: -16, z1: 4, y: STREET_Y + 0.02, w: 0.5 }, { x0: -30, x1: 30, z0: -50, z1: 6, y: 0.03, w: 0.3 }],
+    splashZones: [
+      { x0: -3.5, x1: 3.5, z0: -12, z1: 17.0, y: STREET_Y + 0.015, w: 0.65 },      // foreground + near main street cobbles
+      { x0: -3.5, x1: 3.5, z0: -56, z1: -12, y: STREET_Y + 0.015, w: 0.35 },      // mid-to-far street toward church
+      { x0: -11.2, x1: 11.2, z0: -14.5, z1: 2.5, y: STREET_Y + 0.015, w: 0.70 },  // central plaza cobbles
+      { x0: 14.0, x1: 28.5, z0: -20.5, z1: -1.5, y: STREET_Y + 0.015, w: 0.30 },  // market square cobbles (stalls sheltered)
+      { x0: -27.2, x1: -18.0, z0: -16.2, z1: -9.8, y: STREET_Y + 0.015, w: 0.25 },// pond surface ripples
+    ],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
     props: { happenings, fire, home, clock, setpieces, folk, shed, projects, trample, trampleSaver, arcs: ARCSTATE, bowlStack, stepLamp, wildlife, sky, parcels, sleds, meltRateFor, choirAt: townLife.choirAt, houseDoors: doorAt, occupied: () => Array.from(occ) }, events: [], groundY() { return STREET_Y; }, cloudColor: '#f4f7fb', outfits,

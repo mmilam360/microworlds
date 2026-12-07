@@ -10,6 +10,17 @@ const PANEL_HTML = `
     <p id="liveInfo" class="muted">Live weather off.</p>
   </section>
   <section>
+    <h2>Rain &amp; Lightning (dev)</h2>
+    <div class="row"><span class="lab">Regime</span><div class="seg wrap" id="rainSeg"><button data-v="">Auto</button><button data-v="drizzle">Drizzle</button><button data-v="steady">Steady</button><button data-v="downpour">Downpour</button><button data-v="squall">Squall</button><button data-v="lull">Lull</button><button data-v="clearing">Clearing</button></div></div>
+    <div class="grid2">
+      <button data-act="strikeSheet">Sheet flash</button>
+      <button data-act="strikeMid">Mid bolt</button>
+      <button data-act="strikeNear">Near strike</button>
+      <button data-act="dryStreet">Dry street</button>
+    </div>
+    <label class="slide">Wetness<input id="rngWet" type="range" min="0" max="100" value="0"></label>
+  </section>
+  <section>
     <h2>Simulate the room</h2>
     <div class="grid2">
       <button data-act="gustL">Gust from the left <kbd>A</kbd></button>
@@ -48,6 +59,7 @@ export function mountDevPanel(ctx) {
   const info = (t) => { $('#liveInfo').textContent = t; };
   document.querySelectorAll('#timeSeg button').forEach((b) => b.addEventListener('click', () => { world.setTimeMode(b.dataset.v); setSeg('#timeSeg', b.dataset.v); ctx.log('Time', b.textContent); }));
   document.querySelectorAll('#wxSeg button').forEach((b) => b.addEventListener('click', () => { setWeatherMode(b.dataset.v); setSeg('#wxSeg', b.dataset.v); ctx.log('Weather', b.textContent); }));
+  document.querySelectorAll('#rainSeg button').forEach((b) => b.addEventListener('click', () => { const v = b.dataset.v; world.setRainRegime?.(v || null, { lock: !!v }); setSeg('#rainSeg', v); ctx.log('Rain regime', v || 'auto'); }));
   document.querySelectorAll('#audSeg button').forEach((b) => b.addEventListener('click', () => { sensors.setAudienceMode(b.dataset.v); setSeg('#audSeg', b.dataset.v); world.setViewer({ audience: sensors.state.audience }); }));
   const actions = {
     quake: () => world.quake(1), gustL: () => world.gust(1, -1), gustR: () => world.gust(1, 1), gust: () => world.gust(1),
@@ -55,6 +67,10 @@ export function mountDevPanel(ctx) {
     startle: () => world.noise(0.8), cheer: () => world.cheer(),
     event: () => { const e = world.director.pickEvent({ night: world.env.night, daylight: 1 - world.env.night, precip: world.env.precipKind, overcast: world.env.overcast, lively: 0 }); if (e) world.director.trigger(e.id); },
     lights: () => { world.setRoomDark(!world.time.roomDark); ctx.log('Lights', world.time.roomDark ? 'off' : 'on'); },
+    strikeSheet: () => world.triggerLightning?.('sheet'),
+    strikeMid: () => world.triggerLightning?.('mid'),
+    strikeNear: () => world.triggerLightning?.('near'),
+    dryStreet: () => { world.setWetness?.(0); $('#rngWet').value = '0'; },
   };
   document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => actions[b.dataset.act]()));
   const KEYS = { e: 'quake', g: 'gust', a: 'gustL', d: 'gustR', w: 'visitor', x: 'startle', v: 'event', l: 'lights' };
@@ -70,7 +86,8 @@ export function mountDevPanel(ctx) {
   $('#btnMic').addEventListener('click', async () => { await enableMic(); });
   $('#rngMotion').addEventListener('input', (e) => { sensors.settings.motionThreshold = 58 - Number(e.target.value); sensors.applySettings(); });
   $('#rngBlow').addEventListener('input', (e) => { sensors.settings.blowSens = Number(e.target.value) / 100; sensors.applySettings(); });
-  setSeg('#timeSeg', 'auto'); setSeg('#wxSeg', 'clear'); setSeg('#audSeg', 'auto');
+  $('#rngWet').addEventListener('input', (e) => { world.setWetness?.(Number(e.target.value) / 100); });
+  setSeg('#timeSeg', 'auto'); setSeg('#wxSeg', 'clear'); setSeg('#rainSeg', ''); setSeg('#audSeg', 'auto');
 
   const prev = $('#camPreview'), pctx = prev.getContext('2d');
   const drawPreview = () => {

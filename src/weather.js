@@ -1,11 +1,16 @@
-// Weather + ambient particles: rain, snow, splashes, drifting clouds, and a small puff pool
-// used for chimney smoke, quake dust and snow shaken off trees.
+// Weather + ambient particles: depth-layered volumetric rain, instanced ground splashes & crown bursts,
+// house eave drips, snow (Stage 3 soft radial billboards, preserved), drifting clouds, and puff pool.
 import * as THREE from 'three';
 import { rnd, clamp, lerp } from './shapes.js';
 import { makeCloud } from './props.js';
+import { makeRng } from './rainstate.js';
 
-const RAIN_N = 2200, SNOW_N = 1500, SPLASH_N = 70, PUFF_N = 110, CLOUD_N = 6;
-const RAIN_MAX = 9000, SNOW_MAX = 7000;          // capacity: a wide world (vol.density > 1) fills more of it, a small box still draws RAIN_N / SNOW_N
+const SNOW_N = 1500, PUFF_N = 110, CLOUD_N = 6;
+const SNOW_MAX = 7000;
+const RAIN_NEAR_MAX = 420, RAIN_MID_MAX = 2100, RAIN_FAR_MAX = 1700;
+const SPLASH_RING_MAX = 160, SPLASH_CROWN_MAX = 120, EAVE_DRIP_MAX = 128;
+const WARM_LIGHT_MAX = 16;
+
 const _o = new THREE.Object3D();
 const CLOUD_SHADE = new THREE.Color('#cfd9e6'); // cool blue-gray for shaded cloud undersides (day only)
 
@@ -18,6 +23,7 @@ function puffTexture() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); _puffTex = new THREE.CanvasTexture(c); _puffTex.colorSpace = THREE.SRGBColorSpace; return _puffTex;
 }
 
+// ------------------------------------------------------------------ Stage 3 Snow shaders (preserved intact)
 const SNOW_VERT = `
 uniform float uZ0, uZ1, uNearSoft;
 varying vec2 vUv;
@@ -47,15 +53,286 @@ void main() {
   gl_FragColor = vec4(uColor, alpha);
 }`;
 
+// ------------------------------------------------------------------ Depth-layered volumetric rain shaders
+const RAIN_VERT = `
+attribute float aSeed;
+uniform float uSlantX, uFallY, uCamZ;
+uniform float uHaze, uFarFade, uWarmStrength;
+uniform vec4 uCurtain0, uCurtain1;
+uniform vec3 uWarmLights[${WARM_LIGHT_MAX}];
+varying vec2 vUv;
+varying float vWarm;
+varying float vAtten;
+varying float vSeed;
+void main() {
+  vUv = uv;
+  vSeed = aSeed;
+  vec3 worldCenter = vec3(instanceMatrix[3].xyz);
+  float w = length(vec3(instanceMatrix[0].xyz));
+  float l = length(vec3(instanceMatrix[1].xyz));
+
+  // Orient streak along instantaneous velocity in screen XY (fixed camera looks along -Z)
+  vec2 vel = vec2(uSlantX, -max(4.0, uFallY));
+  vec2 dir2 = normalize(vel);
+  vec2 right2 = vec2(-dir2.y, dir2.x);
+  vec3 worldPos = worldCenter + vec3(right2 * (position.x * w) + dir2 * (position.y * l), 0.0);
+
+  // Depth distance from camera for aerial perspective & haze attenuation
+  float dist = max(8.0, uCamZ - worldCenter.z);
+  float depthAtten = exp(-max(0.0, dist - 44.0) * (0.0055 + uHaze * 0.0085) * uFarFade);
+
+  // Sweeping rain curtain boost
+  float c0 = exp(-0.5 * pow((worldCenter.x - uCurtain0.x) * uCurtain0.z, 2.0)) * uCurtain0.w;
+  float c1 = exp(-0.5 * pow((worldCenter.x - uCurtain1.x) * uCurtain1.z, 2.0)) * uCurtain1.w;
+  float curtainMul = 1.0 + (c0 + c1) * 0.85;
+
+  // Gentle vertical top-sky fade so high streaks never read as a clipped flat sheet against the upper border
+  float skySoft = 1.0 - smoothstep(17.5, 28.5, worldCenter.y) * 0.45;
+
+  vAtten = depthAtten * curtainMul * skySoft;
+
+  // Warm lamp / bonfire catch-light (zero extra PointLights)
+  float warm = 0.0;
+  if (uWarmStrength > 0.01) {
+    for (int i = 0; i < ${WARM_LIGHT_MAX}; i++) {
+      vec3 dl = worldCenter - uWarmLights[i];
+      float d2 = dot(dl, dl);
+      warm += exp(-d2 * 0.042);
+    }
+  }
+  vWarm = clamp(warm * uWarmStrength, 0.0, 1.6);
+
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+}`;
+
+const RAIN_FRAG = `
+precision highp float;
+uniform vec3 uColor, uWarmColor;
+uniform float uOpacity, uEdgePow, uFlash;
+varying vec2 vUv;
+varying float vWarm;
+varying float vAtten;
+varying float vSeed;
+void main() {
+  // Transverse soft gaussian-like profile (broader & softer bokeh on near layer, crisp on mid, fine on far)
+  float across = abs(vUv.x - 0.5) * 2.0;
+  if (across >= 1.0) discard;
+  float edge = pow(1.0 - across * across, uEdgePow);
+
+  // Longitudinal motion-blur taper: brighter leading drop head near bottom (vUv.y ~ 0.16), feathered tail toward top (vUv.y -> 1)
+  float head = smoothstep(0.0, 0.13, vUv.y);
+  float tail = pow(1.0 - smoothstep(0.10, 1.0, vUv.y), 1.05);
+  float dropletTip = exp(-pow((vUv.y - 0.15) / 0.12, 2.0)) * 0.42;
+  float along = head * (tail + dropletTip);
+
+  // Subtle per-drop brightness variation so no two streaks look identical
+  float vary = 0.72 + 0.52 * vSeed;
+  float alpha = edge * along * uOpacity * vAtten * vary * (1.0 + vWarm * 1.45 + uFlash * 0.50);
+  if (alpha < 0.006) discard;
+
+  vec3 col = mix(uColor, uWarmColor, clamp(vWarm * 0.82, 0.0, 0.95));
+  col += vec3(0.32, 0.38, 0.50) * uFlash;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+}`;
+
+// ------------------------------------------------------------------ Instanced ground splash ring shader (depth-biased to clear quantized cobble depth.png)
+const SPLASH_RING_VERT = `
+attribute float aProgress;
+attribute float aWarm;
+varying vec2 vUv;
+varying float vProg;
+varying float vWarm;
+void main() {
+  vUv = uv;
+  vProg = aProgress;
+  vWarm = aWarm;
+  vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_Position.z -= 0.00018 * gl_Position.w;
+}`;
+
+const SPLASH_RING_FRAG = `
+precision highp float;
+uniform vec3 uColor, uWarmColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vProg;
+varying float vWarm;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float ringR = mix(0.18, 0.94, vProg);
+  float thick = mix(0.11, 0.055, vProg);
+  float d = abs(r - ringR) / thick;
+  if (d >= 1.6) discard;
+  float ring = exp(-d * d * 2.8);
+  float fade = (1.0 - vProg) * (1.0 - vProg) * smoothstep(0.0, 0.14, vProg);
+  float alpha = ring * fade * uOpacity * (1.0 + vWarm * 0.85);
+  if (alpha < 0.008) discard;
+  vec3 col = mix(uColor, uWarmColor, clamp(vWarm * 0.78, 0.0, 0.90));
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
+}`;
+
+// ------------------------------------------------------------------ Instanced ground crown / spray burst shader (delicate micro-spray fan on street surface)
+const CROWN_VERT = `
+attribute float aProgress;
+attribute float aWarm;
+varying vec2 vUv;
+varying float vProg;
+varying float vWarm;
+void main() {
+  vUv = uv;
+  vProg = aProgress;
+  vWarm = aWarm;
+  vec3 worldCenter = vec3(instanceMatrix[3].xyz);
+  float s = length(vec3(instanceMatrix[0].xyz));
+  // Anchor bottom of plane right on the street surface (position.y in [0, 1])
+  vec3 worldPos = worldCenter + vec3(position.x * s, position.y * s * 0.62, 0.0);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+  gl_Position.z -= 0.00016 * gl_Position.w;
+}`;
+
+const CROWN_FRAG = `
+precision highp float;
+uniform vec3 uColor, uWarmColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vProg;
+varying float vWarm;
+void main() {
+  // Fine feathery upward micro-spray fan (translucent V-plume + pinpoint mist, no cartoon dots)
+  vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
+  float h = max(0.01, p.y);
+  float fanSpread = mix(0.14, 0.82, vProg) * (0.35 + h * 0.95);
+  float rimL = exp(-pow((p.x + fanSpread * 0.72) / 0.16, 2.0));
+  float rimR = exp(-pow((p.x - fanSpread * 0.72) / 0.16, 2.0));
+  float centerPlume = exp(-pow(p.x / (fanSpread * 0.95 + 0.08), 2.0)) * 0.55;
+  float peakY = 4.0 * vProg * (1.0 - vProg) * 0.75 + 0.14;
+  float vert = smoothstep(0.0, 0.10, p.y) * exp(-pow((p.y - peakY * 0.55) / (0.28 + vProg * 0.22), 2.0));
+  float mist = (rimL * 0.65 + rimR * 0.65 + centerPlume) * vert;
+  float fade = sin(clamp(vProg, 0.0, 1.0) * 3.14159) * (1.0 - 0.35 * vProg);
+  float alpha = mist * fade * uOpacity * (1.0 + vWarm * 0.85);
+  if (alpha < 0.01) discard;
+  vec3 col = mix(uColor, uWarmColor, clamp(vWarm * 0.78, 0.0, 0.92));
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.62));
+}`;
+
+// ------------------------------------------------------------------ Instanced eave drip / gutter runoff shader
+const DRIP_VERT = `
+attribute float aAlpha;
+varying vec2 vUv;
+varying float vAlpha;
+void main() {
+  vUv = uv;
+  vAlpha = aAlpha;
+  vec3 worldCenter = vec3(instanceMatrix[3].xyz);
+  float w = length(vec3(instanceMatrix[0].xyz));
+  float h = length(vec3(instanceMatrix[1].xyz));
+  vec3 worldPos = worldCenter + vec3(position.x * w, position.y * h, 0.0);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+}`;
+
+const DRIP_FRAG = `
+precision highp float;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vAlpha;
+void main() {
+  float across = abs(vUv.x - 0.5) * 2.0;
+  if (across >= 1.0) discard;
+  // Teardrop profile: fuller glistening head at bottom (vUv.y ~ 0.18), thin stretched tail above
+  float widthAtY = mix(0.95, 0.32, smoothstep(0.15, 0.95, vUv.y));
+  float normX = across / max(0.15, widthAtY);
+  if (normX >= 1.0) discard;
+  float body = (1.0 - normX * normX) * smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+  float glint = exp(-pow((vUv.y - 0.22) / 0.14, 2.0)) * (1.0 - normX * normX) * 0.55;
+  float alpha = (body + glint) * vAlpha * uOpacity;
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(uColor + vec3(0.22) * glint, clamp(alpha, 0.0, 0.82));
+}`;
+
+function setQuickMatrix(arr, idx, x, y, z, sx, sy, sz = 1) {
+  const b = idx * 16;
+  arr[b] = sx; arr[b + 1] = 0;  arr[b + 2] = 0;  arr[b + 3] = 0;
+  arr[b + 4] = 0;  arr[b + 5] = sy; arr[b + 6] = 0;  arr[b + 7] = 0;
+  arr[b + 8] = 0;  arr[b + 9] = 0;  arr[b + 10] = sz; arr[b + 11] = 0;
+  arr[b + 12] = x; arr[b + 13] = y; arr[b + 14] = z; arr[b + 15] = 1;
+}
+
+function setFlatRingMatrix(arr, idx, x, y, z, scale) {
+  // Rotation -PI/2 around X combined with uniform scale on XZ
+  const b = idx * 16;
+  arr[b] = scale; arr[b + 1] = 0; arr[b + 2] = 0;      arr[b + 3] = 0;
+  arr[b + 4] = 0;     arr[b + 5] = 0; arr[b + 6] = -scale; arr[b + 7] = 0;
+  arr[b + 8] = 0;     arr[b + 9] = 1; arr[b + 10] = 0;     arr[b + 11] = 0;
+  arr[b + 12] = x;    arr[b + 13] = y; arr[b + 14] = z;    arr[b + 15] = 1;
+}
+
 export class WeatherFX {
   constructor(parent) {
     this.group = new THREE.Group(); parent.add(this.group);
-    // rain streaks
-    this.rainMat = new THREE.MeshBasicMaterial({ color: '#d4e8ff', transparent: true, opacity: 0.5, depthWrite: false });
-    this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.8, 0.02), this.rainMat, RAIN_MAX);
-    this.rain.frustumCulled = false; this.group.add(this.rain);
-    this.rainP = Array.from({ length: RAIN_N }, () => ({ x: rnd(-14, 14), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(12, 18), len: rnd(0.55, 1.5) }));
-    // snow: camera-facing soft radial billboards (2 tris/flake, feathered edge & depth-attenuated translucency)
+    this._rng = Math.random;
+    this.qualityScale = 1.0;
+
+    // Shared warm light array for shader catch-lights (bonfire + nearest street lamps, zero new PointLights)
+    this._warmLights = Array.from({ length: WARM_LIGHT_MAX }, () => new THREE.Vector3(0, -999, 0));
+    this._warmLightCount = 0;
+    this._roofZones = [];
+    this._eaveLines = [];
+    this._ridgeLines = [];
+
+    // ------------------------------------------------------------------ 3 depth-layered rain meshes
+    const mkRainLayer = (maxN, { edgePow, farFade, renderOrder }) => {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      const seeds = new Float32Array(maxN);
+      for (let i = 0; i < maxN; i++) seeds[i] = Math.random();
+      geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: RAIN_VERT,
+        fragmentShader: RAIN_FRAG,
+        transparent: true,
+        depthTest: true,   // occluded cleanly by baked plate depth.png
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+        uniforms: {
+          uColor: { value: new THREE.Color('#c8daf0') },
+          uWarmColor: { value: new THREE.Color('#ffd394') },
+          uOpacity: { value: 0.35 },
+          uEdgePow: { value: edgePow },
+          uSlantX: { value: 0 },
+          uFallY: { value: 18 },
+          uCamZ: { value: 56 },
+          uHaze: { value: 0.3 },
+          uFarFade: { value: farFade },
+          uWarmStrength: { value: 0 },
+          uFlash: { value: 0 },
+          uCurtain0: { value: new THREE.Vector4(0, 0, 0.1, 0) },
+          uCurtain1: { value: new THREE.Vector4(0, 0, 0.1, 0) },
+          uWarmLights: { value: this._warmLights },
+        },
+      });
+      const mesh = new THREE.InstancedMesh(geo, mat, maxN);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.count = 0;
+      mesh.renderOrder = renderOrder;
+      this.group.add(mesh);
+      return { mesh, mat, maxN, particles: [] };
+    };
+
+    // Far -> Mid -> Near renderOrder so front drops composite naturally over distant ones
+    this._rainFar  = mkRainLayer(RAIN_FAR_MAX,  { edgePow: 1.95, farFade: 1.30, renderOrder: 6 });
+    this._rainMid  = mkRainLayer(RAIN_MID_MAX,  { edgePow: 1.40, farFade: 0.85, renderOrder: 8 });
+    this._rainNear = mkRainLayer(RAIN_NEAR_MAX, { edgePow: 2.35, farFade: 0.25, renderOrder: 10 });
+
+    // Preserve w.fx.rain / w.fx.rainMat alias pointing to the Mid layer (qa/weather-live.mjs checks w.fx.rain.visible & count)
+    this.rain = this._rainMid.mesh;
+    this.rainMat = this._rainMid.mat;
+    this.rainNear = this._rainNear.mesh;
+    this.rainFar = this._rainFar.mesh;
+
+    // ------------------------------------------------------------------ snow (Stage 3 soft radial billboards, UNTOUCHED)
     this.snowMat = new THREE.ShaderMaterial({
       vertexShader: SNOW_VERT, fragmentShader: SNOW_FRAG, transparent: true, depthWrite: false,
       uniforms: {
@@ -68,18 +345,75 @@ export class WeatherFX {
     this.snow = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.15, 0.15), this.snowMat, SNOW_MAX);
     this.snow.frustumCulled = false; this.group.add(this.snow);
     this.snowP = Array.from({ length: SNOW_N }, () => ({ x: rnd(-8.5, 8.5), y: rnd(0, 10), z: rnd(-8.5, 8.5), v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) }));
-    // splashes
-    this.splashes = Array.from({ length: SPLASH_N }, () => {
-      const m = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.14, 20), new THREE.MeshBasicMaterial({ color: '#f2f8ff', transparent: true, opacity: 0, depthWrite: false }));
-      m.rotation.x = -Math.PI / 2; m.visible = false; this.group.add(m); return { m, t: 1, life: 0.5 };
+
+    // ------------------------------------------------------------------ instanced ground splash rings (1 draw call)
+    const ringGeo = new THREE.PlaneGeometry(1, 1);
+    this._ringProg = new Float32Array(SPLASH_RING_MAX);
+    this._ringWarm = new Float32Array(SPLASH_RING_MAX);
+    ringGeo.setAttribute('aProgress', new THREE.InstancedBufferAttribute(this._ringProg, 1));
+    ringGeo.setAttribute('aWarm', new THREE.InstancedBufferAttribute(this._ringWarm, 1));
+    this.splashRingMat = new THREE.ShaderMaterial({
+      vertexShader: SPLASH_RING_VERT, fragmentShader: SPLASH_RING_FRAG,
+      transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      uniforms: {
+        uColor: { value: new THREE.Color('#e4f0ff') },
+        uWarmColor: { value: new THREE.Color('#ffd08a') },
+        uOpacity: { value: 0.72 },
+      },
     });
+    this.splashRings = new THREE.InstancedMesh(ringGeo, this.splashRingMat, SPLASH_RING_MAX);
+    this.splashRings.frustumCulled = false; this.splashRings.visible = false; this.splashRings.count = 0; this.splashRings.renderOrder = -20;
+    this.group.add(this.splashRings);
+    this._ringPool = Array.from({ length: SPLASH_RING_MAX }, () => ({ active: false, x: 0, y: 0.06, z: 0, t: 1, life: 0.45, maxR: 0.35, warm: 0 }));
+
+    // ------------------------------------------------------------------ instanced ground crown / spray bursts (1 draw call)
+    const crownGeo = new THREE.PlaneGeometry(1, 1);
+    crownGeo.translate(0, 0.5, 0); // anchor bottom edge at y = 0 (exact street surface)
+    this._crownProg = new Float32Array(SPLASH_CROWN_MAX);
+    this._crownWarm = new Float32Array(SPLASH_CROWN_MAX);
+    crownGeo.setAttribute('aProgress', new THREE.InstancedBufferAttribute(this._crownProg, 1));
+    crownGeo.setAttribute('aWarm', new THREE.InstancedBufferAttribute(this._crownWarm, 1));
+    this.splashCrownMat = new THREE.ShaderMaterial({
+      vertexShader: CROWN_VERT, fragmentShader: CROWN_FRAG,
+      transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      uniforms: {
+        uColor: { value: new THREE.Color('#e8f3ff') },
+        uWarmColor: { value: new THREE.Color('#ffd394') },
+        uOpacity: { value: 0.78 },
+      },
+    });
+    this.splashCrowns = new THREE.InstancedMesh(crownGeo, this.splashCrownMat, SPLASH_CROWN_MAX);
+    this.splashCrowns.frustumCulled = false; this.splashCrowns.visible = false; this.splashCrowns.count = 0; this.splashCrowns.renderOrder = -18;
+    this.group.add(this.splashCrowns);
+    this._crownPool = Array.from({ length: SPLASH_CROWN_MAX }, () => ({ active: false, x: 0, y: 0.055, z: 0, t: 1, life: 0.24, size: 0.24, warm: 0 }));
     this.splashAcc = 0;
-    // puffs
+
+    // ------------------------------------------------------------------ instanced house eave drips / gutter runoff (1 draw call)
+    const dripGeo = new THREE.PlaneGeometry(1, 1);
+    this._dripAlpha = new Float32Array(EAVE_DRIP_MAX);
+    dripGeo.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(this._dripAlpha, 1));
+    this.eaveDripMat = new THREE.ShaderMaterial({
+      vertexShader: DRIP_VERT, fragmentShader: DRIP_FRAG,
+      transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      uniforms: {
+        uColor: { value: new THREE.Color('#d8e8fa') },
+        uOpacity: { value: 0.56 },
+      },
+    });
+    this.eaveDrips = new THREE.InstancedMesh(dripGeo, this.eaveDripMat, EAVE_DRIP_MAX);
+    this.eaveDrips.frustumCulled = false; this.eaveDrips.visible = false; this.eaveDrips.count = 0; this.eaveDrips.renderOrder = 7;
+    this.group.add(this.eaveDrips);
+    this._dripPool = Array.from({ length: EAVE_DRIP_MAX }, () => ({ active: false, x: 0, y: 0, z: 0, vy: 0, w: 0.05, h: 0.28, alpha: 0 }));
+    this._dripAcc = 0;
+    this._ridgeMistAcc = 0;
+
+    // ------------------------------------------------------------------ puffs (smoke, embers, dust, snowballs, ridge mist)
     this.puffs = Array.from({ length: PUFF_N }, () => {
       const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), color: '#fff', transparent: true, opacity: 0, depthWrite: false }));
       m.visible = false; this.group.add(m); return { m, life: 0, age: 0 };
     });
-    // clouds
+
+    // ------------------------------------------------------------------ clouds
     this.clouds = [];
     for (let i = 0; i < CLOUD_N; i++) {
       const c = makeCloud(rnd(0.75, 1.15));
@@ -88,16 +422,67 @@ export class WeatherFX {
     }
     this.cloudColor = new THREE.Color('#fffdf8'); this._tmp = new THREE.Color();
     this.cloudsOn = true; this.vol = { x0: -7.5, x1: 7.5, z0: -7.5, z1: 7.5, top: 10 };
+    this._initRainParticles();
+  }
+
+  _rr(a, b) { return a + this._rng() * (b - a); }
+
+  setSeed(seed) {
+    this._rng = makeRng(seed);
+    this._initRainParticles();
+  }
+
+  setQualityScale(s) {
+    this.qualityScale = clamp(Number(s) || 1, 0.35, 1.0);
+  }
+
+  /** Register town geometry cues from Victorian theme: warm lights, eave lines, roof ridges, and covered stall/roof zones. */
+  setRainContext({ warmLights = [], eaveLines = [], ridgeLines = [], roofZones = [] } = {}) {
+    this._warmLightCount = Math.min(WARM_LIGHT_MAX, warmLights.length);
+    for (let i = 0; i < WARM_LIGHT_MAX; i++) {
+      if (i < this._warmLightCount) {
+        const l = warmLights[i];
+        this._warmLights[i].set(l.x, l.y, l.z);
+      } else {
+        this._warmLights[i].set(0, -999, 0);
+      }
+    }
+    this._eaveLines = eaveLines;
+    this._ridgeLines = ridgeLines;
+    this._roofZones = roofZones;
+  }
+
+  _initRainParticles() {
+    const V = this.vol;
+    // Near band: in front of plaza & foreground street (+4 .. +28), narrower X span matching camera frustum
+    const fill = (layer, n, x0, x1, z0, z1, yTop, v0, v1, w0, w1, l0, l1) => {
+      layer.particles = Array.from({ length: n }, () => ({
+        x: this._rr(x0, x1), y: this._rr(0.1, yTop), z: this._rr(z0, z1),
+        v: this._rr(v0, v1), w: this._rr(w0, w1), len: this._rr(l0, l1),
+      }));
+      layer.bounds = { x0, x1, z0, z1, yTop };
+    };
+    const isWide = (V.x1 - V.x0) > 30;
+    if (isWide) {
+      // Victorian town world-space depth bands (camera at z = +56)
+      // World widths account for perspective so far streaks stay >= 1.2px wide (no sub-pixel raster dropout) while edgePow + farFade keep them fine & misty
+      fill(this._rainNear, RAIN_NEAR_MAX, -26, 26,  4,  28, 22, 21.0, 28.0, 0.075, 0.125, 1.65, 2.75);
+      fill(this._rainMid,  RAIN_MID_MAX,  -38, 38, -46,  6, 27, 15.5, 21.5, 0.052, 0.078, 1.15, 2.15);
+      fill(this._rainFar,  RAIN_FAR_MAX,  -56, 56, -112, -44, 34, 12.0, 17.0, 0.105, 0.155, 1.15, 2.00);
+    } else {
+      fill(this._rainNear, Math.min(140, RAIN_NEAR_MAX), V.x0, V.x1, 1.5, V.z1 + 2, V.top, 16, 22, 0.05, 0.08, 0.9, 1.5);
+      fill(this._rainMid,  Math.min(700, RAIN_MID_MAX),  V.x0, V.x1, V.z0, 2.5, V.top, 12, 18, 0.025, 0.04, 0.6, 1.2);
+      fill(this._rainFar,  Math.min(400, RAIN_FAR_MAX),  V.x0, V.x1, V.z0 - 6, V.z0, V.top + 3, 10, 14, 0.02, 0.035, 0.5, 1.0);
+    }
   }
 
   /** Where precipitation lives (a deep shadow box needs a different volume than a floating slab). */
   setVolume(v) {
     this.vol = { x0: -7.5, x1: 7.5, z0: -7.5, z1: 7.5, top: 10, ...(v || {}) };
     const V = this.vol, k = V.density ?? 1;
-    while (this.rainP.length < Math.min(RAIN_MAX, RAIN_N * k)) this.rainP.push({ x: 0, y: 0, z: 0, v: rnd(12, 18), len: rnd(0.55, 1.5) });      // a wide world grows the pool; the small box keeps its own size
     while (this.snowP.length < Math.min(SNOW_MAX, SNOW_N * k)) this.snowP.push({ x: 0, y: 0, z: 0, v: rnd(0.9, 1.9), ph: rnd(0, 6), s: rnd(0.6, 1.7) });
-    for (const p of this.rainP) { p.x = rnd(V.x0, V.x1); p.z = rnd(V.z0, V.z1); p.y = rnd(0, V.top); }
     for (const p of this.snowP) { p.x = rnd(V.x0, V.x1); p.z = rnd(V.z0, V.z1); p.y = rnd(0, V.top); }
+    this._initRainParticles();
   }
 
   puff(x, y, z, o = {}) {
@@ -106,24 +491,133 @@ export class WeatherFX {
     p.m.position.set(x, y, z); p.m.scale.setScalar(p.o.size * 2); p.m.material.color.set(p.o.color); p.m.material.opacity = p.o.opacity; p.m.visible = true;
   }
 
-  /** env: { dt, wind, precipKind, precipI, clouds, bounds } */
+  _inRoofShelter(x, y, z) {
+    const zones = this._roofZones;
+    for (let i = 0; i < zones.length; i++) {
+      const r = zones[i];
+      if (y < r.y && x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
+    }
+    return false;
+  }
+
+  _warmAt(x, y, z, strength) {
+    if (strength <= 0.01) return 0;
+    let sum = 0;
+    for (let i = 0; i < this._warmLightCount; i++) {
+      const l = this._warmLights[i];
+      const dx = x - l.x, dy = y - l.y, dz = z - l.z;
+      sum += Math.exp(-(dx * dx + dy * dy + dz * dz) * 0.055);
+    }
+    return clamp(sum * strength, 0, 1.2);
+  }
+
+  /** Step one rain depth layer and upload matrices. */
+  _updateRainLayer(layer, dt, count, slantX, dropMix, cfg) {
+    const { mesh, mat, particles, bounds } = layer;
+    mesh.visible = count > 0;
+    mesh.count = count;
+    if (!mesh.visible) return;
+
+    const u = mat.uniforms;
+    u.uColor.value.copy(cfg.color);
+    u.uOpacity.value = cfg.opacity;
+    u.uSlantX.value = slantX * cfg.slantMul;
+    u.uFallY.value = cfg.avgFall;
+    u.uHaze.value = cfg.haze;
+    u.uWarmStrength.value = cfg.warmStrength;
+    u.uFlash.value = cfg.flash;
+    u.uCurtain0.value.copy(cfg.c0);
+    u.uCurtain1.value.copy(cfg.c1);
+
+    const arr = mesh.instanceMatrix.array;
+    const x0 = bounds.x0, x1 = bounds.x1, z0 = bounds.z0, z1 = bounds.z1, yTop = bounds.yTop;
+    const spanX = x1 - x0;
+    const checkRoof = cfg.checkRoof && this._roofZones.length > 0;
+    const wMul = cfg.wMul * (0.76 + 0.28 * dropMix);
+    const lMul = cfg.lMul * (0.78 + 0.26 * dropMix);
+    const wx = slantX * cfg.slantMul;
+
+    for (let i = 0; i < count; i++) {
+      const p = particles[i];
+      p.y -= p.v * cfg.speedMul * dt;
+      p.x += wx * dt;
+      if (p.y < 0.08 || (checkRoof && this._inRoofShelter(p.x, p.y, p.z))) {
+        p.y = this._rr(yTop * 0.72, yTop * 1.06);
+        p.x = this._rr(x0, x1);
+        p.z = this._rr(z0, z1);
+      }
+      if (p.x > x1) p.x -= spanX;
+      else if (p.x < x0) p.x += spanX;
+
+      setQuickMatrix(arr, i, p.x, p.y, p.z, p.w * wMul, p.len * lMul, 1);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** env: { dt, wind, precipKind, precipI, clouds, bounds, rainState, wetness, flash } */
   update(dt, env) {
     const dir = env.windDir ?? 1, wind = env.wind, wx = wind * 4.5 * dir;
-    // rain
-    const rainOn = env.precipKind === 'rain' ? env.precipI : 0;
-    const dens = this.vol.density ?? 1;                                                  // a wide world needs more drops (and fatter ones) to read at the same strength
-    this.rain.visible = rainOn > 0.02; this.rain.count = Math.floor(Math.min(RAIN_MAX, RAIN_N * dens) * Math.min(1, rainOn * 1.05));
-    this.rainMat.opacity = (0.3 + rainOn * 0.28) * (1 - env.night * 0.5); this.rainMat.color.set('#d4e8ff').lerp(this._tmp.set('#7f95bd'), env.night * 0.8);
-    if (this.rain.visible) {
-      for (let i = 0; i < this.rain.count; i++) {
-        const p = this.rainP[i]; p.y -= p.v * dt; p.x += wx * dt;
-        if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
-        if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, -Math.atan2(wx, p.v)); _o.scale.set(this.vol.rainW ?? 1, p.len * (this.vol.rainL ?? 1), this.vol.rainW ?? 1); _o.updateMatrix(); this.rain.setMatrixAt(i, _o.matrix);
-      }
-      this.rain.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
+    const rs = env.rainState || null;
+    const baseRainOn = env.precipKind === 'rain' ? env.precipI : 0;
+    const rainEff = rs && env.precipKind === 'rain' ? rs.intensity : baseRainOn;
+    const rainDens = rs && env.precipKind === 'rain' ? rs.density : baseRainOn;
+    const slantX = rs ? rs.slant : wx;
+    const dropMix = rs ? rs.dropSize : 1.0;
+    const haze = rs ? rs.haze : clamp(baseRainOn * 0.5, 0, 1);
+    const wetness = env.wetness ?? rs?.wetness ?? 0;
+    const night = clamp(env.night ?? 0, 0, 1);
+    const duskGlow = clamp(night * 0.95 + (night > 0.15 && night < 0.85 ? 0.45 : 0), 0, 1);
+    const flash = clamp(env.flash ?? 0, 0, 1);
+    const qScale = this.qualityScale;
+
+    // Pack sweeping rain curtains into vec4(cx, cz, invWidth, active)
+    const c0 = this._c0 || (this._c0 = new THREE.Vector4(0, 0, 0.1, 0));
+    const c1 = this._c1 || (this._c1 = new THREE.Vector4(0, 0, 0.1, 0));
+    if (rs?.curtains?.length >= 2) {
+      const a = rs.curtains[0], b = rs.curtains[1];
+      c0.set(a.x, a.z, 1 / Math.max(1, a.width), a.active);
+      c1.set(b.x, b.z, 1 / Math.max(1, b.width), b.active);
+    } else {
+      c0.set(0, 0, 0.1, 0); c1.set(0, 0, 0.1, 0);
     }
-    // snow
+
+    // ------------------------------------------------------------------ Depth-layered rain update
+    const raining = baseRainOn > 0.02 && rainEff > 0.02;
+    const rColDay = this._rColDay || (this._rColDay = new THREE.Color('#d2e0f0'));
+    const rColDusk = this._rColDusk || (this._rColDusk = new THREE.Color('#95a7c8'));
+    const rColNight = this._rColNight || (this._rColNight = new THREE.Color('#5a6d94'));
+    const baseCol = this._tmp.copy(rColDay);
+    if (night < 0.5) baseCol.lerp(rColDusk, night * 2);
+    else baseCol.copy(rColDusk).lerp(rColNight, (night - 0.5) * 2);
+
+    const nNear = raining ? Math.floor(clamp(rainDens * 0.82, 0.14, 1.0) * RAIN_NEAR_MAX * 0.85 * qScale) : 0;
+    const nMid  = raining ? Math.floor(clamp(rainDens * 0.90, 0.18, 1.0) * RAIN_MID_MAX * 0.92 * qScale) : 0;
+    const nFar  = raining ? Math.floor(clamp(rainDens * 0.95, 0.22, 1.0) * RAIN_FAR_MAX * 0.90 * qScale) : 0;
+
+    const nightOp = 1 - night * 0.28;
+    const speedMul = 0.84 + clamp(rainEff, 0, 1.3) * 0.28;
+
+    this._updateRainLayer(this._rainNear, dt, nNear, slantX, dropMix, {
+      color: baseCol,
+      opacity: clamp(0.24 + rainEff * 0.24, 0.20, 0.48) * nightOp,
+      slantMul: 1.08, avgFall: 24 * speedMul, speedMul,
+      wMul: 1.0, lMul: 1.0, haze, warmStrength: duskGlow * 1.05, flash: flash * 0.65, c0, c1, checkRoof: false,
+    });
+    this._updateRainLayer(this._rainMid, dt, nMid, slantX, dropMix, {
+      color: baseCol,
+      opacity: clamp(0.32 + rainEff * 0.30, 0.28, 0.64) * nightOp,
+      slantMul: 1.0, avgFall: 18.5 * speedMul, speedMul,
+      wMul: 1.0, lMul: 1.0, haze, warmStrength: duskGlow * 1.40, flash: flash * 0.80, c0, c1, checkRoof: true,
+    });
+    this._updateRainLayer(this._rainFar, dt, nFar, slantX, dropMix, {
+      color: baseCol,
+      opacity: clamp(0.16 + rainEff * 0.18, 0.14, 0.34) * (1 - night * 0.36),
+      slantMul: 0.92, avgFall: 14.5 * speedMul, speedMul,
+      wMul: 0.92, lMul: 0.92, haze, warmStrength: duskGlow * 0.55, flash: flash * 1.00, c0, c1, checkRoof: false,
+    });
+
+    // ------------------------------------------------------------------ snow (Stage 3, preserved verbatim)
+    const dens = this.vol.density ?? 1;
     const snowOn = env.precipKind === 'snow' ? env.precipI : 0;
     this.snow.visible = snowOn > 0.02; this.snow.count = Math.floor(Math.min(SNOW_MAX, SNOW_N * dens) * Math.min(1, snowOn * 1.1));
     if (this.snow.visible) {
@@ -145,24 +639,171 @@ export class WeatherFX {
       }
       this.snow.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
     }
-    // rain splashes on the ground
-    if (rainOn > 0.05) {
-      this.splashAcc += dt * rainOn * 70;
-      while (this.splashAcc >= 1) {
+
+    // ------------------------------------------------------------------ ground splash rings + crown/spray bursts (instanced)
+    const zs = env.splashZones;
+    if (raining && rainEff > 0.05) {
+      // Spawn rate scales smoothly with instantaneous rain intensity & qualityScale
+      this.splashAcc += dt * (28 + rainEff * 165) * qScale;
+      const totalW = zs && zs.length ? zs.reduce((a, z) => a + z.w, 0) : 1;
+      let tries = 0;
+      while (this.splashAcc >= 1 && tries++ < 18) {
         this.splashAcc--;
-        const s = this.splashes.find((q) => q.t >= 1); if (!s) break;
-        s.t = 0; s.life = rnd(0.35, 0.6); s.m.visible = true;
-        const zs = env.splashZones;
-        if (zs && zs.length) { let r = Math.random() * zs.reduce((a, z) => a + z.w, 0), z = zs[0]; for (const q of zs) { r -= q.w; if (r <= 0) { z = q; break; } } s.m.position.set(rnd(z.x0, z.x1), z.y, rnd(z.z0, z.z1)); }
-        else s.m.position.set(rnd(-5.6, 5.6), 0.045, rnd(-5.6, 5.6));
+        const ring = this._ringPool.find((q) => !q.active);
+        if (!ring) break;
+        let sx, sy, sz;
+        if (zs && zs.length) {
+          let r = this._rng() * totalW, zone = zs[0];
+          for (const q of zs) { r -= q.w; if (r <= 0) { zone = q; break; } }
+          sx = this._rr(zone.x0, zone.x1); sy = zone.y; sz = this._rr(zone.z0, zone.z1);
+        } else {
+          sx = this._rr(-5.6, 5.6); sy = 0.065; sz = this._rr(-5.6, 5.6);
+        }
+        // Never spawn ground splashes inside solid buildings or under covered market stall roofs
+        if (this._inRoofShelter(sx, 0.5, sz)) continue;
+        // Depth-aware scale: delicate ripples sized naturally to cobblestone scale
+        const dist = clamp(56 - sz, 34, 120);
+        const depthScale = lerp(0.32, 0.18, clamp((dist - 38) / 72, 0, 1));
+        const warm = this._warmAt(sx, sy + 0.2, sz, duskGlow);
+
+        ring.active = true; ring.x = sx; ring.y = sy; ring.z = sz;
+        ring.t = 0; ring.life = this._rr(0.28, 0.48);
+        ring.maxR = depthScale * this._rr(0.75, 1.25) * (0.85 + dropMix * 0.2);
+        ring.warm = warm;
+
+        // Pair ~70% of impacts with a fine upward spray mist crown on the street surface
+        if (this._rng() < 0.72) {
+          const crown = this._crownPool.find((q) => !q.active);
+          if (crown) {
+            crown.active = true; crown.x = sx; crown.y = sy - 0.01; crown.z = sz;
+            crown.t = 0; crown.life = this._rr(0.16, 0.26);
+            crown.size = depthScale * this._rr(0.75, 1.15) * (0.85 + rainEff * 0.25);
+            crown.warm = warm;
+          }
+        }
       }
+      if (this.splashAcc > 8) this.splashAcc = 0;
     }
-    for (const s of this.splashes) {
-      if (s.t >= 1) { s.m.visible = false; continue; }
-      s.t += dt / s.life; const u = Math.min(1, s.t);
-      s.m.scale.setScalar(0.6 + u * 3.4); s.m.material.opacity = (1 - u) * 0.85;
+
+    // Upload active splash rings
+    let rCount = 0;
+    const rArr = this.splashRings.instanceMatrix.array;
+    for (let i = 0; i < this._ringPool.length; i++) {
+      const s = this._ringPool[i];
+      if (!s.active) continue;
+      s.t += dt / s.life;
+      if (s.t >= 1) { s.active = false; continue; }
+      setFlatRingMatrix(rArr, rCount, s.x, s.y, s.z, s.maxR * 2.0);
+      this._ringProg[rCount] = s.t;
+      this._ringWarm[rCount] = s.warm;
+      rCount++;
     }
-    // puffs
+    this.splashRings.count = rCount;
+    this.splashRings.visible = rCount > 0;
+    if (rCount > 0) {
+      this.splashRings.instanceMatrix.needsUpdate = true;
+      this.splashRings.geometry.attributes.aProgress.needsUpdate = true;
+      this.splashRings.geometry.attributes.aWarm.needsUpdate = true;
+      this.splashRingMat.uniforms.uColor.value.copy(baseCol).lerp(this._rColDay, 0.35);
+      this.splashRingMat.uniforms.uOpacity.value = clamp(0.38 + rainEff * 0.20, 0.30, 0.58) * (1 - night * 0.22);
+    }
+
+    // Upload active splash crowns
+    let cCount = 0;
+    const cArr = this.splashCrowns.instanceMatrix.array;
+    for (let i = 0; i < this._crownPool.length; i++) {
+      const s = this._crownPool[i];
+      if (!s.active) continue;
+      s.t += dt / s.life;
+      if (s.t >= 1) { s.active = false; continue; }
+      setQuickMatrix(cArr, cCount, s.x, s.y, s.z, s.size, s.size, 1);
+      this._crownProg[cCount] = s.t;
+      this._crownWarm[cCount] = s.warm;
+      cCount++;
+    }
+    this.splashCrowns.count = cCount;
+    this.splashCrowns.visible = cCount > 0;
+    if (cCount > 0) {
+      this.splashCrowns.instanceMatrix.needsUpdate = true;
+      this.splashCrowns.geometry.attributes.aProgress.needsUpdate = true;
+      this.splashCrowns.geometry.attributes.aWarm.needsUpdate = true;
+      this.splashCrownMat.uniforms.uColor.value.copy(baseCol).lerp(this._rColDay, 0.42);
+      this.splashCrownMat.uniforms.uOpacity.value = clamp(0.42 + rainEff * 0.22, 0.34, 0.64) * (1 - night * 0.22);
+    }
+
+    // ------------------------------------------------------------------ house eave drips / gutter runoff + roof ridge mist
+    const runoffI = Math.max(rainEff, wetness > 0.16 ? (wetness - 0.16) * 0.45 : 0);
+    if (runoffI > 0.04 && this._eaveLines.length > 0) {
+      this._dripAcc += dt * (18 + runoffI * 90) * qScale;
+      let tries = 0;
+      while (this._dripAcc >= 1 && tries++ < 10) {
+        this._dripAcc--;
+        const d = this._dripPool.find((q) => !q.active);
+        if (!d) break;
+        const e = this._eaveLines[(this._rng() * this._eaveLines.length) | 0];
+        const u = this._rng();
+        d.active = true;
+        d.x = lerp(e.x0, e.x1, u);
+        d.z = lerp(e.z0, e.z1, u);
+        d.y = e.y;
+        d.vy = this._rr(0.4, 1.4);
+        d.w = this._rr(0.055, 0.095);
+        d.h = this._rr(0.24, 0.50);
+        d.alpha = this._rr(0.55, 1.0);
+      }
+      if (this._dripAcc > 6) this._dripAcc = 0;
+    }
+
+    let dCount = 0;
+    const dArr = this.eaveDrips.instanceMatrix.array;
+    for (let i = 0; i < this._dripPool.length; i++) {
+      const d = this._dripPool[i];
+      if (!d.active) continue;
+      d.vy += 12.5 * dt; // gravity acceleration from gutter lip
+      d.y -= d.vy * dt;
+      d.x += slantX * 0.12 * dt;
+      if (d.y < 0.08) {
+        // Spawn a small splash ring right where the eave drip lands on the street
+        const ring = this._ringPool.find((q) => !q.active);
+        if (ring) {
+          ring.active = true; ring.x = d.x; ring.y = 0.068; ring.z = d.z;
+          ring.t = 0; ring.life = 0.34; ring.maxR = 0.36; ring.warm = this._warmAt(d.x, 0.1, d.z, duskGlow);
+        }
+        d.active = false;
+        continue;
+      }
+      const stretch = clamp(0.6 + d.vy * 0.075, 0.6, 1.65);
+      setQuickMatrix(dArr, dCount, d.x, d.y, d.z, d.w, d.h * stretch, 1);
+      this._dripAlpha[dCount] = d.alpha;
+      dCount++;
+    }
+    this.eaveDrips.count = dCount;
+    this.eaveDrips.visible = dCount > 0;
+    if (dCount > 0) {
+      this.eaveDrips.instanceMatrix.needsUpdate = true;
+      this.eaveDrips.geometry.attributes.aAlpha.needsUpdate = true;
+      this.eaveDripMat.uniforms.uColor.value.copy(baseCol).lerp(this._rColDay, 0.3);
+      this.eaveDripMat.uniforms.uOpacity.value = clamp(0.45 + runoffI * 0.32, 0.38, 0.72) * (1 - night * 0.25);
+    }
+
+    // Subtle roof-ridge rain mist during steady/heavy bursts (reuses puff pool = 0 extra draw calls)
+    if (raining && rainEff > 0.38 && this._ridgeLines.length > 0) {
+      this._ridgeMistAcc += dt * (rainEff - 0.32) * 3.8 * qScale;
+      while (this._ridgeMistAcc >= 1) {
+        this._ridgeMistAcc--;
+        const rLine = this._ridgeLines[(this._rng() * this._ridgeLines.length) | 0];
+        const u = this._rng();
+        this.puff(lerp(rLine.x0, rLine.x1, u), rLine.y + 0.12, lerp(rLine.z0, rLine.z1, u), {
+          color: '#dce6f2', nightColor: '#485a7c',
+          size: this._rr(0.28, 0.48), grow: 1.9, life: this._rr(1.3, 2.2),
+          vx: slantX * 0.15, vy: this._rr(0.18, 0.38), vz: 0,
+          opacity: clamp(0.14 + rainEff * 0.12, 0.12, 0.26), nightOpacity: 0.10, gravity: -0.02, tag: 'rainMist',
+        });
+      }
+      if (this._ridgeMistAcc > 3) this._ridgeMistAcc = 0;
+    }
+
+    // ------------------------------------------------------------------ puffs
     for (const p of this.puffs) {
       if (p.life <= 0) continue;
       p.age += dt;
@@ -179,27 +820,48 @@ export class WeatherFX {
       p.m.material.opacity = op * (1 - u) * Math.min(1, u * 6 + 0.2);
       if (p.m.position.y < 0.05 && o.gravity > 0) { p.life = 0; p.m.visible = false; }
     }
-    // clouds
+
+    // ------------------------------------------------------------------ clouds
     const cover = clamp(env.clouds, 0, 1), dark = clamp(env.overcast ?? 0, 0, 1);
     const show = Math.round(1 + cover * (CLOUD_N - 1));
     this.cloudColor.set(env.cloudColor || '#fffdf8');
     this._tmp.set('#8d97a4'); this.cloudColor.lerp(this._tmp, dark * 0.85);
-    // dim clouds at night
     this._tmp.set('#3c4872'); this.cloudColor.lerp(this._tmp, env.night * 0.8);
     this.clouds.forEach((c, i) => {
       const u = c.userData;
       u.sx += (u.v + wind * 0.9 * dir) * dt; if (u.sx > 9.2) u.sx = -9.2; if (u.sx < -9.2) u.sx = 9.2;
-      // screen-space (sx, sy) -> world position for the 45deg/33deg isometric camera, far behind the diorama
       const z = -11, x = u.sx / 0.7071 + z, y = (u.sy + (x + z) * 0.7071 * 0.5446) / 0.8387;
       c.position.set(x, y, z);
       const edge = Math.min(1, Math.max(0, (8.6 - Math.abs(u.sx)) / 1.6));
       c.visible = this.cloudsOn && i < show && edge > 0.02;
-      // warm day highlight rides the emissive; the diffuse dips toward cool blue-gray only in
-      // clear day so shaded undersides read — storm/night tints above stay in charge otherwise
       u.mat.emissive.copy(this.cloudColor);
       u.mat.color.copy(this.cloudColor).lerp(CLOUD_SHADE, 0.42 * (1 - Math.max(dark, env.night)));
       u.mat.emissiveIntensity = lerp(0.3, 0.1, Math.max(dark, env.night));
       u.mat.opacity = 0.95 * edge;
     });
+  }
+
+  /** Telemetry helpers for QA regression gates (read-only). */
+  getRainStats() {
+    return {
+      layers: 3,
+      nearCount: this.rainNear.visible ? this.rainNear.count : 0,
+      midCount: this.rain.visible ? this.rain.count : 0,
+      farCount: this.rainFar.visible ? this.rainFar.count : 0,
+      totalCount: (this.rainNear.visible ? this.rainNear.count : 0) + (this.rain.visible ? this.rain.count : 0) + (this.rainFar.visible ? this.rainFar.count : 0),
+      eaveDripCount: this.eaveDrips.visible ? this.eaveDrips.count : 0,
+      qualityScale: this.qualityScale,
+    };
+  }
+
+  getSplashStats() {
+    const rings = this._ringPool.filter((s) => s.active);
+    const crowns = this._crownPool.filter((s) => s.active);
+    return {
+      active: rings.length,
+      activeRings: rings.length,
+      activeCrowns: crowns.length,
+      samples: rings.slice(0, 12).map((s) => ({ x: +s.x.toFixed(2), y: +s.y.toFixed(3), z: +s.z.toFixed(2), maxR: +s.maxR.toFixed(3) })),
+    };
   }
 }

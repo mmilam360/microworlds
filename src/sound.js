@@ -27,7 +27,44 @@ export class WorldSound {
     // fire rumble under the crackle
     this.rumbleLp = c.createBiquadFilter(); this.rumbleLp.type = 'lowpass'; this.rumbleLp.frequency.value = 160;
     this.rumbleGain = c.createGain(); this.rumbleGain.gain.value = 0; loop(this.brown).connect(this.rumbleLp); this.rumbleLp.connect(this.rumbleGain); this.rumbleGain.connect(this.master);
+    // soft rain patter bed (filtered white noise, scaled by rain intensity, quiet at night)
+    this.rainBp = c.createBiquadFilter(); this.rainBp.type = 'bandpass'; this.rainBp.frequency.value = 1350; this.rainBp.Q.value = 0.45;
+    this.rainGain = c.createGain(); this.rainGain.gain.value = 0; loop(this.white).connect(this.rainBp); this.rainBp.connect(this.rainGain); this.rainGain.connect(this.master);
     this.stepDist = new Map();
+    this.thunderCount = 0;
+  }
+
+  /** Distance-shaped thunder roll through the shared master bus (always bounded so AmbientMapper self-subtraction holds). */
+  thunder({ intensity = 0.6, distM = 900, x = 0 } = {}) {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    this.thunderCount++;
+    const now = c.currentTime;
+    const nearness = clamp(1 - (distM - 150) / 2400, 0.15, 1.0);
+    const amp = clamp(0.035 + intensity * nearness * 0.085, 0.025, 0.125); // strictly bounded (< 0.13 pre-compressor)
+    const dur = 2.0 + (1 - nearness) * 2.6 + Math.random() * 0.8;
+    const pan = this._panner(x * 0.4);
+    const dest = pan || this.master;
+    if (pan) pan.connect(this.master);
+
+    // Deep rolling brown-noise rumble
+    const s = c.createBufferSource(); s.buffer = this.brown; s.loop = true;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(95 + nearness * 130, now);
+    lp.frequency.exponentialRampToValueAtTime(52, now + dur);
+    const g = c.createGain();
+    const attack = 0.04 + (1 - nearness) * 0.45;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(amp, now + attack);
+    g.gain.exponentialRampToValueAtTime(amp * 0.42, now + attack + dur * 0.45);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    s.connect(lp); lp.connect(g); g.connect(dest);
+    s.start(now, Math.random() * 1.2); s.stop(now + dur + 0.05);
+
+    // Subtle mid-band crack only for closer strikes (< 650 m)
+    if (distM < 650) {
+      this.burst({ dur: 0.22, freq: 340, type: 'bandpass', q: 0.9, gain: clamp(amp * 0.55, 0.02, 0.065), x: x * 0.4, buf: this.brown });
+    }
   }
 
   _panner(x) { const p = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null; if (p) p.pan.value = clamp(x / 20, -0.9, 0.9); return p; }
@@ -61,6 +98,9 @@ export class WorldSound {
     const wind = clamp(env.wind, 0, 1.4);
     this.windGain.gain.setTargetAtTime(0.004 + wind * 0.075 * (0.65 + 0.35 * Math.sin(this.t * 0.37 + 1)), now, tc);
     this.windBand.frequency.setTargetAtTime(260 + wind * 520, now, 0.6);
+    const rainI = env.precipKind === 'rain' ? clamp(env.rainState?.intensity ?? env.precipI ?? 0, 0, 1.3) : 0;
+    this.rainGain.gain.setTargetAtTime(rainI > 0.02 ? clamp(0.006 + rainI * 0.036, 0, 0.052) : 0, now, 0.4);
+    this.rainBp.frequency.setTargetAtTime(1050 + rainI * 750, now, 0.5);
     const fire = w.theme?.props?.fire, fl = fire ? clamp(fire.fuel, 0, 1) * (fire.lit ? 1 : 0) : 0;
     this.rumbleGain.gain.setTargetAtTime(fl * 0.05, now, 0.5);
     this.crackT -= dt;

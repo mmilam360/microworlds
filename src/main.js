@@ -15,10 +15,11 @@ const params = new URLSearchParams(location.search);
 const SOUND = params.get('sound') === '1' || (() => { try { return localStorage.getItem('mw-sound') === '1'; } catch { return false; } })();
 let sound = null;                                     // OFF unless asked for (?sound=1): a wall frame must never surprise a room
 const DEV = params.has('dev'), SENSORS = params.get('sensors') !== '0', LIVE = params.get('live') !== '0', RIG = params.get('rig') || 'kaykit';
+const RAIN_SEED = DEV && params.has('rainseed') ? Number(params.get('rainseed')) : null;
 const glass = document.querySelector('#glass');
 
 // ------------------------------------------------------------------ world
-const world = new World(glass, { post: params.get('post'), stage: params.get('stage') });
+const world = new World(glass, { post: params.get('post'), stage: params.get('stage'), rainSeed: Number.isFinite(RAIN_SEED) ? RAIN_SEED : null });
 if (RIG === 'kaykit') {
   try { const { preloadKaykit } = await import('./kaykitrig.js'); await preloadKaykit(); world.rigMode = 'kaykit'; }
   catch (e) { console.warn('[microworlds] kaykit rig unavailable:', e); }
@@ -40,7 +41,8 @@ world.onEvent = (e) => {
   if (e.type === 'dayRoll' && live.loc) { const st = sunTimes(live.loc.lat, live.loc.lon); if (st) world.setLiveSun(st); log('New day', `${e.dayKey} (day ${e.days}, ${e.mood})`); }
   if (e.type === 'quake') log('Heavy thump');
   else if (e.type === 'gust') log('Gust', `${e.dir > 0 ? 'blowing right' : 'blowing left'}, force ${e.level.toFixed(2)}`);
-  else if (e.type === 'lightning') log('Lightning');
+  else if (e.type === 'lightning') log('Lightning', `${e.kind || 'mid'} (${e.distM ?? '?'} m, thunder in ${e.delay ?? '?'} s)`);
+  else if (e.type === 'thunder') { sound?.thunder?.(e); log('Thunder', `${e.kind || 'mid'} (${e.distM ?? '?'} m)`); }
 };
 
 // ------------------------------------------------------------------ weather: live vs presets
@@ -144,6 +146,16 @@ for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListen
   if (SOUND && sensors.audioCtx) { sound = new WorldSound(sensors.audioCtx, world); window.__sound = sound; }
   if (SENSORS) await Promise.allSettled([enableCamera(), enableMic()]);
   await setWeatherMode(LIVE ? 'live' : 'clear').catch((e) => log('Weather', e.message));
+  // Dev-only rain/lightning QA query overrides (never active in product mode without ?dev=1)
+  if (DEV) {
+    const rReg = params.get('rainregime'), rInt = params.get('raini'), rWet = params.get('wetness');
+    if (rReg || rInt != null) {
+      const intensity = rInt != null ? clamp(Number(rInt), 0, 1) : 0.65;
+      world.setWeather({ precip: 'rain', intensity, thunder: params.get('thunder') === '1', fog: 0.05, clouds: 0.9, wind: 0.35 });
+      if (rReg) world.setRainRegime(rReg, { lock: true });
+    }
+    if (rWet != null && Number.isFinite(Number(rWet))) world.setWetness(Number(rWet));
+  }
 })();
 
 // ------------------------------------------------------------------ kiosk resilience: wake lock, hidden-tab pause, pagehide flush
@@ -243,8 +255,22 @@ window.__mw = { THREE,
     for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) { const p = new THREE.Vector3(x, y, z).project(world.camera); xs.push(p.x); ys.push(p.y); }
     return { minX: +Math.min(...xs).toFixed(2), maxX: +Math.max(...xs).toFixed(2), minY: +Math.min(...ys).toFixed(2), maxY: +Math.max(...ys).toFixed(2) };
   },
-  screenOf(name) {
-    const ch = world.characters.find((c) => c.name === name); const v = ch.root.position.clone(); v.y += 0.55; v.project(world.camera);
-    const r = world.renderer.domElement.getBoundingClientRect(); return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  groundAt(x, z) {
+    const y = world.groundY(x, z);
+    const v = new THREE.Vector3(x, y, z).project(world.camera);
+    const r = world.renderer.domElement.getBoundingClientRect();
+    return { x, y, z, screenX: r.left + (v.x * 0.5 + 0.5) * r.width, screenY: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  },
+  screenOf(nameOrPt) {
+    let v;
+    if (typeof nameOrPt === 'string') {
+      const ch = world.characters.find((c) => c.name === nameOrPt);
+      v = ch.root.position.clone(); v.y += 0.55;
+    } else {
+      v = new THREE.Vector3(nameOrPt.x, nameOrPt.y ?? world.groundY(nameOrPt.x, nameOrPt.z), nameOrPt.z);
+    }
+    v.project(world.camera);
+    const r = world.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
   },
 };

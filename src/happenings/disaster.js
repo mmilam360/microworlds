@@ -132,8 +132,10 @@ export default function register(R) {
       const n = 2 + Math.floor(Math.random() * 2);
       const actors = H.actors(n, { fuzz: 15, min: 1 });
       if (!actors) return;
-      H.weather({ wind: 0.5, clouds: 0.9, precip: 'rain', intensity: 0.6, thunder: 0.4 });
-      yield H.wait(2);
+      H.weather({ wind: 0.5, clouds: 0.9, precip: 'rain', intensity: 0.6, thunder: true });
+      yield H.wait(1.6);
+      H.world.triggerLightning?.('mid');
+      yield H.wait(0.6);
       for (const ch of actors) { H.pose(ch, 'shrug'); yield H.wait(0.3); }
       yield H.wait(0.5);
       for (const ch of actors) H.pose(ch, 'run');
@@ -164,19 +166,20 @@ export default function register(R) {
       const n = 2 + Math.floor(Math.random() * 2);
       const actors = H.actors(n, { fuzz: 20, min: 1 });
       if (!actors) return;
-      H.weather({ wind: 0.6, clouds: 0.85, thunder: 0.8, precip: 'rain', intensity: 0.5 });
-      yield H.wait(3);
+      H.weather({ wind: 0.6, clouds: 0.85, thunder: true, precip: 'rain', intensity: 0.55 });
+      yield H.wait(2.5);
       const p = H.streetPt({ z0: -25, z1: 8 });
       for (const ch of actors) {
         H.notice(H.dist(ch.root.position, p) < 15 ? ch.root.position : p);
       }
-      yield H.wait(1.5);
-      H.world.noise(1.2);
-      H.puff(p.x, 2, p.z, { color: '#ffff99', size: 1.5, grow: 3, life: 0.8, opacity: 0.8 });
+      yield H.wait(1.2);
+      // Real world-space branching lightning bolt descending to the struck point + plate flash + delayed thunder
+      H.world.triggerLightning?.('near', { target: { x: p.x, z: p.z } });
+      H.puff(p.x, 1.4, p.z, { color: '#cfe0ff', size: 0.9, grow: 2.2, life: 0.55, opacity: 0.72 });
       for (const ch of actors) {
         if (H.dist(ch.root.position, p) < 12) H.react(ch, 'flinch');
       }
-      yield H.wait(0.3);
+      yield H.wait(0.35);
       H.kick(p.x, p.z, 6);
       H.ledger.add('branch', { x: p.x, z: p.z, sev: 1.2 });
       yield H.wait(2 + Math.random() * 3);

@@ -50,7 +50,10 @@ const runOne = (id) => p.evaluate((id) => {
   for (let i = 0; i < 100; i++) w.update(0.05);
   const left = w.characters.filter((c) => c.brain.frozen || c.brain.scripted || c.brain.task?.hap).map((c) => c.name + ':' + (c.brain.task?.id || c.brain.state));
   const lying = w.characters.filter((c) => ['lie', 'collapsed', 'ride', 'rideBike', 'kneel', 'fall'].includes(c.pose) && c.brain.state === 'idle').map((c) => c.name + ':' + c.pose);
-  const lowY = w.characters.filter((c) => !c.hidden && Math.abs(c.root.position.y - w.groundY(c.x, c.z)) > 0.35 && c.brain.state === 'idle').map((c) => c.name);
+  // "floating" must persist: ordinary villagers stepping off a bench are idle for under half a second at the sit height (measured in a hap-free 20-minute town), which a single sample can catch
+  const offGround = () => w.characters.filter((c) => !c.hidden && Math.abs(c.root.position.y - w.groundY(c.x, c.z)) > 0.35 && c.brain.state === 'idle').map((c) => c.name);
+  const low1 = offGround(); for (let i = 0; i < 40; i++) w.update(0.05); const low2 = offGround();
+  const lowY = low1.filter((n) => low2.includes(n));
   const leaked = rootN() - baseRoot - (H.ledger.damage.length + H.ledger.upgrades.filter((u) => u.state === 'built').length - before.children);
   const out = { id, started: !r.done || !!hist, skipped: r.done && !hist, finished: !H.runs.some((x) => x.def.id === id), hist, simSecs: +(w.t - t0).toFixed(1), left, holding, lying, lowY, leaked, nan, nanWho, thrown, errors: [...H.errors], loadAfter: H.ledger.load() };
   H.errors.length = 0; return out;
@@ -104,5 +107,5 @@ if (process.env.SOAK !== '0') {
 }
 if (errs.length) failures.push({ id: 'page', bad: errs.slice(0, 5) });
 await b.close();
-console.log(failures.length ? 'HAPPENINGS_RED ' + JSON.stringify(failures) : 'HAPPENINGS_GREEN scenarios=' + rows.length);
+console.log(failures.length ? 'HAPPENINGS_RED ' + JSON.stringify(failures) : 'HAPPENINGS_GREEN HAPPENINGS_PASS scenarios=' + rows.length);
 process.exit(failures.length ? 1 : 0);

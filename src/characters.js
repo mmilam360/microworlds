@@ -42,20 +42,10 @@ export class Character {
     const rig = pivot(); this.root.add(rig); j.rig = rig;
     this.root.add(this.shadowBlob = blobShadow(0.95, 0.6));
 
-    const legColor = outfit.shorts ? spec.skin : outfit.bottom;
     for (const sx of [-1, 1]) {
       const hip = pivot(sx * 0.075, 0.27, 0);
-      const leg = rbox(0.11, 0.27, 0.11, legColor, { r: 0.045 }); leg.position.y = -0.135; hip.add(leg);
-      if (outfit.shorts) { const sh = rbox(0.13, 0.13, 0.13, outfit.bottom, { r: 0.05 }); sh.position.y = -0.04; hip.add(sh); }
-      if (outfit.sandals) {
-        const foot = rbox(0.1, 0.045, 0.15, spec.skin, { r: 0.02 }); foot.position.set(0, -0.258, 0.03); hip.add(foot);
-        const sand = new THREE.Group();
-        const sole = rbox(0.13, 0.03, 0.2, outfit.sandals, { r: 0.012 }); sole.position.set(0, -0.29, 0.035); sand.add(sole);
-        const strap = rbox(0.12, 0.025, 0.045, outfit.sandals, { r: 0.01 }); strap.position.set(0, -0.255, 0.02); sand.add(strap);
-        hip.add(sand); (this.sandals ||= {})[sx < 0 ? 'A' : 'B'] = sand; sand.userData.hip = hip;
-      } else {
-        const shoe = rbox(0.125, 0.07, 0.17, outfit.shoe || '#f4f1ea', { r: 0.03 }); shoe.position.set(0, -0.25, 0.025); hip.add(shoe);
-      }
+      const leg = rbox(0.11, 0.27, 0.11, outfit.bottom, { r: 0.045 }); leg.position.y = -0.135; hip.add(leg);
+      const shoe = rbox(0.125, 0.07, 0.17, outfit.shoe || '#f4f1ea', { r: 0.03 }); shoe.position.set(0, -0.25, 0.025); hip.add(shoe);
       rig.add(hip); j[sx < 0 ? 'legA' : 'legB'] = hip;
     }
     const torso = rbox(0.31, 0.3, 0.21, outfit.top, { r: 0.1 }); torso.position.y = 0.41; rig.add(torso);
@@ -77,11 +67,6 @@ export class Character {
       const eye = ball(0.03, '#2a2230', { ws: 12, hs: 10 }); eye.position.set(sx * 0.075, 0.2, 0.19); eye.castShadow = false; head.add(eye);
       const cheek = ball(0.04, '#f19a9a', { ws: 12, hs: 8 }); cheek.scale.set(1, 0.6, 0.4); cheek.position.set(sx * 0.125, 0.145, 0.178); cheek.castShadow = false; head.add(cheek);
     }
-    // sunglasses (hidden until put on)
-    const gl = new THREE.Group(); const lensM = mat('#1d1b26', { rough: 0.25, metal: 0.1 });
-    for (const sx of [-1, 1]) { const l = rbox(0.105, 0.07, 0.035, '#1d1b26', { r: 0.02, material: lensM }); l.position.set(sx * 0.082, 0.2, 0.203); l.castShadow = false; gl.add(l); const t = rbox(0.02, 0.018, 0.17, '#1d1b26', { r: 0.008, material: lensM }); t.position.set(sx * 0.14, 0.205, 0.12); t.castShadow = false; gl.add(t); }
-    const br = rbox(0.05, 0.016, 0.02, '#1d1b26', { r: 0.006, material: lensM }); br.position.set(0, 0.21, 0.21); br.castShadow = false; gl.add(br);
-    gl.visible = false; head.add(gl); this.glasses = gl;
     // hair
     const hc = spec.hair;
     if (spec.hairStyle !== 'none') {
@@ -93,11 +78,7 @@ export class Character {
     const hat = outfit.hat;
     if (hat) {
       const g = pivot(0, 0.19, 0); head.add(g); this.hat = g; this.hatHome = { p: g.position.clone(), s: g.scale.clone() };
-      if (hat.type === 'straw' || hat.type === 'sun') {
-        const brim = cyl(0.36, 0.36, 0.035, hat.color, 28); brim.position.y = 0.17; brim.userData.hatPrimary = true; g.add(brim);
-        const dome = ball(0.2, hat.color); dome.scale.set(1, 0.7, 1); dome.position.y = 0.19; dome.userData.hatPrimary = true; g.add(dome);
-        const band = cyl(0.205, 0.205, 0.05, hat.band || '#ef6a5a', 24); band.position.y = 0.2; g.add(band);
-      } else if (hat.type === 'beanie') {
+      if (hat.type === 'beanie') {
         const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.1, -0.015); dome.userData.hatPrimary = true; g.add(dome);
         const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); cuff.position.set(0, 0.0, -0.012); g.add(cuff);
         const pom = ball(0.065, hat.cuff || '#fffaf0'); pom.position.set(0, 0.31, -0.015); g.add(pom);
@@ -123,7 +104,7 @@ export class Character {
 
   /** A natural walking speed (world units / s) for this body. The animated rig overrides it with its measured stride. */
   pace() { return (this.kid ? 1.05 : 0.92) * this.baseScale * 0.85; }
-  /** Bare-foot stub: the procedural rig has no skate boots; the Kenney rig dresses the feet. */
+  /** Bare-foot stub: the procedural fallback rig has no skate boots; KayKitCharacter dresses the feet. */
   setSkates(on) { this.skatesOn = on; }
   /** Hands onto the work (the animated rigs solve their arms onto the point; this procedural rig ignores it). */
   reachAt() {}
@@ -156,15 +137,6 @@ export class Character {
   }
   /** No floating speech/emote icons: the world must read as real little people, so feelings show in body language only. */
   say() {}
-  /** Flip-flop comes off: returns the sandal mesh, now parented to the world so it can slide/fly. */
-  loseSandal(side = 'B') {
-    const s = this.sandals?.[side]; if (!s || s.userData.lost) return null;
-    s.userData.lost = true; this.root.parent.attach(s); return s;
-  }
-  restoreSandal(side = 'B') {
-    const s = this.sandals?.[side]; if (!s || !s.userData.lost) return;
-    s.userData.lost = false; s.userData.hip.add(s); s.position.set(0, 0, 0); s.rotation.set(0, 0, 0); s.scale.set(1, 1, 1);
-  }
   /** The hat leaves the head and becomes a free object in the world (returned so the caller can fling it). */
   loseHat() {
     if (!this.hat || this.hatLost) return null;
@@ -191,7 +163,6 @@ export class Character {
     if (this.hatFlying) { this.hatRestoreOnLand = true; return; }
     h.chase = null; this.hatGliding = false; this.hatLost = false; this.j.head.add(h); h.position.copy(this.hatHome.p); h.rotation.set(0, 0, 0); h.scale.copy(this.hatHome.s);
   }
-  setGlasses(on) { this.wearingGlasses = on; if (this.glasses) this.glasses.visible = on; }
   setSelected(v) { this.selected = v; this.ring.visible = v; }
   lookAtYaw(worldYaw) { this.lookYaw = worldYaw; }
 

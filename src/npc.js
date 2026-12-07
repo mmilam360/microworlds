@@ -156,7 +156,7 @@ export function commonMicros() {
     { id: 'checkWatch', dur: [1.4, 2.0], pose: 'watch', moving: true, weight: () => 0.8 },
     { id: 'lookUp', dur: [1.2, 2.0], pose: 'look', moving: true, weight: () => 0.6,
       update(dt, ch, w, br) { ch.lookAtYaw(ch.root.rotation.y + Math.sin(ch.t * 1.7) * 0.7); } },
-    { id: 'tieShoe', dur: [2.0, 2.8], pose: 'tie', moving: true, weight: (c, ch) => (ch.outfit.sandals ? 0 : 0.9) },
+    { id: 'tieShoe', dur: [2.0, 2.8], pose: 'tie', moving: true, weight: () => 0.9 },
     // wave at a passer-by; they wave back
     { id: 'waveAtNeighbour', dur: [1.8, 2.4], pose: 'wave', moving: true,
       weight: (c, ch, w) => (w.characters.some((o) => o !== ch && !o.hidden && !o.dragged && dist(o.root.position, ch.root.position) < 3.2) ? 1.6 : 0),

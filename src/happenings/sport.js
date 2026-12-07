@@ -52,7 +52,9 @@ export default function register(R) {
     weight: (c) => (c.night > 0.65 || c.precipI < 0.3 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 4 ? 1 : 0),
     *run(H, c) {
       const pt = H.streetPt({ z0: -20, z1: 8 });
-      const fighters = H.actors(H.rnd(4, 5), { kid: Math.random() < 0.4, near: pt, fuzz: 14, min: 4 });
+      const wantKids = Math.random() < 0.4, nFighters = Math.round(H.rnd(4, 5));
+      const fighters = H.actors(nFighters, { kid: wantKids, near: pt, fuzz: 14, min: 4 })
+        || H.actors(nFighters, { near: pt, fuzz: 14, min: 4, prefer: wantKids ? (p) => p.kid : undefined });
       if (!fighters) return;
       const half = Math.floor(fighters.length / 2);
       const team1 = fighters.slice(0, half), team2 = fighters.slice(half);
@@ -103,7 +105,9 @@ export default function register(R) {
     weight: (c) => (c.night > 0.65 || c.precipI < 0.35 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 5 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -20, z1: 10 });
-      const builders = H.actors(H.rnd(5, 6), { kid: Math.random() < 0.5, near: area, fuzz: 12, min: 5 });
+      const wantKids = Math.random() < 0.5, nBuilders = Math.round(H.rnd(5, 6));
+      const builders = H.actors(nBuilders, { kid: wantKids, near: area, fuzz: 12, min: 4 })
+        || H.actors(nBuilders, { near: area, fuzz: 12, min: 4, prefer: wantKids ? (p) => p.kid : undefined });
       if (!builders) return;
       const judge = H.actors(1, { near: area, fuzz: 15, exclude: builders });
       if (!judge) return;

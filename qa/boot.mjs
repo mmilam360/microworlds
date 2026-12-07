@@ -71,8 +71,38 @@ async function boot(hour, minute = 0, after = null) {
 const cases = [[12, 0, null], [18, 30, null], [22, 0, null], [3, 0, null], [12, 0, 'nightfall']];
 const rows = [];
 for (const [h, m, after] of cases) rows.push({ label: after || `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`, ...(await boot(h, m, after)) });
+
+// Legacy / unknown ?theme= values must fall back cleanly to Victorian at default post=2 with zero errors.
+const fallbacks = [];
+for (const badTheme of ['winterbox', 'bogus']) {
+  const ctx = await b.newContext({ viewport: { width: 960, height: 540 } });
+  const p = await ctx.newPage(); const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  p.on('console', (m) => { if (m.type() === 'error' && !/favicon/i.test(m.text())) errs.push(m.text().slice(0, 200)); });
+  await p.goto((process.env.MW_URL || 'http://127.0.0.1:5173/') + `?theme=${badTheme}&sensors=0&live=0`, { waitUntil: 'load' });
+  await p.waitForFunction(() => window.__mw?.world?.characters?.length === 18 && window.__mw.world.t > 0, null, { timeout: 120000 });
+  const info = await p.evaluate(() => {
+    const w = window.__mw.world; w.render();
+    const cv = w.renderer.domElement, tc = document.createElement('canvas'); tc.width = 64; tc.height = 36;
+    const g = tc.getContext('2d'); g.drawImage(cv, 0, 0, 64, 36); const d = g.getImageData(0, 0, 64, 36).data;
+    const seen = new Set(); for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+    return { theme: w.themeId, chars: w.characters.length, postLevel: w.post?.level ?? null, distinctColors: seen.size, cam: w.camera.position.toArray().map((v) => +v.toFixed(3)) };
+  });
+  await ctx.close();
+  fallbacks.push({ requested: badTheme, ...info, errs });
+}
 await b.close();
 console.log(rows.map((r) => `${r.label}: theme=${r.theme} chars=${r.chars} post=${r.postLevel} colors=${r.distinctColors} firstFrame=${r.firstFrameMs}ms night=${r.night0} inBedAtStart=${r.inBed0} maxHeadingToBed=${r.maxBound} maxInBedOrBound=${r.maxBedTotal} inBedEnd=${r.inBedEnd} fastest=${r.maxRatio}x pace ${r.worst ? '[' + r.worst + ']' : ''}`).join('\n'));
+console.log(fallbacks.map((f) => `fallback(${f.requested}): theme=${f.theme} chars=${f.chars} post=${f.postLevel} colors=${f.distinctColors} cam=${JSON.stringify(f.cam)} errs=${f.errs.length}`).join('\n'));
+
+for (const f of fallbacks) {
+  assert.equal(f.theme, 'victorian', `?theme=${f.requested}: expected fallback to victorian, got ${f.theme}`);
+  assert.equal(f.chars, 18, `?theme=${f.requested}: expected 18 villagers`);
+  assert.equal(f.postLevel, 2, `?theme=${f.requested}: expected default post=2`);
+  assert.deepEqual(f.cam, [0, 17, 56], `?theme=${f.requested}: expected fixed Victorian camera`);
+  assert.ok(f.distinctColors > 35, `?theme=${f.requested}: first frame looks blank (${f.distinctColors} colors)`);
+  assert.equal(f.errs.length, 0, `?theme=${f.requested}: page errors ${f.errs.join(' | ')}`);
+}
 
 for (const r of rows) {
   assert.equal(r.theme, 'victorian', `${r.label}: expected victorian theme`);

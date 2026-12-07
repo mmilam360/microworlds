@@ -48,11 +48,11 @@ export function daylightFactor(nowMs, sunriseMs, sunsetMs, twilightMin = 35) {
   return smooth(sunriseMs - tw, sunriseMs + tw, nowMs) * (1 - smooth(sunsetMs - tw, sunsetMs + tw, nowMs));
 }
 
-/** Whether villagers should emit cold-breath puffs: uses live tempC when known, otherwise defaults to cold for winter themes. */
+/** Whether villagers should emit cold-breath puffs: uses live tempC when known, otherwise defaults to cold for Victorian winter. */
 export function isColdForBreath(tempC, theme) {
   if (tempC != null) return tempC < 6;
   if (theme?.coldByDefault != null) return !!theme.coldByDefault;
-  return theme?.id === 'victorian' || theme?.id === 'winterbox' || theme?.id === 'winter';
+  return theme?.id === 'victorian';
 }
 
 /** Rough sunrise/sunset when we have no live data (clock-only fallback). */

@@ -9,7 +9,7 @@ const q = new URLSearchParams({ sensors: '0', live: '0', dev: '1' }); if (proces
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: W, height: H } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
 await p.goto((process.env.MW_URL || 'http://127.0.0.1:5173/') + '?' + q, { waitUntil: 'load' });
-await p.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 90000 });
 await p.evaluate(({ mode, adv, X, Z, DIST, FOV, ELEV }) => {
   const mw = window.__mw, w = mw.world, up = w.update.bind(w); w.update = () => {};
   w.setTimeMode(mode); w.settleHour?.(); w.director.nextEventIn = 1e9;

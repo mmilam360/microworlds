@@ -14,7 +14,7 @@ const errors = []; page.on('pageerror', (e) => errors.push(e.message.slice(0, 30
 // run the library in an isolated file: swap the production library for the pending one via localStorage-backed flag? Simplest: the pending
 // ids were already appended to the production file by the agent, so the theme includes them; FORCE_IDS only selects which to drive.
 await page.goto(withFlags(BASE), { waitUntil: 'load' });
-await page.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+await page.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 90000 });
 for (const id of ids) {
   const r = await page.evaluate((id) => {
     const mw = window.__mw, w = mw.world; w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 });

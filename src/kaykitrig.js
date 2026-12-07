@@ -1,6 +1,6 @@
 // KayKit Adventurers rig: 41-bone humanoid (shoulders/lower arms/wrists, knees, toes) with 76 authored clips — the
 // articulate villager bodies. CC0 from KayKit-Game-Assets (github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0).
-// Five base bodies, tinted per villager so all twelve read as their own person. Same Character surface as kenneyrig —
+// Five base bodies, tinted per villager so all eighteen read as their own person. Preserves the Character surface —
 // the world swaps rigs without touching task logic: pose strings, holdItem, hats, skates, lookAtYaw all stay.
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
@@ -298,7 +298,7 @@ export class KayKitCharacter extends Character {
     }
   }
 
-  _buildHat(kind, hat) { // same yarn shapes as kenneyrig, sized for a slightly bigger head
+  _buildHat(kind, hat) { // yarn shapes sized for the KayKit head proportions
     const g = new THREE.Group();
     if (kind === 'beanie') {
       const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); dome.userData.hatPrimary = true; g.add(dome);
@@ -316,7 +316,7 @@ export class KayKitCharacter extends Character {
     return g;
   }
 
-  /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). Same discipline as kenneyrig. */
+  /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). */
   _fitHat() {
     this.root.updateWorldMatrix(true, false);
     this.root.updateMatrixWorld(true); // MUST call updateMatrixWorld so SkinnedMesh.bindMatrixInverse stays synced without waiting for WebGLRenderer.render()

@@ -14,7 +14,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
 const errors = []; page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));
 await page.goto(`${BASE}/?sensors=0&live=0&post=0`, { waitUntil: 'load' });
-await page.waitForFunction(() => window.__mw?.world?.characters?.length === 12, null, { timeout: 90000 });
+await page.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 90000 });
 const r = await page.evaluate(({ ids, minutes }) => {
   const mw = window.__mw, w = mw.world, up = w.update.bind(w); w.update = () => {}; w.render = () => {};
   w.setTimeMode('day'); w.settleHour(); w.director.nextEventIn = 1e9; w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.1 });

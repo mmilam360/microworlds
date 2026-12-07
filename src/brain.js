@@ -507,7 +507,6 @@ export class Brain {
     if (this.state === 'idle') {
       ch.moving = false; if (this.separate(dt)) return;
       if (this.frozen) { this.timer = 1e9; return; } // debug/test: no self-started behaviour (can still react / be pulled into a pair task)
-      if (ch.wearingGlasses && (w.env.night > 0.5 || (w.env.precipKind !== 'none' && w.env.precipI > 0.05))) ch.setGlasses(false);
       this.timer -= dt; this.microT -= dt;
       if (ch.pose !== 'idle') ch.pose = 'idle';
       if (this.microT <= 0 && this.timer > 0.4) { this.startMicro(); if (this.state === 'micro') return; }

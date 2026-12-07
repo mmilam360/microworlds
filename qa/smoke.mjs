@@ -1,4 +1,4 @@
-// Browser smoke test for the snow shadow-box: drives the world through its states with the real panel controls,
+// Browser smoke test for the Victorian town: drives the world through its states with the real panel controls,
 // saves screenshots of the whole canvas, and asserts real behaviour (night sleep, snow weather, fire blow-out,
 // earthquake, lights-off). Run: node qa/smoke.mjs   (MW_URL to test a deployed copy)
 import fs from 'node:fs';
@@ -73,7 +73,7 @@ assert.ok((await state()).daylight < 0.2, 'lights-off should push the world to n
 await page.evaluate(() => window.__mw.world.setRoomDark(false)); await click('#timeSeg', 'day'); await sim(6);
 assert.ok((await state()).daylight > 0.8, 'lights-on should bring the day back');
 
-const real = errors.filter((e) => !/favicon|net::ERR_ABORTED|vendor\/kenney\/cast|swiftshader|GPU stall|GroupMarker|Automatic fallback|AudioContext was not allowed|favicon/i.test(e));
+const real = errors.filter((e) => !/favicon|net::ERR_ABORTED|swiftshader|GPU stall|GroupMarker|Automatic fallback|AudioContext was not allowed/i.test(e));
 console.log('errors', JSON.stringify(real, null, 1));
 await browser.close();
 assert.equal(real.length, 0, 'console/page errors');

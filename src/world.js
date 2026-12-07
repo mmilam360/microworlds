@@ -1,18 +1,15 @@
-// World = renderer + isometric camera + lighting + time-of-day + weather + theme + cast.
+// World = renderer + fixed shift-lens camera + lighting + time-of-day + weather + Victorian theme + cast.
 // It owns no sensors: main.js feeds it events (quake/gust/wave/lights/viewer) so the same world
 // runs from a webcam, from keyboard/UI triggers, or from real device sensors.
 import { MiniaturePost } from './post.js';
 import { Stage } from './stage.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { THEMES } from './themes.js';
 import { buildVictorian } from './victorian.js';
 import { buildGrid, planRoute, clampToWalkable } from './nav.js';
-import { buildWinterBox } from './winterbox.js';
 import { WeatherFX } from './weather.js';
 import { Character, CAST } from './characters.js';
 import { Brain, faceYaw } from './brain.js';
-import { KenneyCharacter, rigReady as kenneyReady } from './kenneyrig.js';
 import { KayKitCharacter, rigReady as kaykitReady } from './kaykitrig.js';
 import { Director } from './director.js';
 import { fallbackSun, daylightFactor, isColdForBreath } from './live.js';
@@ -32,14 +29,6 @@ const mixLight = (d) => {
   const o = {};
   for (const k of Object.keys(a)) o[k] = typeof a[k] === 'number' ? lerp(a[k], b[k], t) : C(a[k]).lerp(C(b[k]), t);
   return o;
-};
-
-// Art-pass sky/cloud overrides keyed by theme id: day + night gradients and the warm day cloud
-// tint. Dusk keys are NOT overridden, and any theme without an entry here falls back to its own
-// sky / cloudColor entirely.
-const SKY_OVERRIDES = {
-  island: { day: ['#cfe4f2', '#f3efe6'], night: ['#0a0f26', '#1c2750'], cloud: '#fffdf8' },
-  winter: { day: ['#bcd6ea', '#eef3f7'], night: ['#0a0f26', '#1c2750'], cloud: '#fffdf8' },
 };
 
 const BOOT_GRACE = 45;   // seconds of world time after opening during which a change of hour is taken at once, not walked into
@@ -62,12 +51,9 @@ export class World {
     const pm = new THREE.PMREMGenerator(r);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.3;
 
-    this.ortho = new THREE.OrthographicCamera(-10, 10, 8, -8, -100, 200);
     this.persp = new THREE.PerspectiveCamera(30, 4 / 3, 0.5, 220);
-    this.camera = this.ortho;
-    this.camTarget = new THREE.Vector3(0, -0.55, 0);
-    this.view = { px: 0, py: 0, tx: 0, ty: 0 }; // legacy orthographic themes only; always 0 (the box camera is fixed)
-    this.camYaw = 45 * DEG;
+    this.camera = this.persp;
+    this.camYaw = 0;
 
     this.hemi = new THREE.HemisphereLight('#ffffff', '#cccccc', 1);
     this.sun = new THREE.DirectionalLight('#ffffff', 2);
@@ -152,25 +138,21 @@ export class World {
   }
 
   // ---------------------------------------------------------------- theme / cast
-  setTheme(id) {
-    const def = id === 'winterbox' ? { build: buildWinterBox } : id === 'victorian' ? { build: buildVictorian } : THEMES[id];
-    if (!def) return;
+  setTheme(id = 'victorian') {
+    const resolvedId = 'victorian';
     this.onResizeTheme = null;
     if (this.theme) { this.diorama.remove(this.theme.group); }
     for (const c of this.characters) this.charGroup.remove(c.root);
     this.characters = []; this.obstacles = [];
     this._later = []; // pending reactions belong to the old cast
-    this.theme = def.build(this);
+    this.theme = buildVictorian(this);
     this.diorama.add(this.theme.group);
     this.diorama.remove(this.charGroup); this.diorama.add(this.charGroup); // chars draw after theme
     this.obstacles = this.theme.obstacles;
-    this.themeId = id;
-    // art pass: theme-agnostic sky/cloud layer — overrides replace day/night, theme dusk survives
-    const { cloud: cloudDay, ...skyKeys } = SKY_OVERRIDES[id] || {};
-    this.sky = { ...this.theme.sky, ...skyKeys };
-    this.cloudDay = cloudDay || this.theme.cloudColor;
-    // camera + environment mode: shadow-box themes look through a perspective lens at a deep box
-    this.camera = this.theme.view ? this.persp : this.ortho;
+    this.themeId = resolvedId;
+    this.sky = { ...this.theme.sky };
+    this.cloudDay = this.theme.cloudColor;
+    this.camera = this.persp;
     this.renderer.toneMapping = this.theme.toneMapping === 'neutral' ? THREE.NeutralToneMapping : this.theme.toneMapping === 'none' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     if (this.post) { this.post.cfg = { ...this.post.baseCfg, ...(this.theme.postCfg || {}) }; this.post.dirty = true; }
     const se = this.theme.shadowExtent || 11;
@@ -186,17 +168,15 @@ export class World {
       const outfit = this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]);
       const ch = (this.rigMode === 'kaykit' && kaykitReady(spec.name))
         ? new KayKitCharacter(spec, outfit)
-        : (this.rigMode === 'kenney' && kenneyReady(spec.name))
-          ? new KenneyCharacter(spec, outfit)
-          : new Character(spec, outfit);
+        : new Character(spec, outfit);
       ch.nightOwl = spec.name === owl;
       if (this.theme.charScale) ch.baseScale *= this.theme.charScale;
-      const p = this.randomPoint(true) || { x: 0, z: 0 };                          // everyone starts in the village, never out in the woods
+      const p = this.randomPoint(true) || { x: 0, z: 0 };                          // everyone starts in the town, never offstage
       ch.root.position.set(p.x, 0, p.z); ch.root.rotation.y = rnd(-3, 3);
       new Brain(ch, this); this.characters.push(ch); this.charGroup.add(ch.root);
     }
     this.theme.onDirector?.(this.director);
-    this.emit('theme', { id });
+    this.emit('theme', { id: resolvedId });
   }
 
   // ---------------------------------------------------------------- world queries used by Brain
@@ -396,22 +376,13 @@ export class World {
     const w = this.container.clientWidth || 800, h = this.container.clientHeight || 600;
     this.renderer.setSize(w, h, true); this.post?.resize();
     const aspect = w / h;
-    if (this.theme?.view) { // fit the whole bezel + a little wall into the canvas, whatever its aspect
-      const v = this.theme.view, D = v.pos[2] - v.target[2];
-      // 'cover': the box opening IS the screen. Fill the viewport edge to edge and crop whichever dimension overflows,
-      // so no wall, bezel or border can ever show, on a 16:9 TV, an ultrawide or a phone.
-      const openA = v.frameW / v.frameH;
-      // 'width': the whole width of the world always fits the screen (16:9 TV, laptop browser, ultrawide); the scenery
-      // apron around the box fills whatever extra height or depth that reveals. Very tall screens crop the sides instead.
-      const halfH = v.fit === 'width' ? v.frameW / 2 / Math.max(aspect, v.minAspect ?? 1.25)
-        : v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
-      this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
-      this.onResizeTheme?.();
-      return;
-    }
-    const HW = 9.15, HH = 7.3;
-    const hh = Math.max(HH, HW / aspect), hw = hh * aspect;
-    Object.assign(this.camera, { left: -hw, right: hw, top: hh, bottom: -hh }); this.camera.updateProjectionMatrix();
+    if (!this.theme?.view) return;
+    const v = this.theme.view, D = v.pos[2] - v.target[2];
+    const openA = v.frameW / v.frameH;
+    const halfH = v.fit === 'width' ? v.frameW / 2 / Math.max(aspect, v.minAspect ?? 1.25)
+      : v.cover ? (aspect >= openA ? v.frameW / 2 / aspect : v.frameH / 2) : Math.max(v.frameH / 2, v.frameW / 2 / aspect);
+    this.camera.aspect = aspect; this.camera.fov = 2 * Math.atan(halfH / D) / DEG; this.camera.updateProjectionMatrix();
+    this.onResizeTheme?.();
   }
 
   _targetDaylight() {
@@ -503,23 +474,17 @@ export class World {
   }
 
   _camera() {
-    const vw = this.theme.view;
-    if (vw) { // fixed window into the box: the camera never moves (not with a viewer's head, not in a tremor - the world shakes, the frame does not)
-      const cx = vw.pos[0], cy = vw.pos[1], cz = vw.pos[2];
-      this.camera.position.set(cx, cy, cz);
-      this.camera.quaternion.identity(); this.camera.updateMatrixWorld(true);
-      this.camera.updateProjectionMatrix();
-      const P = this.camera.projectionMatrix.elements, D = cz - vw.target[2];
-      P[8] = P[0] * (vw.target[0] - cx) / D; P[9] = P[5] * (vw.target[1] - cy) / D;
-      this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
-      this.camYaw = 0; return;
-    }
-    const A = (45 + this.view.px * 9) * DEG, E = (33 - this.view.py * 3.5) * DEG, R = 60;
-    this.camYaw = A;
-    const t = this.camTarget;
-    this.camera.position.set(t.x + R * Math.cos(E) * Math.sin(A), t.y + R * Math.sin(E), t.z + R * Math.cos(E) * Math.cos(A));
-    if (this.q) this.camera.position.y += Math.sin(this.t * 71) * 0.03 * this.env.quake;
-    this.camera.lookAt(t);
+    const vw = this.theme?.view;
+    if (!vw) return;
+    // Fixed window into the town: the camera never moves (not with a viewer's head, not in a tremor — the world shakes, the frame does not).
+    const cx = vw.pos[0], cy = vw.pos[1], cz = vw.pos[2];
+    this.camera.position.set(cx, cy, cz);
+    this.camera.quaternion.identity(); this.camera.updateMatrixWorld(true);
+    this.camera.updateProjectionMatrix();
+    const P = this.camera.projectionMatrix.elements, D = cz - vw.target[2];
+    P[8] = P[0] * (vw.target[0] - cx) / D; P[9] = P[5] * (vw.target[1] - cy) / D;
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    this.camYaw = 0;
   }
 
   _light() {

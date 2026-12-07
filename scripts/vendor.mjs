@@ -10,7 +10,7 @@ for (const f of ['three.module.js', 'three.core.js']) cp(path.join(T, 'build', f
 for (const f of ['geometries/RoundedBoxGeometry.js', 'environments/RoomEnvironment.js', 'loaders/GLTFLoader.js', 'utils/SkeletonUtils.js', 'utils/BufferGeometryUtils.js']) cp(path.join(T, 'examples/jsm', f), path.join(V, 'three/examples/jsm', f));
 const M = path.join(nm, '@mediapipe/tasks-vision');
 cp(path.join(M, 'vision_bundle.mjs'), path.join(V, 'mediapipe/vision_bundle.mjs'));
-cp(path.join(M, 'wasm'), path.join(V, 'mediapipe/wasm'));
+for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) cp(path.join(M, 'wasm', f), path.join(V, 'mediapipe/wasm', f));
 fs.copyFileSync(path.join(T, 'LICENSE'), path.join(V, 'three/LICENSE'));
 fs.copyFileSync(path.join(M, 'package.json'), path.join(V, 'mediapipe/package.json'));
 console.log('vendored');

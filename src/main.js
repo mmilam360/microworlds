@@ -4,6 +4,7 @@
 //   - ?dev=1 adds a developer panel (used by the QA harnesses); ?sensors=0 / ?live=0 switch those subsystems off; ?rig=toy uses the old procedural bodies
 import * as THREE from 'three';
 import { World } from './world.js';
+import { preloadVictorian } from './victorian.js';
 import { SensorHub } from './sensors.js';
 import { getLocation, fetchLiveWeather, sunTimes } from './live.js';
 import { clamp } from './shapes.js';
@@ -21,16 +22,12 @@ const world = new World(glass, { post: params.get('post'), stage: params.get('st
 if (RIG === 'kaykit') {
   try { const { preloadKaykit } = await import('./kaykitrig.js'); await preloadKaykit(); world.rigMode = 'kaykit'; }
   catch (e) { console.warn('[microworlds] kaykit rig unavailable:', e); }
-} else if (RIG === 'kenney') {
-  try { const { preloadRigs } = await import('./kenneyrig.js'); await preloadRigs(); world.rigMode = 'kenney'; }
-  catch (e) { console.warn('[microworlds] animated rig unavailable, using the built-in bodies:', e); }
 }
-// Everyone — real visitors and automated QA alike — gets the Victorian town by default.
-// ?theme=winterbox stays available only as an explicit opt-in until Stage 4 deletes legacy themes.
-let THEME = params.get('theme') || 'victorian';
-// if the plate files cannot be fetched (a flaky connection at boot), the old box is the fallback: the wall must never be blank
-if (THEME === 'victorian') { try { const { preloadVictorian } = await import('./victorian.js'); await preloadVictorian(); } catch (e) { console.warn('victorian plate unavailable, using the box', e); THEME = 'winterbox'; } }
-world.setTheme(THEME);
+// Victorian is the sole runtime theme; any unknown or removed ?theme= falls back to victorian cleanly.
+const requestedTheme = params.get('theme');
+if (requestedTheme && requestedTheme !== 'victorian') console.debug('[microworlds] falling back to victorian for theme:', requestedTheme);
+await preloadVictorian();
+world.setTheme('victorian');
 document.body.classList.toggle('box3d', !!world.theme.view);
 const sensors = new SensorHub();
 const ambient = new AmbientMapper();

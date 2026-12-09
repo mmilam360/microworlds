@@ -4,7 +4,7 @@
 //   makePairTask - two characters coordinating (used by chat, ball toss, ...)
 //   arriveTask   - the walk back in from beyond the frame edge
 import * as THREE from 'three';
-import { rnd, pick, clamp } from './shapes.js';
+import { rnd, pick } from './shapes.js';
 import { faceYaw } from './brain.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);

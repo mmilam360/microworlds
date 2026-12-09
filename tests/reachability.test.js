@@ -138,3 +138,33 @@ test('removed legacy files and dead vendor assets stay absent', () => {
   assert.equal(fs.existsSync(path.join(ROOT, 'vendor/mediapipe/wasm/vision_wasm_module_internal.wasm')), false, 'unused duplicate MediaPipe module WASM must stay removed');
   assert.equal(fs.existsSync(path.join(ROOT, 'vendor/mediapipe/wasm/vision_wasm_internal.wasm')), true, 'active MediaPipe classic WASM must exist');
 });
+
+test('no unused named imports in src/ (dead-import gate)', () => {
+  const IMPORT_RE = /^[ \t]*import\s+(?:[\w$]+\s*,\s*)?(?:\{([^}]*)\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"][^'"]+['"]\s*;?/gm;
+  const files = walk(path.join(ROOT, 'src'), (f) => /\.js$/.test(f));
+  const unused = [];
+  for (const abs of files) {
+    const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+    const txt = fs.readFileSync(abs, 'utf8');
+    const names = [];
+    for (const m of txt.matchAll(IMPORT_RE)) {
+      if (!m[1]) continue;
+      for (const raw of m[1].split(',')) {
+        const spec = raw.trim();
+        if (!spec) continue;
+        const parts = spec.split(/\s+as\s+/);
+        names.push((parts[1] || parts[0]).trim());
+      }
+    }
+    // Strip imports first, then line comments, then block comments: a // comment can contain a literal /*
+    // (docs/happenings/*.js) that would otherwise open a phantom block comment and hide real references.
+    const body = txt
+      .replace(IMPORT_RE, '')
+      .replace(/\/\/[^\n]*/g, ' ')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ');
+    for (const name of names) {
+      if (!new RegExp('\\b' + name.replace(/\$/g, '\\$') + '\\b').test(body)) unused.push(`${rel}: ${name}`);
+    }
+  }
+  assert.deepEqual(unused, [], `unused named imports found (remove them):\n${unused.join('\n')}`);
+});

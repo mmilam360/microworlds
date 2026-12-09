@@ -1,7 +1,6 @@
 // COMMUNITY - warm social gatherings: townMeeting, wedding, funeralBell, bakeSale, fireSongs, snowAngels,
 // lanternWalk, danceInPlaza, storytimeAtFire, argueAtMarket, giftExchange, toast.
 import * as THREE from 'three';
-import { rnd, pick } from '../shapes.js';
 
 export default function register(R) {
   const { kit, geo } = R;

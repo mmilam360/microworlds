@@ -1,6 +1,6 @@
 // UPKEEP: daily texture tasks at the houses, cheap background scenes.
 import * as THREE from 'three';
-import { rbox, cyl, ball } from '../shapes.js';
+import { rbox } from '../shapes.js';
 
 export default function register(R) {
   const { kit, geo } = R;

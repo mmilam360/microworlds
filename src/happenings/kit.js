@@ -4,7 +4,7 @@
 // Hand-held tools (kit.tool.*) are built to be passed to H.item(ch, mesh, 'A'): origin at the grip, blade/head pointing along +Z/up.
 // Add new props in your own module if they are only yours; put them here when a second scenario wants them.
 import * as THREE from 'three';
-import { rbox, cyl, ball, cone } from '../shapes.js';
+import { rbox, cyl, ball } from '../shapes.js';
 
 const WOOD = '#9a7048', WOOD_D = '#6f4e30', WOOD_L = '#c19a68', IRON = '#6f6a73', CLOTH = '#e9e1cf', RED = '#c8553d';
 

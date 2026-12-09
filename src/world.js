@@ -11,7 +11,7 @@ import { WeatherFX } from './weather.js';
 import { RainStorm } from './rainstate.js';
 import { LightningStorm, LightningBoltFX } from './lightning.js';
 import { Character, CAST } from './characters.js';
-import { Brain, faceYaw } from './brain.js';
+import { Brain } from './brain.js';
 import { KayKitCharacter, rigReady as kaykitReady } from './kaykitrig.js';
 import { Director } from './director.js';
 import { fallbackSun, daylightFactor, isColdForBreath } from './live.js';
@@ -195,7 +195,7 @@ export class World {
     for (const o of this.obstacles) {
       if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
       // Furniture people sit on: only skipped when walking directly to/from a seat on that bench (or standing idle on it after rising), never for free() checks or distant travel.
-      if (o.soft && !solidSoft && (skipSoft || (to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 1.5) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
+      if (o.soft && !solidSoft && (skipSoft || (to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 0.8) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
       if (o.type === 'circle') {
         let dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz); const m = o.r + rad;
         if (d < m) { if (d < 1e-4) { dx = 1; dz = 0; d = 1; } p.x = o.x + (dx / d) * m; p.z = o.z + (dz / d) * m; }
@@ -618,6 +618,7 @@ export class World {
     this.theme.update(dt, env);
     this._projectiles(dt);
     this.fx.update(dt, { ...env, bounds: this.theme.bounds, splashZones: this.theme.splashZones });
+    for (const c of this.characters) c.brain.trackMotion(dt);
     for (const c of this.characters) c.brain.update(dt);
     for (const c of this.characters) c.update(dt, this.camYaw);
 

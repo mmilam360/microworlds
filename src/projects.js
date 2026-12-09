@@ -3,7 +3,7 @@
 // visibly stage by stage, and once finished it simply stays. The progress is saved, so a frame that was off for a week comes back
 // to a bigger village; if you have been away for hours, whatever was added since glows softly for a while (no text, ever).
 import * as THREE from 'three';
-import { rbox, cyl, cone, ball, glowMat, glowSprite, rnd, clamp } from './shapes.js';
+import { rbox, cyl, cone, ball, glowMat, glowSprite, rnd } from './shapes.js';
 import { faceYaw } from './brain.js';
 import { firePoolTex } from './props.js';
 import { workAtPoint } from './handwork.js';

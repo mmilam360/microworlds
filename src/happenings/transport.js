@@ -1,6 +1,6 @@
 // TRANSPORT - bikes, carts, rides, sleds, boats. Themes: the cyclist is at the frame and central; the motion is visible and playful.
 import * as THREE from 'three';
-import { rbox, cyl, ball, pick, rnd, lerp } from '../shapes.js';
+import { rbox, cyl, ball } from '../shapes.js';
 
 export default function register(R) {
   const { kit, geo } = R;

@@ -8,6 +8,7 @@
 // No LLM in the loop: moment-to-moment behaviour must be cheap and debuggable on a small device.
 import * as THREE from 'three';
 import { rnd, pick, clamp, wrapAngle, damp } from './shapes.js';
+import { planAvoid, pickGaze } from './pedestrians.js';
 
 export const faceYaw = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 
@@ -24,6 +25,64 @@ export class Brain {
     this.doorSpec = null; this.doorIdx = -1; this.doorPhase = null; this._doorSleep = false; this._doorOnDone = null; this._exitOpts = null; this._doorWaitT = 0;
     this._doorApproachMax = 22; this._doorStuckRef = 1e9; this._doorStuckT = 0; this._doorDetours = 0; this._sitDownT = 0;
     ch.nextLeaveAt = rnd(25, 70);
+    this.vel = { x: 0, z: 0 }; this._lp = null; this._avoidOff = 0; this._gzC = null; this._gzT = 0; this._gzLose = 0; this._gzVal = null;   // pedestrian sense: measured velocity, current sidestep, who I am watching
+    this._turnTo = null; this._sitFrom = null; this._sitDownT0 = 0.34;
+  }
+
+  /** Measured velocity (from where the body actually went, whoever moved it): what other people read to see who is coming. Runs before every brain updates. */
+  trackMotion(dt) {
+    const p = this.ch.root.position, lp = this._lp;
+    if (lp && dt > 0 && !this.ch.hidden) {
+      let vx = (p.x - lp.x) / dt, vz = (p.z - lp.z) / dt; const m = Math.hypot(vx, vz);
+      if (m > 3.4) { vx *= 3.4 / m; vz *= 3.4 / m; }
+      const k = Math.min(1, dt * 7); this.vel.x += (vx - this.vel.x) * k; this.vel.z += (vz - this.vel.z) * k;
+    } else { this.vel.x = 0; this.vel.z = 0; }
+    if (!lp) this._lp = { x: p.x, z: p.z }; else { lp.x = p.x; lp.z = p.z; }
+  }
+
+  /** Everyone I can see around me, as the planner wants them. `tx, tz` = where I am going (people I am walking up to on purpose are not obstacles).
+   *  Behind me I see nobody (they steer around me): the walker who is ahead has the right of way over the one catching up. */
+  _peers(range, fx, fz, tx, tz) {
+    const w = this.w, me = this.ch, p = me.root.position, out = [];
+    for (const c of w.characters) {
+      if (c === me || c.hidden || c.dragged) continue;
+      const q = c.root.position, rx = q.x - p.x, rz = q.z - p.z, d = Math.hypot(rx, rz);
+      if (d > range || d < 1e-3) continue;
+      if (tx != null && Math.hypot(q.x - tx, q.z - tz) < (this.radius() + c.brain.radius() + 0.35) * 1.3) continue;      // I am walking up to this person (chat, a hand-over, the next seat along)
+      if ((rx * fx + rz * fz) / d < -0.25 && d > 1.2) continue;
+      const v = c.brain.vel;
+      out.push({ c, x: q.x, z: q.z, vx: v.x, vz: v.z, r: c.brain.radius(), moving: Math.hypot(v.x, v.z) > 0.3, pri: c.brain.pri(), d });
+    }
+    return out;
+  }
+
+  /** Eyes: look at the person who is coming toward you (after a beat - nobody turns their head the instant), follow them as they pass,
+   *  and let go once they are behind. Only ever touches the head when nothing else is steering it. */
+  _gazeAt(c, dt) {
+    const ch = this.ch;
+    if (c) {
+      if (this._gzC !== c) {
+        // The beat before the head turns is cosmetic: derive it from sim state, never from Math.random(), so the
+        // town's seeded task lottery (and the stage fixture) is not perturbed by how many people happen to walk past.
+        this._gzC = c; this._gzN = (this._gzN || 0) + 1;
+        this._gzT = -(0.22 + ((ch.t * 7.13 + this._gzN * 0.618) % 1) * 0.4);
+      }
+      this._gzLose = 0; this._gzT += dt;
+      if (this._gzT >= 0 && (ch.lookYaw == null || ch.lookYaw === this._gzVal)) {
+        const p = ch.root.position, q = c.root.position;
+        this._gzVal = Math.atan2(q.x - p.x, q.z - p.z); ch.lookAtYaw(this._gzVal);
+      }
+    } else if (this._gzC) {
+      this._gzLose += dt;
+      if (this._gzLose > 0.45) { if (this._gzVal != null && ch.lookYaw === this._gzVal) ch.lookAtYaw(null); this._gzC = null; this._gzVal = null; }
+    }
+  }
+  /** Standing (or seated) people still watch somebody walking up to them. */
+  _standGaze(dt) {
+    const ch = this.ch, p = ch.root.position;
+    const near = this._peers(4.6, Math.sin(ch.root.rotation.y), Math.cos(ch.root.rotation.y), null, null).filter((q) => q.moving);
+    const gi = near.length ? pickGaze({ x: p.x, z: p.z, vx: 0, vz: 0 }, Math.sin(ch.root.rotation.y), Math.cos(ch.root.rotation.y), near, 4.4) : -1;
+    this._gazeAt(gi >= 0 ? near[gi].c : null, dt);
   }
 
   ctx() {
@@ -90,11 +149,29 @@ export class Brain {
     return out ? [{ x: out.x, z: out.z, detour: true, tol: 0.25 }, ...wps] : wps;
   }
 
+  /** Sitting down the way a person does: walk round to the FRONT of the bench (never through the back of it), stop a half step from the
+   *  seat, turn around, and back onto it. The extra points are marked as detours so a task's own waypoint indices stay what they were. */
+  _benchApproach(wps) {
+    const last = wps?.[wps.length - 1], bn = last?.bench;
+    if (!bn || last.y == null || last.yaw == null) return wps;
+    const p = this.ch.root.position, fx = Math.sin(last.yaw), fz = Math.cos(last.yaw);
+    const front = (p.x - last.x) * fx + (p.z - last.z) * fz;
+    const out = wps.slice(0, -1);
+    if (front < 0.4) {                                                    // coming from behind or beside: round the end of the bench, on the side I am already on
+      const sgn = ((p.x - bn.cx) * bn.dx + (p.z - bn.cz) * bn.dz) >= 0 ? 1 : -1;
+      out.push({ x: bn.cx + bn.dx * sgn * 1.75, z: bn.cz + bn.dz * sgn * 1.75, tol: 0.35, detour: true });
+    }
+    out.push({ x: last.x + fx * 1.0, z: last.z + fz * 1.0, tol: 0.3, detour: true });
+    out.push({ x: last.x + fx * 0.5, z: last.z + fz * 0.5, tol: 0.1, detour: true, pivot: true, yaw: last.yaw });
+    out.push(last);
+    return out;
+  }
+
   /** Start a task. `forcedWps` overrides the task's own waypoint logic (used by arrivals). */
   begin(task, forcedWps = null) {
     const w = this.w, ch = this.ch;
     w.release(ch);
-    this.st = {}; this.partner = null; this._sitDownT = 0;
+    this.st = {}; this.partner = null; this._sitDownT = 0; this._turnTo = null; this._sitFrom = null;
     if (task?.id !== 'stepInside') this.visitAt = null;
     const c = this.ctx();
     let wps = null;
@@ -107,7 +184,7 @@ export class Brain {
     if (farGate && ch.root.position.z < -90.5 && ch.root.position.x > -2.8 && ch.root.position.x < 1.0 && Math.hypot(wps[0].x - farGate.edge.x, wps[0].z - farGate.edge.z) > 1.0) {
       wps = [{ ...farGate.edge, tight: true }, { ...farGate.approach }, ...wps];
     }
-    wps = this._stepOffBench(w.route(ch.root.position, wps));
+    wps = this._stepOffBench(w.route(ch.root.position, this._benchApproach(wps)));
     this.task = task; this.lastTask = task.id; this.anchor = task.spot || (task.id === 'roast' ? 'fireStand' : 'none'); this.wps = wps; this.wpi = 0; w.director?.noteTask(ch, task.id); w.noteTaskStart?.(task, this.anchor);
     ch.pose = task.travelPose || 'idle';
     ch.speed = (task.speed || 1) * ch.pace(); // an unhurried pace matched to the body (and to the walk clip, so feet plant)
@@ -641,7 +718,7 @@ export class Brain {
   }
 
   afterDrop() {
-    this.cancelMicro(); this.w.release(this.ch); this.task = null; this.react = null; this.cmd = false; this.partner = null; this.visitAt = null; this._sitDownT = 0;
+    this.cancelMicro(); this.w.release(this.ch); this.task = null; this.react = null; this.cmd = false; this.partner = null; this.visitAt = null; this._sitDownT = 0; this._turnTo = null; this._sitFrom = null;
     this.ch.moving = false; this.state = 'idle'; this.timer = rnd(0.6, 1.4); this.ch.pose = 'idle';
   }
 
@@ -704,7 +781,7 @@ export class Brain {
       for (const o of w.obstacles) {
         if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
         let ox, oz, d, m;
-        if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 1.3 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going
+        if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 0.75 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going (the front of it, see _benchApproach)
         if (o.type === 'circle') {
           ox = p.x - o.x; oz = p.z - o.z; d = Math.hypot(ox, oz); m = o.r + 0.5;
         } else {
@@ -716,35 +793,30 @@ export class Brain {
         if (d < m && d >= 0) { const s = (m - Math.min(d, m)) / m * (d > 1e-3 ? 1 : 1); px += (ox / d) * s; pz += (oz / d) * s; }
       }
     }
-    // other people: personal space + yielding. Anyone ahead of me inside my path is steered around (never walked through);
-    // a standing person is simply an obstacle, two walkers meeting head-on settle it by priority (the junior slows and lets go).
+    // other people: look ahead a few seconds, see who will be in the way (a walker coming at me, someone standing in my line) and drift to
+    // one side EARLY, keeping to the right, so two people meeting both give a little; ease off when there is no room. Nobody is walked through.
     let yieldF = 1; const myR = this.radius(), tx0 = dx / dist, tz0 = dz / dist;
+    let gdx = tx0, gdz = tz0;
     if (!isDoorLeg) {
-      for (const c of w.characters) {
-        if (c === ch || c.hidden || c.dragged) continue;
-        const cx = c.root.position.x - p.x, cz = c.root.position.z - p.z, d = Math.hypot(cx, cz);
-        const space = myR + c.brain.radius() + 0.35;
-        if (d < 1e-3 || d > space * 2.4) continue;
-        if (Math.hypot(c.root.position.x - tx, c.root.position.z - tz) < space * 1.3) continue;   // I am walking up to this person (chat, a hand-over): no repulsion; the hard floor below still keeps bodies apart
-        const ahead = (cx * tx0 + cz * tz0) / d;                         // 1 = directly in my way
-        if (d < space) { const s2 = (space - d) / space; px -= (cx / d) * s2 * 1.1; pz -= (cz / d) * s2 * 1.1; }
-        if (ahead > 0.25 && d < space * 2.2) {
-          const cross = tx0 * cz - tz0 * cx;
-          const side = Math.abs(cross) < 0.22 * d ? 1 : (cross > 0 ? 1 : -1);   // nearly head-on: everyone keeps to the same hand, so two walkers pass instead of mirroring each other
-          px += -tz0 * side * (0.9 * ahead); pz += tx0 * side * (0.9 * ahead);
-          // two walkers closing on each other: the junior one eases off (never to a stop) and lets the other through
-          const theirMoving = c.moving && c.brain.state === 'travel';
-          if (theirMoving && d < space * 1.6 && this.pri() < c.brain.pri()) yieldF = Math.min(yieldF, clamp((d - space * 0.7) / (space * 0.9), 0.35, 1));
-        }
-      }
+      const peers = this._peers(7, tx0, tz0, tx, tz), gy0 = Math.atan2(tx0, tz0);
+      if (peers.length) {
+        const res = planAvoid({ x: p.x, z: p.z, speed: ch.speed * speedMul, r: myR, pri: this.pri(), prevOff: this._avoidOff }, gy0, peers);
+        this._avoidOff += clamp(res.off - this._avoidOff, -1.6 * dt, 1.6 * dt);
+        yieldF = res.speedF; this.lastAvoid = { n: peers.length, off: +res.off.toFixed(2), sf: res.speedF, tc: res.conflict ? +res.conflict.tc.toFixed(1) : null, dmin: res.conflict ? +res.conflict.dmin.toFixed(2) : null, sp: +(this.sp || 0).toFixed(2), who: res.conflict ? peers[res.conflict.i].c.name : null };
+        this._waitT = yieldF < 0.5 ? (this._waitT || 0) + dt : 0;
+        if (this._waitT > 3) yieldF = Math.max(yieldF, 0.55);                // nobody waits for ever in a crowded gap: creep on, the hard floor keeps bodies apart
+        const hy = ch.root.rotation.y, gi = pickGaze({ x: p.x, z: p.z, vx: this.vel.x, vz: this.vel.z }, Math.sin(hy), Math.cos(hy), peers, 5);
+        this._gazeAt(gi >= 0 ? peers[gi].c : null, dt);
+      } else { this._avoidOff *= Math.max(0, 1 - 2.5 * dt); this._waitT = 0; this._gazeAt(null, dt); }
+      if (Math.abs(this._avoidOff) > 1e-3) { const ga = gy0 + this._avoidOff; gdx = Math.sin(ga); gdz = Math.cos(ga); }
     }
-    this.yielding = yieldF < 0.6;
-    // Avoidance steers a walker around things; it must never turn them back toward where they came from. Crowds add up, so
+    this.yielding = yieldF < 0.6 && !(this._waitT > 3);
+    // Obstacle avoidance steers a walker around things; it must never turn them back toward where they came from. Crowds add up, so
     // cancel most of any component pointing away from the goal, and cap the total sideways shove.
     const back = px * tx0 + pz * tz0;
     if (back < 0) { px -= back * tx0 * 0.9; pz -= back * tz0 * 0.9; }
     const am = Math.hypot(px, pz) * 1.8; if (am > 1.1) { px *= 1.1 / am; pz *= 1.1 / am; }
-    let sx = dx / dist + px * 1.8, sz = dz / dist + pz * 1.8;
+    let sx = gdx + px * 1.8, sz = gdz + pz * 1.8;
     const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
     const want = Math.atan2(sx, sz); let hd = ch.root.rotation.y;
     const diff = wrapAngle(want - hd);
@@ -911,6 +983,7 @@ export class Brain {
 
     if (this.state === 'idle') {
       ch.moving = false; if (this.separate(dt)) return;
+      this._standGaze(dt);
       if (standingUp) { ch.pose = 'chairUp'; return; }
       if (this.frozen) { this.timer = 1e9; return; } // debug/test: no self-started behaviour (can still react / be pulled into a pair task)
       this.timer -= dt; this.microT -= dt;
@@ -933,12 +1006,23 @@ export class Brain {
       this.travelT += dt; this.microT -= dt;
       const wp = this.wps[this.wpi];
       const finalLeg = this.wpi >= this.wps.length - 1;
+      if (this._turnTo != null) {                                           // half a step in front of the seat: turn around on the spot, then back onto it
+        ch.moving = false; ch.pose = 'idle'; this.turnToward(this._turnTo, dt * 0.9);
+        if (Math.abs(wrapAngle(this._turnTo - ch.root.rotation.y)) < 0.14) {
+          this._turnTo = null; this._sitFrom = { x: p.x, z: p.z }; this.wpi = this.wps.length - 1; this._sitDownT = this._sitDownT0 = 0.62; ch.pose = 'chairDown';
+        }
+        return;
+      }
       if (this._sitDownT > 0 && finalLeg && wp?.y != null && wp.y > gY + 0.15) {
         // Smooth seated transition (Sit_Chair_Down) before entering bench perform (Sit_Chair_Idle)
         ch.moving = false; ch.pose = 'chairDown';
         if (wp.yaw != null) this.turnToward(wp.yaw, dt);
+        if (this._sitFrom) {                                                // backing onto the seat while lowering, not teleporting onto it
+          const u = clamp(1 - this._sitDownT / this._sitDownT0, 0, 1), e = u * u * (3 - 2 * u);
+          p.x = this._sitFrom.x + (wp.x - this._sitFrom.x) * e; p.z = this._sitFrom.z + (wp.z - this._sitFrom.z) * e;
+        }
         this._sitDownT -= dt;
-        if (this._sitDownT <= 0) { this._sitDownT = 0; this.arrive(); }
+        if (this._sitDownT <= 0) { this._sitDownT = 0; this._sitFrom = null; this.arrive(); }
         return;
       }
       const d = this.moveToward(wp.x, wp.z, dt);
@@ -952,8 +1036,9 @@ export class Brain {
       const tol = wp.y != null ? 0.05 : wp.tol ?? ((finalLeg || wp.tight || wp.gate) ? 0.09 : 0.45); // only the destination (and lane/corridor points) need precision
       if (d < tol) {
         this.stuckRef = 1e9; this.stuckT = 0;
+        if (wp.pivot && !this.cmd) { this._turnTo = wp.yaw; ch.moving = false; return; }
         if (finalLeg && wp.y != null && wp.y > gY + 0.15 && !this.cmd && !this.task?.offstage && !this.task?.hide) {
-          this._sitDownT = 0.34; ch.moving = false; ch.pose = 'chairDown';
+          this._sitDownT = this._sitDownT0 = 0.34; ch.moving = false; ch.pose = 'chairDown';
           return;
         }
         this.wpi++;
@@ -969,6 +1054,7 @@ export class Brain {
     if (this.state === 'perform') {
       ch.moving = false; if (this.separate(dt)) return;
       const t = this.task, last = this.wps[this.wps.length - 1];
+      if (ch.pose === 'sit' && !t?.look) this._standGaze(dt);
       if (last.yaw != null) this.turnToward(last.yaw, dt);
       else if (this.faceTo != null) this.turnToward(this.faceTo, dt);
       if (t?.look) ch.lookAtYaw(ch.root.rotation.y + Math.sin(ch.t * 1.1) * 0.9);

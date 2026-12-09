@@ -1,6 +1,6 @@
 // VISITORS & MYSTERIES - strangers passing through the village, bringing curiosity and small events.
 import * as THREE from 'three';
-import { rbox, cyl, ball, cone, rnd, pick, clamp } from '../shapes.js';
+import { rbox, cyl, ball, cone, rnd } from '../shapes.js';
 
 export default function register(R) {
   const { kit, geo } = R;

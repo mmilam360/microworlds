@@ -8,7 +8,7 @@
 //                                          somebody can do something (benches, ice, stalls, the tree...), all in Blender coordinates
 // Blender (x, y forward, z up)  ->  engine (x, y up, -z):   ex = bx, ey = bz, ez = -by
 import * as THREE from 'three';
-import { makeFire, makeSnowman, makeBall } from './props.js';
+import { makeFire, makeBall } from './props.js';
 import { commonTasks, commonMicros, arriveTask, makePairTask, findPartner } from './npc.js';
 import { faceYaw } from './brain.js';
 import { makeSetPieces } from './setpieces.js';
@@ -25,7 +25,7 @@ import { rbox, cyl, ball, rnd, pick, clamp, glowSprite } from './shapes.js';
 import { CAST } from './characters.js';
 import { makeTrampleMap, makeTrampleOverlay, makeTrampleSaver } from './snowmemory.js';
 import { ritualMul, activeRitual, RITUALS } from './rituals.js';
-import { makeArcState, tickArcs, arcOf, soupPhase, canBringSoup, noteBowl, bowlsToday, noteMeeting, lanternHung, ARCS } from './arcs.js';
+import { makeArcState, tickArcs, arcOf, soupPhase, canBringSoup, noteBowl, noteMeeting, lanternHung, ARCS } from './arcs.js';
 
 export const STREET_Y = 0.05;                                        // the cobbles stand 5 cm above the (flat) snow: people walk on top of them
 export const PLATE_CAM = { pos: [0, 17, 56], target: [0, 3.62, -10], frameW: 62.53, frameH: 35.17 };   // engine coordinates; matches the Blender camera + shift lens
@@ -524,6 +524,7 @@ export function buildVictorian(world) {
       const a = seats[i], b = j >= 0 ? seats[j] : a; used.add(i); used.add(j);
       const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, dx = j >= 0 ? (b.x - a.x) / best : 1, dz = j >= 0 ? (b.z - a.z) / best : 0;
       for (const k of [-0.6, 0, 0.6]) obstacles.push({ type: 'circle', x: cx + dx * k, z: cz + dz * k, r: 0.36, soft: true });
+      a.bench = b.bench = { cx, cz, dx, dz };                                          // seats know their bench: people walk round to the front of it to sit
     }
   }
   // Add outer-ring fireStand spots in the open cobble gaps between the three fire benches (well clear of soft bench circles).

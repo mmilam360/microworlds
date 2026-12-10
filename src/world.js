@@ -1,8 +1,9 @@
 // World = renderer + fixed shift-lens camera + lighting + time-of-day + weather + Victorian theme + cast.
 // It owns no sensors: main.js feeds it events (quake/gust/wave/lights/viewer) so the same world
-// runs from a webcam, from keyboard/UI triggers, or from real device sensors.
+// runs from a webcam, from a paired iPhone sensor companion, or from real device sensors.
 import { MiniaturePost } from './post.js';
 import { Stage } from './stage.js';
+import { detectPerfProfile, FrameBudget } from './perf.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildVictorian } from './victorian.js';
@@ -15,43 +16,88 @@ import { Brain } from './brain.js';
 import { KayKitCharacter, rigReady as kaykitReady } from './kaykitrig.js';
 import { Director } from './director.js';
 import { fallbackSun, daylightFactor, isColdForBreath } from './live.js';
-import { clamp, lerp, damp, rnd, pick, smoothstep } from './shapes.js';
+import { clamp, lerp, damp, rnd, pick, smoothstep, blobTexture } from './shapes.js';
 
 const DEG = Math.PI / 180;
 const C = (h) => new THREE.Color(h);
 
-// lighting keyframes (night / dusk / day); theme.sky supplies the sky gradient per phase
-const LIGHT = {
-  night: { hemiSky: '#3a4a92', hemiGround: '#141a38', hemiI: 0.36, sun: '#7e96ff', sunI: 0.8, fillI: 0.04, env: 0.05, exposure: 1.0 },
-  dusk:  { hemiSky: '#ffd2b0', hemiGround: '#6a5a7e', hemiI: 0.9, sun: '#ff9d5c', sunI: 1.7, fillI: 0.25, env: 0.18, exposure: 1.05 },
-  day:   { hemiSky: '#ffffff', hemiGround: '#cdd7e4', hemiI: 1.35, sun: '#fff1d6', sunI: 2.2, fillI: 0.6, env: 0.3, exposure: 1.05 },
+// Pre-allocated lighting keyframes (zero per-frame THREE.Color allocations)
+const LIGHT_SRC = {
+  night: { hemiSky: C('#3a4a92'), hemiGround: C('#141a38'), hemiI: 0.36, sun: C('#7e96ff'), sunI: 0.8, fillI: 0.04, env: 0.05, exposure: 1.0 },
+  dusk:  { hemiSky: C('#ffd2b0'), hemiGround: C('#6a5a7e'), hemiI: 0.9,  sun: C('#ff9d5c'), sunI: 1.7, fillI: 0.25, env: 0.18, exposure: 1.05 },
+  day:   { hemiSky: C('#ffffff'), hemiGround: C('#cdd7e4'), hemiI: 1.35, sun: C('#fff1d6'), sunI: 2.2, fillI: 0.6,  env: 0.3,  exposure: 1.05 },
 };
-const mixLight = (d) => {
-  const a = d >= 0.5 ? LIGHT.dusk : LIGHT.night, b = d >= 0.5 ? LIGHT.day : LIGHT.dusk, t = d >= 0.5 ? (d - 0.5) * 2 : d * 2;
-  const o = {};
-  for (const k of Object.keys(a)) o[k] = typeof a[k] === 'number' ? lerp(a[k], b[k], t) : C(a[k]).lerp(C(b[k]), t);
-  return o;
-};
+const _mixOut = { hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), sun: new THREE.Color(), hemiI: 1, sunI: 1, fillI: 0.3, env: 0.2, exposure: 1 };
+const _stormTopBase = C('#6f7a89'), _stormBotBase = C('#a9b2bd');
+const _tmpColA = new THREE.Color(), _tmpColB = new THREE.Color(), _tmpColC = new THREE.Color();
+
+function mixLight(d) {
+  const a = d >= 0.5 ? LIGHT_SRC.dusk : LIGHT_SRC.night;
+  const b = d >= 0.5 ? LIGHT_SRC.day : LIGHT_SRC.dusk;
+  const t = d >= 0.5 ? (d - 0.5) * 2 : d * 2;
+  _mixOut.hemiSky.copy(a.hemiSky).lerp(b.hemiSky, t);
+  _mixOut.hemiGround.copy(a.hemiGround).lerp(b.hemiGround, t);
+  _mixOut.sun.copy(a.sun).lerp(b.sun, t);
+  _mixOut.hemiI = lerp(a.hemiI, b.hemiI, t);
+  _mixOut.sunI = lerp(a.sunI, b.sunI, t);
+  _mixOut.fillI = lerp(a.fillI, b.fillI, t);
+  _mixOut.env = lerp(a.env, b.env, t);
+  _mixOut.exposure = lerp(a.exposure, b.exposure, t);
+  return _mixOut;
+}
+
+function setFlatShadowMatrix(arr, idx, x, y, z, s) {
+  const b = idx * 16;
+  arr[b] = s; arr[b + 1] = 0; arr[b + 2] = 0;  arr[b + 3] = 0;
+  arr[b + 4] = 0; arr[b + 5] = 0; arr[b + 6] = -s; arr[b + 7] = 0;
+  arr[b + 8] = 0; arr[b + 9] = 1; arr[b + 10] = 0; arr[b + 11] = 0;
+  arr[b + 12] = x; arr[b + 13] = y; arr[b + 14] = z; arr[b + 15] = 1;
+}
 
 const BOOT_GRACE = 45;   // seconds of world time after opening during which a change of hour is taken at once, not walked into
 
 export class World {
   constructor(container, opts = {}) {
     this.container = container;
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    this.perf = opts.perf || detectPerfProfile();
+    this.frameBudget = new FrameBudget();
+
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: !this.perf.isTV, alpha: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.perf.dprCap));
+    // Victorian's town shadows are path-traced in the plate + grounded by instanced blobShadows;
+    // on Fire TV / Mali GPUs, skipping the extra shadow-map render pass cuts an entire GPU pass + ~30 shadow calls.
+    r.shadowMap.enabled = !this.perf.isTV; r.shadowMap.type = THREE.PCFShadowMap;
+    r.shadowMap.autoUpdate = this.perf.shadowEvery <= 1;
+    r.shadowMap.needsUpdate = true;
+    this._shadowFrame = 0;
+    this._shadowEvery = this.perf.shadowEvery;
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(r.domElement);
     r.domElement.style.display = 'block';
-    this.post = new MiniaturePost(r); if (opts.post != null) this.post.setLevel(+opts.post, true);         // ?post=0 plain, 1 blur only, 2 full
+
+    this.post = new MiniaturePost(r, {
+      maxDim: this.perf.postMaxDim,
+      maxSamples: this.perf.postMsaa,
+      highTaps: this.perf.postTaps,
+      onLevelChange: (lvl) => {
+        if (this.perf.isTV) {
+          this._shadowEvery = lvl >= 2 ? 2 : lvl === 1 ? 3 : 4;
+          this.renderer.shadowMap.autoUpdate = false;
+        }
+      },
+    });
+    if (opts.post != null) this.post.setLevel(+opts.post, true);
     this._lastRender = performance.now();
-    this.stage = new Stage(this, { on: opts.stage !== '0' && opts.stage !== 0 });                       // ?stage=0 switches the scene director off (QA baseline)
+    this.stage = new Stage(this, { on: opts.stage !== '0' && opts.stage !== 0 });
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog('#dfe9f4', 400, 800);
     const pm = new THREE.PMREMGenerator(r);
-    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.3;
+    const roomEnv = new RoomEnvironment();
+    this.scene.environment = pm.fromScene(roomEnv, 0.04).texture;
+    this.scene.environmentIntensity = 0.3;
+    roomEnv.dispose();
+    pm.dispose();
 
     this.persp = new THREE.PerspectiveCamera(30, 4 / 3, 0.5, 220);
     this.camera = this.persp;
@@ -59,17 +105,24 @@ export class World {
 
     this.hemi = new THREE.HemisphereLight('#ffffff', '#cccccc', 1);
     this.sun = new THREE.DirectionalLight('#ffffff', 2);
-    this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.castShadow = !this.perf.isTV; this.sun.shadow.mapSize.set(this.perf.shadowSize, this.perf.shadowSize);
     Object.assign(this.sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 90 });
-    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03; this.sun.shadow.radius = 4;
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03; this.sun.shadow.radius = this.perf.isTV ? 2 : 4;
     this.fill = new THREE.DirectionalLight('#cfe0ff', 0.4); this.fill.position.set(14, 8, 18);
     this.flashLight = new THREE.AmbientLight('#dfe8ff', 0);
-    this.roomLamp = new THREE.DirectionalLight('#fff0d4', 0); this.roomLamp.position.set(0, 30, 70);   // the room's own lamp, shining in from out front
+    this.roomLamp = new THREE.DirectionalLight('#fff0d4', 0); this.roomLamp.position.set(0, 30, 70);
     this.scene.add(this.hemi, this.sun, this.sun.target, this.fill, this.flashLight, this.roomLamp, this.roomLamp.target);
 
     this.diorama = new THREE.Group(); this.scene.add(this.diorama);
     this.charGroup = new THREE.Group(); this.diorama.add(this.charGroup);
+    // Single InstancedMesh for all KayKit villagers' ground contact shadows (18 draws -> 1 draw; lives in diorama, not charGroup, to preserve charGroup child count checks)
+    this._charShadowMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: 0.6, depthWrite: false });
+    this._charShadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.95, 0.95), this._charShadowMat, 32);
+    this._charShadows.frustumCulled = false; this._charShadows.renderOrder = 1; this._charShadows.visible = false; this._charShadows.count = 0;
+    this.diorama.add(this._charShadows);
+
     this.fx = new WeatherFX(this.diorama);
+    this.fx.setQualityScale(this.perf.particleScale);
     this.rainStorm = new RainStorm({ seed: opts.rainSeed ?? null });
     this.lightning = new LightningStorm({ seed: opts.rainSeed ?? null });
     this.boltFx = new LightningBoltFX(this.diorama);
@@ -87,6 +140,9 @@ export class World {
       wetness: 0, puddles: 0, rainHaze: 0, rainState: null, lightning: null,
       viewer: { present: false, people: 0, audience: 'unknown', x: 0.5, y: 0.5 }, windDir: 1, lively: 0, audio: 0,
     };
+    this._skyTop = new THREE.Color(); this._skyBot = new THREE.Color();
+    this._skyPal = null; this._lmGround = null;
+    this._fxEnv = null;
     this.director = new Director(this, { storage: (() => { try { return window.localStorage; } catch { return null; } })() });
     this.director.onDayRoll = (info) => this._onDayRoll(info);
     this.onEvent = null; this.onTaskAbort = null; this._skyCss = '';
@@ -145,19 +201,26 @@ export class World {
   }
 
   // ---------------------------------------------------------------- theme / cast
-  setTheme(id = 'victorian') {
+  setTheme() {
     const resolvedId = 'victorian';
     this.onResizeTheme = null;
     if (this.theme) { this.diorama.remove(this.theme.group); }
     for (const c of this.characters) this.charGroup.remove(c.root);
     this.characters = []; this.obstacles = [];
-    this._later = []; // pending reactions belong to the old cast
+    this._later = [];
     this.theme = buildVictorian(this);
     this.diorama.add(this.theme.group);
-    this.diorama.remove(this.charGroup); this.diorama.add(this.charGroup); // chars draw after theme
+    this.diorama.remove(this.charGroup); this.diorama.add(this.charGroup);
+    this.diorama.remove(this._charShadows); this.diorama.add(this._charShadows);
     this.obstacles = this.theme.obstacles;
     this.themeId = resolvedId;
     this.sky = { ...this.theme.sky };
+    this._skyPal = {
+      day: [C(this.sky.day[0]), C(this.sky.day[1])],
+      dusk: [C(this.sky.dusk[0]), C(this.sky.dusk[1])],
+      night: [C(this.sky.night[0]), C(this.sky.night[1])],
+    };
+    this._lmGround = this.theme.lightMul?.ground ? C(this.theme.lightMul.ground) : null;
     this.cloudDay = this.theme.cloudColor;
     this.camera = this.persp;
     this.renderer.toneMapping = this.theme.toneMapping === 'neutral' ? THREE.NeutralToneMapping : this.theme.toneMapping === 'none' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
@@ -171,14 +234,14 @@ export class World {
     this.container.style.background = this.theme.wallBg || '';
     this.resize();
     const owl = pick(CAST.filter((c) => !c.kid)).name;
-    for (const spec of (this.theme.cast || CAST)) {                               // a wide town can have a bigger population than the box
+    for (const spec of (this.theme.cast || CAST)) {
       const outfit = this.director.dayOutfit(spec.name, this.theme.outfits[spec.name]);
       const ch = (this.rigMode === 'kaykit' && kaykitReady(spec.name))
         ? new KayKitCharacter(spec, outfit)
         : new Character(spec, outfit);
       ch.nightOwl = spec.name === owl;
       if (this.theme.charScale) ch.baseScale *= this.theme.charScale;
-      const p = this.randomPoint(true) || { x: 0, z: 0 };                          // everyone starts in the town, never offstage
+      const p = this.randomPoint(true) || { x: 0, z: 0 };
       ch.root.position.set(p.x, 0, p.z); ch.root.rotation.y = rnd(-3, 3);
       new Brain(ch, this); this.characters.push(ch); this.charGroup.add(ch.root);
     }
@@ -194,7 +257,6 @@ export class World {
     const skipSoft = !!opts?.skipSoft;
     for (const o of this.obstacles) {
       if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
-      // Furniture people sit on: only skipped when walking directly to/from a seat on that bench (or standing idle on it after rising), never for free() checks or distant travel.
       if (o.soft && !solidSoft && (skipSoft || (to && Math.hypot(to.x - o.x, to.z - o.z) < o.r + 0.8) || (!to && Math.hypot(p.x - o.x, p.z - o.z) < o.r))) continue;
       if (o.type === 'circle') {
         let dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz); const m = o.r + rad;
@@ -207,10 +269,6 @@ export class World {
     return p;
   }
 
-  /** Reusable physical doorway API for Brain tasks and Happenings generators:
-   *  `world.door(ch, houseOrDoor).enter(opts)` walks ch through the facade until 100% occluded and hides them.
-   *  `world.door(ch, houseOrDoor).exit(opts)` reveals ch at the occluded interior point and walks them out onto the porch.
-   *  Both return a yieldable waiter `{ value, tick(dt) }` usable directly with `yield` in happening generators. */
   door(ch, houseOrDoor = null) {
     const w = this;
     const spec = w.theme?.doorFor ? w.theme.doorFor(houseOrDoor) : null;
@@ -284,7 +342,6 @@ export class World {
     };
   }
   free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2, null, true); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
-  /** Themes with real streets (theme.pathfind) get routes around houses and stalls; the open snow box walks straight as ever. */
   route(from, wps) {
     const th = this.theme; if (!th.pathfind) return wps;
     const sig = th.obstacles.length;
@@ -293,14 +350,12 @@ export class World {
   }
   randomPoint(front = false) {
     const b = this.theme.bounds;
-    // a theme with a back country (deepZ) sends only some of the wandering out into it: most strolls stay near the village
     const deep = !front && b.deepZ != null && Math.random() < 0.14;
     const z0 = deep ? b.minZ + 0.4 : (b.deepZ ?? b.minZ) + 0.4, z1 = deep ? b.deepZ - 0.2 : b.maxZ - 0.4;
     for (let i = 0; i < 14; i++) { const p = { x: rnd(b.minX + 0.4, b.maxX - 0.4), z: rnd(z0, z1) }; if (this.free(p)) return p; }
     return null;
   }
   hasFree(name) { const s = this.theme.spots[name]; return !!s && s.some((x) => x.shared || !x.by); }
-  /** Minimum clearance from a spot to any other visible character. */
   spotClearDist(s, ch) {
     let best = 1e9;
     for (const o of this.characters) {
@@ -310,7 +365,6 @@ export class World {
     }
     return best;
   }
-  /** A spot is clear when nobody (else) is standing on it: a task that just ended releases its spot while its person is still there. */
   spotClear(s, ch) { return this.spotClearDist(s, ch) >= 1.0; }
   claim(name, ch) {
     const s = (this.theme.spots[name] || []).filter((x) => x.shared || !x.by);
@@ -320,14 +374,10 @@ export class World {
     let pool = clear;
     if (!pool.length) {
       const soft = s.filter((x) => this.spotClearDist(x, ch) >= 0.7);
-      // Always honor hasFree(name): if every unclaimed slot has a recent bystander within 0.7 m (e.g. a 1-slot anchor like birdFeeder),
-      // pick the slot with maximum clearance rather than returning null; Brain.separate() clears bystanders as the claimant arrives.
       pool = soft.length ? soft : [s.slice().sort((a, b) => this.spotClearDist(b, ch) - this.spotClearDist(a, ch))[0]];
     }
-    // When the scene director is active and scenes are scarce, prefer an open slot that actually pairs with a loner (e.g. adjacent bench seat / pond edge) instead of scattering across town.
     const staged = this.stage?.preferSlots?.(pool, ch);
     if (staged?.length) pool = staged;
-    // For multi-slot anchors (like the bonfire ring), prefer one of the nearer open slots so walkers don't cut across a crowd to the opposite side.
     else if (pool.length > 3 && ch?.root?.position) {
       const px = ch.root.position.x, pz = ch.root.position.z;
       pool = pool.slice().sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)).slice(0, Math.min(4, pool.length));
@@ -336,7 +386,6 @@ export class World {
   }
   release(ch) { for (const k in this.theme.spots) for (const s of this.theme.spots[k]) if (s.by === ch) s.by = null; }
 
-  /** Throw/drop a mesh along an arc. onLand runs once when it arrives. ease:'fall' = pure gravity drop. */
   launch(mesh, from, to, dur, { arc = 0.8, ease = 'linear', onLand } = {}) {
     const v3 = (v) => (v?.isVector3 ? v.clone() : new THREE.Vector3(v?.x ?? 0, v?.y ?? 0, v?.z ?? 0));
     const A = v3(from), B = v3(to);
@@ -353,16 +402,17 @@ export class World {
     }
   }
 
-  // ---------------------------------------------------------------- external controls
+  // ---------------------------------------------------------------- external controls (physical room -> living world)
   setViewer(v) {
     const was = this.env.viewer.present;
     Object.assign(this.env.viewer, v);
     if (!was && v.present) this.viewerArrived(); else if (was && !v.present) this.viewerLeft();
   }
-  /** Someone walked up to the frame: a few villagers walk out through the door to greet, kids first, and everyone nearby turns. */
-  viewerArrived() {
-    if (this.t < BOOT_GRACE) return;                                                // the page just opened: whoever is at the screen is not 'walking up' to it
-    if (this._greetT && this.t - this._greetT < 25) return;                        // not every footstep in the room
+  /** Someone walked up to the frame: kids-first porch greeting from indoors, plus 2-3 free foreground villagers
+   *  noticing and greeting warmly with natural staggered timing (never interrupting errands/happenings). */
+  viewerArrived({ force = false } = {}) {
+    if (!force && this.t < BOOT_GRACE) return;
+    if (!force && this._greetT && this.t - this._greetT < 25) return;
     this._greetT = this.t;
     const porch = this.theme.spots.home?.[0]; if (!porch) return;
     const greetTask = this.theme.tasks.find?.((t) => t.id === 'greetViewer') || this.theme.tasks[0];
@@ -372,16 +422,34 @@ export class World {
     picks.forEach((c, k) => this.later(0.4 + k * 1.1, () => {
       if (c.hidden && c.brain.hiddenKind === 'home') c.brain.exitHome({ afterTask: greetTask });
     }));
-    const door = { x: porch.x + 0.1, z: porch.z + 1.6 };
-    for (const c of this.characters) if (!c.hidden && c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit' && Math.random() < 0.5) this.later(0.3 + Math.random(), () => c.brain.reactTo('wave', { toward: door }));
+    // Outdoor villagers in the front square notice the viewer naturally (kids first, varied glances & waves)
+    const frontFree = this.characters
+      .filter((c) => !c.hidden && !c.dragged && c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit' && c.brain.state !== 'react' && !c.brain.frozen && !c.brain.scripted && c.z > -22)
+      .sort((a, b) => (b.kid ? 1 : 0) - (a.kid ? 1 : 0) || b.z - a.z);
+    const wantGreet = Math.max(0, 3 - picks.length);
+    let greeted = 0;
+    for (const c of frontFree) {
+      if (greeted < wantGreet && !c.brain.task?.errand && !c.brain.task?.noAbort) {
+        const delay = 0.25 + greeted * 0.55 + ((c.t * 2.13) % 0.35);
+        const doWave = greeted < 2 || c.kid;
+        this.later(delay, () => {
+          if (!c.hidden && c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit' && !c.brain.frozen) {
+            c.brain.reactTo(doWave ? 'wave' : 'notice', { toward: 'camera', wave: doWave, kidAudience: this.env.viewer.audience === 'kid' });
+          }
+        });
+        greeted++;
+      } else if (Math.random() < 0.35) {
+        const delay = 0.4 + ((c.t * 3.71) % 0.9);
+        this.later(delay, () => {
+          if (!c.hidden && c.brain.state !== 'doorEnter' && c.brain.state !== 'doorExit') c.brain.reactTo('notice', { toward: 'camera', wave: false });
+        });
+      }
+    }
+    this.emit('viewerArrived', { porchCount: picks.length, outdoorCount: greeted });
   }
   viewerLeft() { /* they drift back to their day on their own */ }
   setRoomDark(dark) { if (dark !== this.time.roomDark) this._switchT = 2.5; this.time.roomDark = dark; if (this.t < BOOT_GRACE) this.settleHour(); this.emit('lights', { on: !dark }); }
-  /**
-   * A lamp in the room was just switched (sensed on the frame it happened). On: the light floods into the box - a glare
-   * that blooms at once and fades as eyes adjust, and the villagers squint up at it, shade their eyes, flinch, point.
-   * Off: the box drops into shadow and they look up and around for where the light went. Never everyone the same way.
-   */
+
   lightStep(dir, mag = 0.6) {
     const night = this.env.night > 0.5;
     if (dir > 0) { this.glare = Math.max(this.glare || 0, 0.55 + 0.45 * mag); this.glareHold = 0.5; }
@@ -389,7 +457,7 @@ export class World {
     const awake = this.characters.filter((c) => !c.hidden && !c.dragged);
     const p = dir > 0 ? clamp(0.55 + mag * 0.4 + (night ? 0.1 : 0), 0, 0.95) : clamp(0.45 + mag * 0.35, 0, 0.85);
     for (const c of awake) if (Math.random() < p) this.later(0.02 + Math.random() * (dir > 0 ? 0.22 : 0.4), () => c.brain.reactTo(dir > 0 ? 'glare' : 'dimmed', { level: mag }));
-    if (dir > 0 && night) {                                                   // the light woke someone: a face stepping out of the door to see what it is
+    if (dir > 0 && night) {
       const inside = this.characters.filter((c) => c.hidden && c.brain.hiddenKind === 'home');
       const who = inside.find((c) => c.kid) || inside[0];
       if (who && Math.random() < 0.55) this.later(0.6 + Math.random() * 0.8, () => { if (who.hidden) who.brain.exitHome({ afterReact: ['glare', { level: mag }] }); });
@@ -398,11 +466,7 @@ export class World {
   }
   setTimeMode(mode) { this.time.mode = mode; if (this.t < BOOT_GRACE) this.settleHour(); }
   setLiveSun(sun) { this.time.sun = sun; if (this.t < BOOT_GRACE) this.settleHour(); }
-  /**
-   * The world opens AT the hour it is, not at noon falling into it: daylight snaps to the clock (and the live sun when it
-   * arrives a moment later), and at night the villagers who sleep are already in bed - nobody sets off for the door when the
-   * page starts. Only runs in the first seconds of a session; real dusk later in the run is a gentle, staggered bedtime.
-   */
+
   settleHour() {
     this._switchT = 0; this.daylight = this._targetDaylight(); this.env.night = 1 - this.daylight;
     const inBed = (c) => c.hidden && c.brain.hiddenKind === 'home' && c.brain.task?.sleep;
@@ -411,8 +475,8 @@ export class World {
       for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
       let n = this.characters.filter(inBed).length;
       for (const c of pool) { if (n >= cap) break; if (!inBed(c) && c.brain.tuckIn()) n++; }
-      for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask('sleepCap');      // bound for bed past the cap: carries on with the night
-    } else if (this.env.night < 0.4) this.characters.filter(inBed).forEach((c, k) => this.later(k * 1.5 + Math.random() * 0.6, () => { if (inBed(c)) c.brain.exitHome(); }));   // staggered: one after another through the door
+      for (const c of this.characters) if (!c.hidden && c.brain.task?.sleep) c.brain.endTask('sleepCap');
+    } else if (this.env.night < 0.4) this.characters.filter(inBed).forEach((c, k) => this.later(k * 1.5 + Math.random() * 0.6, () => { if (inBed(c)) c.brain.exitHome(); }));
   }
   setWeather(target) { Object.assign(this.weatherTarget, target); }
   setRainRegime(name, opts) { this.rainStorm?.setRegime(name, opts); }
@@ -422,7 +486,6 @@ export class World {
     this.lightning?.setSeed(seed);
     this.fx?.setSeed(seed);
   }
-  /** Force a real world-space lightning strike (used by happenings & dev/QA). Obeys photosensitivity caps. */
   triggerLightning(kind = 'mid', opts = {}) {
     const strike = this.lightning?.trigger(kind, opts);
     if (strike) this._onLightningStrike(strike);
@@ -434,7 +497,6 @@ export class World {
       id: strike.id, kind: strike.kind, distM: strike.distM, delay: strike.delay,
       x: +strike.x.toFixed(1), z: +strike.z.toFixed(1), hasBolt: strike.hasBolt,
     });
-    // Thunder arrives after distance-scaled acoustic delay (0.38..8.2 s), with staggered, varied villager reactions
     const intensity = strike.kind === 'near' ? 0.92 : strike.kind === 'mid' ? 0.60 : 0.32;
     this.later(strike.delay, () => {
       this.emit('thunder', {
@@ -456,34 +518,56 @@ export class World {
     });
   }
 
-  /** A real shake of the frame itself. Only a heavy thump from the room ever causes this (rare); `strength` 0..1 scales how much. */
+  /** A real shake of the miniature world itself (camera stays 100% locked!). Only a heavy thump from the room causes this. */
   quake(strength = 1) {
     this.q = { t: 0, dur: 1.8 + strength * 1.6, amp: strength };
     for (const c of this.characters) { if (strength > 0.65 || Math.random() < 0.5) c.brain.reactTo(strength > 0.65 ? 'quake' : (Math.random() < 0.5 ? 'startle' : 'notice')); }
     this.theme.onQuake?.(strength);
+    this.theme?.props?.wildlife?.scatter?.();
+    if (strength >= 0.55) this.theme?.props?.wildlife?.spookCat?.();
     for (let i = 0; i < 8 + Math.round(strength * 8); i++) {
       const b = this.theme.bounds, x = rnd(b.minX, b.maxX), z = rnd(b.minZ, b.maxZ);
       this.fx.puff(x, 0.15, z, { color: '#f4f8fc', size: 0.26, grow: 2.2, life: 1.8, vy: 0.45, vx: (Math.random() - 0.5) * 0.5, vz: (Math.random() - 0.5) * 0.5, opacity: 0.5 });
     }
     this.emit('quake', { strength });
   }
-  /** A push of air. `dir` is +1 (toward screen right) or -1 (left); 0 picks a side at random. Characters react in different, random ways. */
+  /** A directional push of air sweeping across the street from upwind to downwind. `dir` is +1 (right) or -1 (left). */
   gust(i = 1, dir = 0) {
     const d = dir || (Math.random() < 0.5 ? -1 : 1);
-    this.gustVal = Math.max(this.gustVal, i); this.gustDir = d; this.gustDirT = 3 + i * 1.6;
-    this.theme.onBlow?.(i);
+    this.gustVal = Math.max(this.gustVal, i); this.gustDir = d; this.gustDirT = 3.2 + i * 1.6;
+    this.theme.onBlow?.(i, d);
     const p = clamp(0.3 + i * 0.5, 0, 0.95);
-    for (const c of this.characters) if (!c.hidden && Math.random() < p) this.later(Math.random() * 0.45, () => c.brain.reactTo('gust', { dir: d, level: i })); // the wave reaches them one after another
-    const b = this.theme.bounds, x0 = d > 0 ? b.minX - 0.5 : b.maxX + 0.5;
-    for (let k = 0; k < 12; k++) this.fx.puff(x0, rnd(0.3, 2.8), rnd(b.minZ, b.maxZ), { color: '#ffffff', size: 0.08, grow: 0.4, life: 2.4, vx: d * (5 + i * 3), vy: rnd(-0.1, 0.3), opacity: 0.8 });
+    const b = this.theme.bounds, spanX = Math.max(1, b.maxX - b.minX);
+    // Wave propagation: upwind villagers feel the gust first, downwind villagers ~0.5s later
+    for (const c of this.characters) {
+      if (!c.hidden && Math.random() < p) {
+        const u = clamp((d > 0 ? c.x - b.minX : b.maxX - c.x) / spanX, 0, 1);
+        const waveDelay = u * 0.48 + ((c.t * 3.17) % 0.14);
+        this.later(waveDelay, () => { if (!c.hidden) c.brain.reactTo('gust', { dir: d, level: i }); });
+      }
+    }
+    // Crisp directional spindrift ribbons sweeping across the street & square
+    const x0 = d > 0 ? Math.max(b.minX - 0.5, -26) : Math.min(b.maxX + 0.5, 26);
+    const count = Math.min(18, 10 + Math.round(i * 6));
+    for (let k = 0; k < count; k++) {
+      const low = k < Math.ceil(count * 0.55);
+      this.fx.puff(
+        x0 - d * rnd(0, 6),
+        low ? rnd(0.14, 0.85) : rnd(1.0, 3.2),
+        rnd(Math.max(b.minZ, -36), Math.min(b.maxZ, 12)),
+        { color: '#ffffff', size: low ? rnd(0.11, 0.22) : rnd(0.08, 0.14), grow: low ? 1.1 : 0.45, life: rnd(1.8, 2.7), vx: d * (5.5 + i * 3.8), vy: low ? rnd(0.02, 0.22) : rnd(-0.1, 0.3), opacity: low ? 0.65 : 0.8 }
+      );
+    }
+    if (i >= 1.15) this.theme?.props?.wildlife?.scatter?.();
     this.emit('gust', { level: i, dir: d });
   }
-  /** Something loud and sudden in the room: some of them jump, some just look around. Never everyone, never the same way twice. */
+  /** Something loud and sudden in the room: villagers react naturally in varied ways, birds flutter up, loud bangs spook the cat. */
   noise(level = 0.6) {
     for (const c of this.characters) if (!c.hidden && Math.random() < 0.3 + level * 0.45) c.brain.reactTo(Math.random() < 0.6 ? 'startle' : 'notice', { toward: 'camera' });
+    if (level >= 0.45) this.theme?.props?.wildlife?.scatter?.();
+    if (level >= 0.72) this.theme?.props?.wildlife?.spookCat?.();
     this.emit('noise', { level });
   }
-  /** Something happened at (x, z): characters nearby may turn to look, with an emote. */
   notice(pos, { radius = 9, prob = 0.7, emote = null } = {}) {
     for (const c of this.characters) {
       if (c.hidden || c.dragged || ['react', 'hidden', 'doorEnter', 'doorExit'].includes(c.brain.state)) continue;
@@ -491,7 +575,6 @@ export class World {
       this.later(0.15 + Math.random() * 0.9, () => c.brain.reactTo('notice', { toward: pos, emote }));
     }
   }
-  /** Run `fn` after `sec` seconds of SIMULATED time (unlike setTimeout it follows fast-forward, pauses and throttled tabs). */
   later(sec, fn) { (this._later ||= []).push({ t: sec, fn }); }
   setLively(v) { this.livelyTarget = clamp(v, 0, 1); }
   setAudioLevel(v) { this.env.audio = clamp(v, 0, 1); }
@@ -522,17 +605,32 @@ export class World {
     return d;
   }
 
+  _syncCharShadows() {
+    const arr = this._charShadows.instanceMatrix.array;
+    let count = 0;
+    const op = Math.min(1, 0.6 * (this.theme?.blobMul ?? 1));
+    this._charShadowMat.opacity = op;
+    for (let i = 0; i < this.characters.length; i++) {
+      const c = this.characters[i];
+      if (!c.shadowBlob?.isInstancedProxy || c.hidden || !c.root.visible || !c.shadowBlob.visible) continue;
+      const p = c.root.position;
+      setFlatShadowMatrix(arr, count, p.x, p.y + 0.012 * c.baseScale, p.z, c.baseScale);
+      count++;
+    }
+    this._charShadows.count = count;
+    this._charShadows.visible = count > 0;
+    if (count > 0) this._charShadows.instanceMatrix.needsUpdate = true;
+  }
+
   update(dt) {
     dt = Math.min(dt, 0.05); this.t += dt;
     if (!this._settled) { this._settled = true; this.settleHour(); }
     const env = this.env; env.t = this.t;
     this._switchT = Math.max(0, (this._switchT || 0) - dt);
     this.daylight = damp(this.daylight, this._targetDaylight(), this._switchT > 0 ? 4.5 : 1.4, dt); env.night = 1 - this.daylight;
-    // glare: blooms at once, holds a beat, then fades as eyes adjust; a switched-off lamp leaves a brief extra dark
     if (this.glareHold > 0) this.glareHold -= dt; else this.glare = Math.max(0, (this.glare || 0) - dt * (0.18 + (this.glare || 0) * 0.3));
     this.dim = Math.max(0, (this.dim || 0) - dt * 0.6); env.glare = this.glare || 0; env.dim = this.dim;
 
-    // weather easing (precip kind swaps only when the old one has faded out)
     const w = this.weather, tg = this.weatherTarget;
     if (w.precip !== tg.precip) { w.intensity = damp(w.intensity, 0, 2.2, dt); if (w.intensity < 0.03) { w.precip = tg.precip; } }
     else w.intensity = damp(w.intensity, tg.intensity, 1.5, dt);
@@ -540,7 +638,7 @@ export class World {
     if (this._later?.length) { for (let i = this._later.length - 1; i >= 0; i--) { const j = this._later[i]; j.t -= dt; if (j.t <= 0) { this._later.splice(i, 1); j.fn(); } } }
     this.gustVal = Math.max(0, this.gustVal - dt * 0.38);
     this.stage.update(dt);
-    // breath: in the cold a standing or strolling villager breathes out a little cloud now and then
+
     this._breathT = (this._breathT ?? 0) - dt;
     if (this._breathT <= 0) {
       this._breathT = 0.3 + Math.random() * 0.4;
@@ -556,14 +654,12 @@ export class World {
     const pmap = this.theme.precipMap;
     env.precipKind = w.intensity < 0.03 ? 'none' : (pmap[w.precip] || w.precip); env.precipI = w.intensity;
     env.thunder = !!w.thunder && w.intensity > 0.25; env.clouds = w.clouds; env.fog = w.fog; env.cloudColor = this.cloudDay;
-    // wind direction: a slow random drift of its own, overridden for a few seconds by a gust
     this.baseDirT -= dt; if (this.baseDirT <= 0) { this.baseDir = Math.random() < 0.5 ? -1 : 1; this.baseDirT = rnd(50, 160); }
     this.gustDirT = Math.max(0, this.gustDirT - dt);
     env.windDir = damp(env.windDir, this.gustDirT > 0 ? this.gustDir : this.baseDir, 3, dt);
     env.wind = clamp(w.wind * 0.85 + this.gustVal * 1.1 + this.breeze, 0, 1.4);
     env.lively = damp(env.lively, this.livelyTarget ?? env.lively, 0.5, dt);
 
-    // variable rain state machine + wetness hysteresis
     const rainState = this.rainStorm.update(dt, {
       precipKind: env.precipKind, baseI: env.precipI, wind: env.wind, windDir: env.windDir,
       thunder: env.thunder, daylight: this.daylight, gustVal: this.gustVal,
@@ -572,12 +668,10 @@ export class World {
     env.wetness = rainState.wetness;
     env.puddles = rainState.puddles;
     env.rainHaze = rainState.haze;
-    // Coherent gust coupling: squall surges gently lift world wind so trees/smoke/rain slant agree
     if (env.precipKind === 'rain' && rainState.windBoost > 0) {
       env.wind = clamp(env.wind + rainState.windBoost * 0.35, 0, 1.5);
     }
 
-    // world-space lightning & delayed thunder (replaces uniform white screen flash)
     const firedStrike = this.lightning.update(dt, { thunder: env.thunder, intensity: w.intensity });
     if (firedStrike) this._onLightningStrike(firedStrike);
     this.boltFx.sync(this.lightning);
@@ -586,13 +680,12 @@ export class World {
     this.flash = lState.groundFlash;
     env.flash = this.flash;
 
-    // adaptive quality coupling: slow-frame post step-downs also step down rain/splash particle budgets
     if (this.post) {
-      const q = this.post.level >= 2 ? 1.0 : this.post.level === 1 ? 0.72 : 0.48;
+      const q = (this.post.level >= 2 ? 1.0 : this.post.level === 1 ? 0.72 : 0.48) * this.perf.particleScale;
       this.fx.setQualityScale(q);
     }
 
-    // earthquake
+    // earthquake (world shakes, camera window stays 100% locked!)
     if (this.q) {
       this.q.t += dt; const u = this.q.t / this.q.dur;
       if (u >= 1) { this.q = null; env.quake = 0; this.diorama.position.set(0, 0, 0); this.diorama.rotation.set(0, 0, 0); }
@@ -603,7 +696,6 @@ export class World {
       }
     }
 
-    // someone is in the room: now and then (never on a timer you could predict) one of them notices and may wave
     const v = env.viewer;
     if (!v.present) this._viewerT = Math.max(this._viewerT, 6);
     else {
@@ -617,12 +709,15 @@ export class World {
 
     this.theme.update(dt, env);
     this._projectiles(dt);
-    this.fx.update(dt, { ...env, bounds: this.theme.bounds, splashZones: this.theme.splashZones });
-    for (const c of this.characters) c.brain.trackMotion(dt);
-    for (const c of this.characters) c.brain.update(dt);
-    for (const c of this.characters) c.update(dt, this.camYaw);
+    env.bounds = this.theme.bounds;
+    env.splashZones = this.theme.splashZones;
+    this.fx.update(dt, env);
+    for (let i = 0; i < this.characters.length; i++) this.characters[i].brain.trackMotion(dt);
+    for (let i = 0; i < this.characters.length; i++) this.characters[i].brain.update(dt);
+    for (let i = 0; i < this.characters.length; i++) this.characters[i].update(dt, this.camYaw);
+    this._syncCharShadows();
 
-    this._camera(); this._light(dt);
+    this._camera(); this._light();
   }
 
   _camera() {
@@ -640,49 +735,59 @@ export class World {
   }
 
   _light() {
-    const d = this.daylight, L = mixLight(d), env = this.env, sky = this.sky;
-    const lm = this.theme.lightMul; // per-theme grade: tames the generic hemisphere/env so lit forms keep contrast
-    if (lm) { L.hemiI *= lm.hemi; L.sunI *= lm.sun; L.env *= lm.env; if (lm.ground) L.hemiGround.lerp(C(lm.ground), 0.55); }
-    // overcast 0..1: cloud cover + precipitation + fog + thunder
+    const d = this.daylight, L = mixLight(d), env = this.env;
+    const lm = this.theme.lightMul;
+    if (lm) { L.hemiI *= lm.hemi; L.sunI *= lm.sun; L.env *= lm.env; if (this._lmGround) L.hemiGround.lerp(this._lmGround, 0.55); }
     const oc = clamp(env.clouds * 0.5 + env.precipI * 0.6 + env.fog * 0.25 + (env.thunder ? 0.15 : 0), 0, 1);
     const gl = env.glare || 0, dm = env.dim || 0;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = (L.hemiI * (1 - oc * 0.38) + env.flash * 1.4 + gl * 1.3) * (1 - dm * 0.55);
     this.sun.color.copy(L.sun); this.sun.intensity = L.sunI * (1 - oc * 0.9);
     this.fill.intensity = L.fillI * (1 - oc * 0.4);
-    this.sun.shadow.intensity = 1 - oc * 0.8; // overcast: shadows soften to a faint ambient hint
+    this.sun.shadow.intensity = 1 - oc * 0.8;
     this.scene.environmentIntensity = L.env * (1 - oc * 0.3);
     this.flashLight.intensity = env.flash * 1.6 + gl * 0.6;
     this.roomLamp.intensity = gl * 2.2;
-    const elev = lerp(7, 22, smoothstep(0.15, 0.95, d)), flip = d < 0.35 ? 1 : -1; // moon from the other side
+    const elev = lerp(7, 22, smoothstep(0.15, 0.95, d)), flip = d < 0.35 ? 1 : -1;
     if (this.theme.sunPos) { const sp = this.theme.sunPos(d); this.sun.position.set(sp[0], sp[1], sp[2]).normalize().multiplyScalar(40).add(this.sun.target.position); }
     else this.sun.position.set(-9 * flip, elev, -7 * (d < 0.35 ? -0.6 : 1)).normalize().multiplyScalar(40);
     this.renderer.toneMappingExposure = L.exposure * (1 - env.night * 0.12) * (1 + gl * 0.45) * (1 - dm * 0.35);
 
-    // sky gradient (css)
-    const pa = d >= 0.5 ? sky.dusk : sky.night, pb = d >= 0.5 ? sky.day : sky.dusk, t = d >= 0.5 ? (d - 0.5) * 2 : d * 2;
-    const top = C(pa[0]).lerp(C(pb[0]), t), bot = C(pa[1]).lerp(C(pb[1]), t);
-    const dark = 0.1 + d * 0.9; // storm grey follows the time of day, so a night storm is nearly black
-    top.lerp(C('#6f7a89').multiplyScalar(dark), oc * 0.92); bot.lerp(C('#a9b2bd').multiplyScalar(dark), oc * 0.92);
-    this.skyTop = top.clone(); this.skyBot = bot.clone();
-    if (!this.theme.wallBg) {
-      const css = `linear-gradient(180deg,#${top.getHexString()} 0%,#${bot.getHexString()} 100%)`;
-      if (css !== this._skyCss) { this._skyCss = css; this.container.style.background = css; }
+    const pal = this._skyPal;
+    if (pal) {
+      const pa = d >= 0.5 ? pal.dusk : pal.night, pb = d >= 0.5 ? pal.day : pal.dusk, t = d >= 0.5 ? (d - 0.5) * 2 : d * 2;
+      const top = this._skyTop.copy(pa[0]).lerp(pb[0], t);
+      const bot = this._skyBot.copy(pa[1]).lerp(pb[1], t);
+      const dark = 0.1 + d * 0.9;
+      _tmpColA.copy(_stormTopBase).multiplyScalar(dark);
+      _tmpColB.copy(_stormBotBase).multiplyScalar(dark);
+      top.lerp(_tmpColA, oc * 0.92); bot.lerp(_tmpColB, oc * 0.92);
+      this.skyTop = top; this.skyBot = bot;
+      if (!this.theme.wallBg) {
+        const css = `linear-gradient(180deg,#${top.getHexString()} 0%,#${bot.getHexString()} 100%)`;
+        if (css !== this._skyCss) { this._skyCss = css; this.container.style.background = css; }
+      }
+      const fg = this.scene.fog;
+      const fr = this.theme.fogRange || { n0: 400, f0: 800, n1: 40, f1: 76 }, fk = Math.min(1, env.fog * 1.1);
+      fg.color.copy(bot); fg.near = lerp(fr.n0, fr.n1, fk); fg.far = lerp(fr.f0, fr.f1, fk);
     }
-    // overcast grade: desaturate + dim the whole picture (cheaper and more convincing than re-tinting every material)
-    // Plate themes (e.g. Victorian) already apply calibrated overcast tint/desaturation in the plate shader, so skip CSS overcast darkening there to prevent double darkening; keep CSS filter for room-lamp glare/dim.
     const cssOc = this.theme?.plateOvercast ? 0 : oc;
     const grade = cssOc > 0.02 || gl > 0.01 || dm > 0.01;
     const filter = grade ? `saturate(${(1 - cssOc * 0.55 - gl * 0.2).toFixed(3)}) brightness(${((1 - cssOc * 0.16) * (1 + gl * 0.45) * (1 - dm * 0.32)).toFixed(3)}) contrast(${(1 - cssOc * 0.06 - gl * 0.1).toFixed(3)})` : '';
     if (filter !== this._filter) { this._filter = filter; this.renderer.domElement.style.filter = filter; }
     env.overcast = oc;
-    // fog is real scene fog (depth-based on the orthographic camera, ~60 units from the eye), tinted to the sky
-    const fg = this.scene.fog;
-    const fr = this.theme.fogRange || { n0: 400, f0: 800, n1: 40, f1: 76 }, fk = Math.min(1, env.fog * 1.1);
-    fg.color.copy(bot); fg.near = lerp(fr.n0, fr.n1, fk); fg.far = lerp(fr.f0, fr.f1, fk);
+    void _tmpColC;
   }
 
   render() {
     const now = performance.now(), gap = now - this._lastRender; this._lastRender = now;
+    this.frameBudget.record(gap);
+    // Sync any external visibility toggles (e.g., QA harnesses hiding puffs or characters right before render)
+    if (this.fx?._puffDirty) this.fx.syncPuffs();
+    this._syncCharShadows();
+    if (!this.renderer.shadowMap.autoUpdate) {
+      if (this._shadowFrame % this._shadowEvery === 0) this.renderer.shadowMap.needsUpdate = true;
+      this._shadowFrame++;
+    }
     if (this.theme?.view && this.post && this.post.level > 0) { this.post.adapt(gap); this.post.render(this.scene, this.camera, this.theme, this.env.night, Math.min(0.1, gap / 1000)); }
     else this.renderer.render(this.scene, this.camera);
   }

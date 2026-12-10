@@ -1,5 +1,5 @@
 // Weather + ambient particles: depth-layered volumetric rain, instanced ground splashes & crown bursts,
-// house eave drips, snow (Stage 3 soft radial billboards, preserved), drifting clouds, and puff pool.
+// house eave drips, snow (Stage 3 soft radial billboards, preserved), drifting clouds, and instanced puff pool.
 import * as THREE from 'three';
 import { rnd, clamp, lerp } from './shapes.js';
 import { makeCloud } from './props.js';
@@ -11,7 +11,6 @@ const RAIN_NEAR_MAX = 420, RAIN_MID_MAX = 2100, RAIN_FAR_MAX = 1700;
 const SPLASH_RING_MAX = 160, SPLASH_CROWN_MAX = 120, EAVE_DRIP_MAX = 128;
 const WARM_LIGHT_MAX = 16;
 
-const _o = new THREE.Object3D();
 const CLOUD_SHADE = new THREE.Color('#cfd9e6'); // cool blue-gray for shaded cloud undersides (day only)
 
 let _puffTex = null;
@@ -22,6 +21,36 @@ function puffTexture() {
   const gr = g.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); _puffTex = new THREE.CanvasTexture(c); _puffTex.colorSpace = THREE.SRGBColorSpace; return _puffTex;
 }
+
+// ------------------------------------------------------------------ Instanced camera-facing puff billboard shader (110 Sprites -> 1 draw call)
+const PUFF_VERT = `
+attribute vec3 aColor;
+attribute float aOpacity;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
+void main() {
+  vUv = uv;
+  vColor = aColor;
+  vOpacity = aOpacity;
+  float s = length(vec3(instanceMatrix[0].xyz));
+  vec4 mvCenter = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  mvCenter.xy += position.xy * s;
+  gl_Position = projectionMatrix * mvCenter;
+}`;
+
+const PUFF_FRAG = `
+precision highp float;
+uniform sampler2D uMap;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
+void main() {
+  vec4 t = texture2D(uMap, vUv);
+  float a = t.a * vOpacity;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(t.rgb * vColor, a);
+}`;
 
 // ------------------------------------------------------------------ Stage 3 Snow shaders (preserved intact)
 const SNOW_VERT = `
@@ -114,18 +143,15 @@ varying float vWarm;
 varying float vAtten;
 varying float vSeed;
 void main() {
-  // Transverse soft gaussian-like profile (broader & softer bokeh on near layer, crisp on mid, fine on far)
   float across = abs(vUv.x - 0.5) * 2.0;
   if (across >= 1.0) discard;
   float edge = pow(1.0 - across * across, uEdgePow);
 
-  // Longitudinal motion-blur taper: brighter leading drop head near bottom (vUv.y ~ 0.16), feathered tail toward top (vUv.y -> 1)
   float head = smoothstep(0.0, 0.13, vUv.y);
   float tail = pow(1.0 - smoothstep(0.10, 1.0, vUv.y), 1.05);
   float dropletTip = exp(-pow((vUv.y - 0.15) / 0.12, 2.0)) * 0.42;
   float along = head * (tail + dropletTip);
 
-  // Subtle per-drop brightness variation so no two streaks look identical
   float vary = 0.72 + 0.52 * vSeed;
   float alpha = edge * along * uOpacity * vAtten * vary * (1.0 + vWarm * 1.45 + uFlash * 0.50);
   if (alpha < 0.006) discard;
@@ -135,7 +161,7 @@ void main() {
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
 }`;
 
-// ------------------------------------------------------------------ Instanced ground splash ring shader (depth-biased to clear quantized cobble depth.png)
+// ------------------------------------------------------------------ Instanced ground splash ring shader
 const SPLASH_RING_VERT = `
 attribute float aProgress;
 attribute float aWarm;
@@ -172,7 +198,7 @@ void main() {
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
 }`;
 
-// ------------------------------------------------------------------ Instanced ground crown / spray burst shader (delicate micro-spray fan on street surface)
+// ------------------------------------------------------------------ Instanced ground crown / spray burst shader
 const CROWN_VERT = `
 attribute float aProgress;
 attribute float aWarm;
@@ -185,7 +211,6 @@ void main() {
   vWarm = aWarm;
   vec3 worldCenter = vec3(instanceMatrix[3].xyz);
   float s = length(vec3(instanceMatrix[0].xyz));
-  // Anchor bottom of plane right on the street surface (position.y in [0, 1])
   vec3 worldPos = worldCenter + vec3(position.x * s, position.y * s * 0.62, 0.0);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
   gl_Position.z -= 0.00016 * gl_Position.w;
@@ -199,7 +224,6 @@ varying vec2 vUv;
 varying float vProg;
 varying float vWarm;
 void main() {
-  // Fine feathery upward micro-spray fan (translucent V-plume + pinpoint mist, no cartoon dots)
   vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
   float h = max(0.01, p.y);
   float fanSpread = mix(0.14, 0.82, vProg) * (0.35 + h * 0.95);
@@ -240,7 +264,6 @@ varying float vAlpha;
 void main() {
   float across = abs(vUv.x - 0.5) * 2.0;
   if (across >= 1.0) discard;
-  // Teardrop profile: fuller glistening head at bottom (vUv.y ~ 0.18), thin stretched tail above
   float widthAtY = mix(0.95, 0.32, smoothstep(0.15, 0.95, vUv.y));
   float normX = across / max(0.15, widthAtY);
   if (normX >= 1.0) discard;
@@ -260,7 +283,6 @@ function setQuickMatrix(arr, idx, x, y, z, sx, sy, sz = 1) {
 }
 
 function setFlatRingMatrix(arr, idx, x, y, z, scale) {
-  // Rotation -PI/2 around X combined with uniform scale on XZ
   const b = idx * 16;
   arr[b] = scale; arr[b + 1] = 0; arr[b + 2] = 0;      arr[b + 3] = 0;
   arr[b + 4] = 0;     arr[b + 5] = 0; arr[b + 6] = -scale; arr[b + 7] = 0;
@@ -274,7 +296,6 @@ export class WeatherFX {
     this._rng = Math.random;
     this.qualityScale = 1.0;
 
-    // Shared warm light array for shader catch-lights (bonfire + nearest street lamps, zero new PointLights)
     this._warmLights = Array.from({ length: WARM_LIGHT_MAX }, () => new THREE.Vector3(0, -999, 0));
     this._warmLightCount = 0;
     this._roofZones = [];
@@ -291,7 +312,7 @@ export class WeatherFX {
         vertexShader: RAIN_VERT,
         fragmentShader: RAIN_FRAG,
         transparent: true,
-        depthTest: true,   // occluded cleanly by baked plate depth.png
+        depthTest: true,
         depthWrite: false,
         side: THREE.DoubleSide,
         fog: false,
@@ -321,18 +342,16 @@ export class WeatherFX {
       return { mesh, mat, maxN, particles: [] };
     };
 
-    // Far -> Mid -> Near renderOrder so front drops composite naturally over distant ones
     this._rainFar  = mkRainLayer(RAIN_FAR_MAX,  { edgePow: 1.95, farFade: 1.30, renderOrder: 6 });
     this._rainMid  = mkRainLayer(RAIN_MID_MAX,  { edgePow: 1.40, farFade: 0.85, renderOrder: 8 });
     this._rainNear = mkRainLayer(RAIN_NEAR_MAX, { edgePow: 2.35, farFade: 0.25, renderOrder: 10 });
 
-    // Preserve w.fx.rain / w.fx.rainMat alias pointing to the Mid layer (qa/weather-live.mjs checks w.fx.rain.visible & count)
     this.rain = this._rainMid.mesh;
     this.rainMat = this._rainMid.mat;
     this.rainNear = this._rainNear.mesh;
     this.rainFar = this._rainFar.mesh;
 
-    // ------------------------------------------------------------------ snow (Stage 3 soft radial billboards, UNTOUCHED)
+    // ------------------------------------------------------------------ snow (Stage 3 soft radial billboards)
     this.snowMat = new THREE.ShaderMaterial({
       vertexShader: SNOW_VERT, fragmentShader: SNOW_FRAG, transparent: true, depthWrite: false,
       uniforms: {
@@ -368,7 +387,7 @@ export class WeatherFX {
 
     // ------------------------------------------------------------------ instanced ground crown / spray bursts (1 draw call)
     const crownGeo = new THREE.PlaneGeometry(1, 1);
-    crownGeo.translate(0, 0.5, 0); // anchor bottom edge at y = 0 (exact street surface)
+    crownGeo.translate(0, 0.5, 0);
     this._crownProg = new Float32Array(SPLASH_CROWN_MAX);
     this._crownWarm = new Float32Array(SPLASH_CROWN_MAX);
     crownGeo.setAttribute('aProgress', new THREE.InstancedBufferAttribute(this._crownProg, 1));
@@ -388,7 +407,7 @@ export class WeatherFX {
     this._crownPool = Array.from({ length: SPLASH_CROWN_MAX }, () => ({ active: false, x: 0, y: 0.055, z: 0, t: 1, life: 0.24, size: 0.24, warm: 0 }));
     this.splashAcc = 0;
 
-    // ------------------------------------------------------------------ instanced house eave drips / gutter runoff (1 draw call)
+    // ------------------------------------------------------------------ instanced house eave drips (1 draw call)
     const dripGeo = new THREE.PlaneGeometry(1, 1);
     this._dripAlpha = new Float32Array(EAVE_DRIP_MAX);
     dripGeo.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(this._dripAlpha, 1));
@@ -407,11 +426,40 @@ export class WeatherFX {
     this._dripAcc = 0;
     this._ridgeMistAcc = 0;
 
-    // ------------------------------------------------------------------ puffs (smoke, embers, dust, snowballs, ridge mist)
-    this.puffs = Array.from({ length: PUFF_N }, () => {
-      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), color: '#fff', transparent: true, opacity: 0, depthWrite: false }));
-      m.visible = false; this.group.add(m); return { m, life: 0, age: 0 };
+    // ------------------------------------------------------------------ instanced puffs (smoke, embers, dust, snowballs, breath -> 1 draw call!)
+    // Preserves `this.puffs[i].m` surface (`visible`, `position`, `scale`, `material`) so QA probes like qa/rain.mjs work identically.
+    const puffGeo = new THREE.PlaneGeometry(1, 1);
+    this._puffColor = new Float32Array(PUFF_N * 3);
+    this._puffOpacity = new Float32Array(PUFF_N);
+    puffGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(this._puffColor, 3));
+    puffGeo.setAttribute('aOpacity', new THREE.InstancedBufferAttribute(this._puffOpacity, 1));
+    this.puffMat = new THREE.ShaderMaterial({
+      vertexShader: PUFF_VERT, fragmentShader: PUFF_FRAG,
+      transparent: true, depthTest: true, depthWrite: false, fog: false,
+      uniforms: { uMap: { value: puffTexture() } },
     });
+    this.puffMesh = new THREE.InstancedMesh(puffGeo, this.puffMat, PUFF_N);
+    this.puffMesh.frustumCulled = false; this.puffMesh.visible = false; this.puffMesh.count = 0; this.puffMesh.renderOrder = 5;
+    this.group.add(this.puffMesh);
+    const fx = this;
+    this.puffs = Array.from({ length: PUFF_N }, () => {
+      let _vis = false;
+      const m = {
+        get visible() { return _vis; },
+        set visible(v) {
+          const nv = !!v;
+          if (_vis !== nv) { _vis = nv; fx._puffDirty = true; }
+        },
+        position: new THREE.Vector3(),
+        scale: new THREE.Vector3(1, 1, 1),
+        material: { color: new THREE.Color('#ffffff'), opacity: 0 },
+      };
+      return { m, life: 0, age: 0, o: null };
+    });
+    this._puffDirty = false;
+    this._rainCfgNear = { color: null, opacity: 0.3, slantMul: 1.08, avgFall: 24, speedMul: 1, wMul: 1, lMul: 1, haze: 0, warmStrength: 0, flash: 0, c0: null, c1: null, checkRoof: false };
+    this._rainCfgMid = { color: null, opacity: 0.4, slantMul: 1.0, avgFall: 18.5, speedMul: 1, wMul: 1, lMul: 1, haze: 0, warmStrength: 0, flash: 0, c0: null, c1: null, checkRoof: true };
+    this._rainCfgFar = { color: null, opacity: 0.2, slantMul: 0.92, avgFall: 14.5, speedMul: 1, wMul: 0.92, lMul: 0.92, haze: 0, warmStrength: 0, flash: 0, c0: null, c1: null, checkRoof: false };
 
     // ------------------------------------------------------------------ clouds
     this.clouds = [];
@@ -454,7 +502,6 @@ export class WeatherFX {
 
   _initRainParticles() {
     const V = this.vol;
-    // Near band: in front of plaza & foreground street (+4 .. +28), narrower X span matching camera frustum
     const fill = (layer, n, x0, x1, z0, z1, yTop, v0, v1, w0, w1, l0, l1) => {
       layer.particles = Array.from({ length: n }, () => ({
         x: this._rr(x0, x1), y: this._rr(0.1, yTop), z: this._rr(z0, z1),
@@ -464,8 +511,6 @@ export class WeatherFX {
     };
     const isWide = (V.x1 - V.x0) > 30;
     if (isWide) {
-      // Victorian town world-space depth bands (camera at z = +56)
-      // World widths account for perspective so far streaks stay >= 1.2px wide (no sub-pixel raster dropout) while edgePow + farFade keep them fine & misty
       fill(this._rainNear, RAIN_NEAR_MAX, -26, 26,  4,  28, 22, 21.0, 28.0, 0.075, 0.125, 1.65, 2.75);
       fill(this._rainMid,  RAIN_MID_MAX,  -38, 38, -46,  6, 27, 15.5, 21.5, 0.052, 0.078, 1.15, 2.15);
       fill(this._rainFar,  RAIN_FAR_MAX,  -56, 56, -112, -44, 34, 12.0, 17.0, 0.105, 0.155, 1.15, 2.00);
@@ -476,7 +521,6 @@ export class WeatherFX {
     }
   }
 
-  /** Where precipitation lives (a deep shadow box needs a different volume than a floating slab). */
   setVolume(v) {
     this.vol = { x0: -7.5, x1: 7.5, z0: -7.5, z1: 7.5, top: 10, ...(v || {}) };
     const V = this.vol, k = V.density ?? 1;
@@ -487,8 +531,35 @@ export class WeatherFX {
 
   puff(x, y, z, o = {}) {
     const p = this.puffs.find((q) => q.life <= 0); if (!p) return;
-    p.life = o.life ?? 2; p.age = 0; p.o = { vx: 0, vy: 0.5, vz: 0, size: 0.2, grow: 1.5, opacity: 0.6, gravity: 0, color: '#ffffff', ...o };
+    p.life = o.life ?? 2; p.age = 0;
+    p.o = { vx: 0, vy: 0.5, vz: 0, size: 0.2, grow: 1.5, opacity: 0.6, gravity: 0, color: '#ffffff', ...o };
     p.m.position.set(x, y, z); p.m.scale.setScalar(p.o.size * 2); p.m.material.color.set(p.o.color); p.m.material.opacity = p.o.opacity; p.m.visible = true;
+    this._puffDirty = true;
+  }
+
+  /** Sync visible puffs into the instanced puff mesh (called automatically each update, and before render if externally toggled). */
+  syncPuffs() {
+    let pCount = 0;
+    const pArr = this.puffMesh.instanceMatrix.array;
+    const col = this._puffColor, op = this._puffOpacity;
+    for (let i = 0; i < this.puffs.length; i++) {
+      const p = this.puffs[i];
+      if (!p.m.visible || p.life <= 0) continue;
+      const s = p.m.scale.x, pos = p.m.position, c = p.m.material.color;
+      setQuickMatrix(pArr, pCount, pos.x, pos.y, pos.z, s, s, 1);
+      const c3 = pCount * 3;
+      col[c3] = c.r; col[c3 + 1] = c.g; col[c3 + 2] = c.b;
+      op[pCount] = p.m.material.opacity;
+      pCount++;
+    }
+    this.puffMesh.count = pCount;
+    this.puffMesh.visible = pCount > 0;
+    if (pCount > 0) {
+      this.puffMesh.instanceMatrix.needsUpdate = true;
+      this.puffMesh.geometry.attributes.aColor.needsUpdate = true;
+      this.puffMesh.geometry.attributes.aOpacity.needsUpdate = true;
+    }
+    this._puffDirty = false;
   }
 
   _inRoofShelter(x, y, z) {
@@ -511,7 +582,6 @@ export class WeatherFX {
     return clamp(sum * strength, 0, 1.2);
   }
 
-  /** Step one rain depth layer and upload matrices. */
   _updateRainLayer(layer, dt, count, slantX, dropMix, cfg) {
     const { mesh, mat, particles, bounds } = layer;
     mesh.visible = count > 0;
@@ -554,7 +624,6 @@ export class WeatherFX {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** env: { dt, wind, precipKind, precipI, clouds, bounds, rainState, wetness, flash } */
   update(dt, env) {
     const dir = env.windDir ?? 1, wind = env.wind, wx = wind * 4.5 * dir;
     const rs = env.rainState || null;
@@ -570,7 +639,6 @@ export class WeatherFX {
     const flash = clamp(env.flash ?? 0, 0, 1);
     const qScale = this.qualityScale;
 
-    // Pack sweeping rain curtains into vec4(cx, cz, invWidth, active)
     const c0 = this._c0 || (this._c0 = new THREE.Vector4(0, 0, 0.1, 0));
     const c1 = this._c1 || (this._c1 = new THREE.Vector4(0, 0, 0.1, 0));
     if (rs?.curtains?.length >= 2) {
@@ -597,30 +665,30 @@ export class WeatherFX {
     const nightOp = 1 - night * 0.28;
     const speedMul = 0.84 + clamp(rainEff, 0, 1.3) * 0.28;
 
-    this._updateRainLayer(this._rainNear, dt, nNear, slantX, dropMix, {
-      color: baseCol,
-      opacity: clamp(0.24 + rainEff * 0.24, 0.20, 0.48) * nightOp,
-      slantMul: 1.08, avgFall: 24 * speedMul, speedMul,
-      wMul: 1.0, lMul: 1.0, haze, warmStrength: duskGlow * 1.05, flash: flash * 0.65, c0, c1, checkRoof: false,
-    });
-    this._updateRainLayer(this._rainMid, dt, nMid, slantX, dropMix, {
-      color: baseCol,
-      opacity: clamp(0.32 + rainEff * 0.30, 0.28, 0.64) * nightOp,
-      slantMul: 1.0, avgFall: 18.5 * speedMul, speedMul,
-      wMul: 1.0, lMul: 1.0, haze, warmStrength: duskGlow * 1.40, flash: flash * 0.80, c0, c1, checkRoof: true,
-    });
-    this._updateRainLayer(this._rainFar, dt, nFar, slantX, dropMix, {
-      color: baseCol,
-      opacity: clamp(0.16 + rainEff * 0.18, 0.14, 0.34) * (1 - night * 0.36),
-      slantMul: 0.92, avgFall: 14.5 * speedMul, speedMul,
-      wMul: 0.92, lMul: 0.92, haze, warmStrength: duskGlow * 0.55, flash: flash * 1.00, c0, c1, checkRoof: false,
-    });
+    const cfgN = this._rainCfgNear;
+    cfgN.color = baseCol; cfgN.opacity = clamp(0.24 + rainEff * 0.24, 0.20, 0.48) * nightOp;
+    cfgN.avgFall = 24 * speedMul; cfgN.speedMul = speedMul; cfgN.haze = haze;
+    cfgN.warmStrength = duskGlow * 1.05; cfgN.flash = flash * 0.65; cfgN.c0 = c0; cfgN.c1 = c1;
+    this._updateRainLayer(this._rainNear, dt, nNear, slantX, dropMix, cfgN);
 
-    // ------------------------------------------------------------------ snow (Stage 3, preserved verbatim)
+    const cfgM = this._rainCfgMid;
+    cfgM.color = baseCol; cfgM.opacity = clamp(0.32 + rainEff * 0.30, 0.28, 0.64) * nightOp;
+    cfgM.avgFall = 18.5 * speedMul; cfgM.speedMul = speedMul; cfgM.haze = haze;
+    cfgM.warmStrength = duskGlow * 1.40; cfgM.flash = flash * 0.80; cfgM.c0 = c0; cfgM.c1 = c1;
+    this._updateRainLayer(this._rainMid, dt, nMid, slantX, dropMix, cfgM);
+
+    const cfgF = this._rainCfgFar;
+    cfgF.color = baseCol; cfgF.opacity = clamp(0.16 + rainEff * 0.18, 0.14, 0.34) * (1 - night * 0.36);
+    cfgF.avgFall = 14.5 * speedMul; cfgF.speedMul = speedMul; cfgF.haze = haze;
+    cfgF.warmStrength = duskGlow * 0.55; cfgF.flash = flash * 1.00; cfgF.c0 = c0; cfgF.c1 = c1;
+    this._updateRainLayer(this._rainFar, dt, nFar, slantX, dropMix, cfgF);
+
+    // ------------------------------------------------------------------ snow (fast direct matrix upload + quality scaling)
     const dens = this.vol.density ?? 1;
     const snowOn = env.precipKind === 'snow' ? env.precipI : 0;
-    this.snow.visible = snowOn > 0.02; this.snow.count = Math.floor(Math.min(SNOW_MAX, SNOW_N * dens) * Math.min(1, snowOn * 1.1));
-    if (this.snow.visible) {
+    this.snow.visible = snowOn > 0.02;
+    this.snow.count = this.snow.visible ? Math.floor(Math.min(SNOW_MAX, SNOW_N * dens) * Math.min(1, snowOn * 1.1) * qScale) : 0;
+    if (this.snow.visible && this.snow.count > 0) {
       const su = this.snowMat.uniforms;
       su.uZ0.value = this.vol.z0; su.uZ1.value = this.vol.z1; su.uNearSoft.value = this.vol.nearSoft ?? 0;
       const baseOp = (this.vol.flakeOpacity ?? 0.82) * (1 - env.night * 0.22);
@@ -628,24 +696,30 @@ export class WeatherFX {
       su.uColor.value.set('#eef5ff').lerp(this._tmp.set('#9bb0d4'), env.night * 0.65);
       const t = env.t, useCustomDepth = this.vol.flakeFar != null || this.vol.flakeNear != null;
       const fFar = this.vol.flakeFar ?? 0.55, fNear = this.vol.flakeNear ?? 0.95;
+      const flakeMul = this.vol.flake ?? 1;
+      const x0 = this.vol.x0, x1 = this.vol.x1, z0 = this.vol.z0, z1 = this.vol.z1, top = this.vol.top;
+      const invZ = 1 / Math.max(1, z1 - z0);
+      const gustDrift = wx * (0.55 + Math.max(0, wind - 0.55) * 0.45);
+      const sArr = this.snow.instanceMatrix.array;
       for (let i = 0; i < this.snow.count; i++) {
         const p = this.snowP[i]; p.y -= p.v * dt;
-        p.x += (Math.sin(t * 0.9 + p.ph) * 0.35 + wx * 0.55) * dt; p.z += Math.cos(t * 0.7 + p.ph) * 0.25 * dt;
-        if (p.y < 0) { p.y = rnd(this.vol.top * 0.8, this.vol.top * 1.05); p.x = rnd(this.vol.x0, this.vol.x1); p.z = rnd(this.vol.z0, this.vol.z1); }
-        if (p.x > this.vol.x1 + 0.5) p.x = this.vol.x0 - 0.5; if (p.x < this.vol.x0 - 0.5) p.x = this.vol.x1 + 0.5;
-        const depth = clamp((p.z - this.vol.z0) / Math.max(1, this.vol.z1 - this.vol.z0), 0, 1);
+        p.x += (Math.sin(t * 0.9 + p.ph) * 0.35 + gustDrift) * dt; p.z += Math.cos(t * 0.7 + p.ph) * 0.25 * dt;
+        if (p.y < 0) { p.y = rnd(top * 0.8, top * 1.05); p.x = rnd(x0, x1); p.z = rnd(z0, z1); }
+        if (p.x > x1 + 0.5) p.x = x0 - 0.5; else if (p.x < x0 - 0.5) p.x = x1 + 0.5;
+        const depth = clamp((p.z - z0) * invZ, 0, 1);
         const dScale = useCustomDepth ? (fFar + fNear * depth) : (0.55 + 0.95 * depth);
-        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.setScalar(p.s * (this.vol.flake ?? 1) * dScale); _o.updateMatrix(); this.snow.setMatrixAt(i, _o.matrix);
+        const sc = p.s * flakeMul * dScale;
+        setQuickMatrix(sArr, i, p.x, p.y, p.z, sc, sc, sc);
       }
-      this.snow.instanceMatrix.needsUpdate = true; _o.scale.setScalar(1);
+      this.snow.instanceMatrix.needsUpdate = true;
     }
 
     // ------------------------------------------------------------------ ground splash rings + crown/spray bursts (instanced)
     const zs = env.splashZones;
     if (raining && rainEff > 0.05) {
-      // Spawn rate scales smoothly with instantaneous rain intensity & qualityScale
       this.splashAcc += dt * (28 + rainEff * 165) * qScale;
-      const totalW = zs && zs.length ? zs.reduce((a, z) => a + z.w, 0) : 1;
+      let totalW = 1;
+      if (zs && zs.length) { totalW = 0; for (let i = 0; i < zs.length; i++) totalW += zs[i].w; }
       let tries = 0;
       while (this.splashAcc >= 1 && tries++ < 18) {
         this.splashAcc--;
@@ -654,14 +728,12 @@ export class WeatherFX {
         let sx, sy, sz;
         if (zs && zs.length) {
           let r = this._rng() * totalW, zone = zs[0];
-          for (const q of zs) { r -= q.w; if (r <= 0) { zone = q; break; } }
+          for (let i = 0; i < zs.length; i++) { r -= zs[i].w; if (r <= 0) { zone = zs[i]; break; } }
           sx = this._rr(zone.x0, zone.x1); sy = zone.y; sz = this._rr(zone.z0, zone.z1);
         } else {
           sx = this._rr(-5.6, 5.6); sy = 0.065; sz = this._rr(-5.6, 5.6);
         }
-        // Never spawn ground splashes inside solid buildings or under covered market stall roofs
         if (this._inRoofShelter(sx, 0.5, sz)) continue;
-        // Depth-aware scale: delicate ripples sized naturally to cobblestone scale
         const dist = clamp(56 - sz, 34, 120);
         const depthScale = lerp(0.32, 0.18, clamp((dist - 38) / 72, 0, 1));
         const warm = this._warmAt(sx, sy + 0.2, sz, duskGlow);
@@ -671,7 +743,6 @@ export class WeatherFX {
         ring.maxR = depthScale * this._rr(0.75, 1.25) * (0.85 + dropMix * 0.2);
         ring.warm = warm;
 
-        // Pair ~70% of impacts with a fine upward spray mist crown on the street surface
         if (this._rng() < 0.72) {
           const crown = this._crownPool.find((q) => !q.active);
           if (crown) {
@@ -685,7 +756,6 @@ export class WeatherFX {
       if (this.splashAcc > 8) this.splashAcc = 0;
     }
 
-    // Upload active splash rings
     let rCount = 0;
     const rArr = this.splashRings.instanceMatrix.array;
     for (let i = 0; i < this._ringPool.length; i++) {
@@ -708,7 +778,6 @@ export class WeatherFX {
       this.splashRingMat.uniforms.uOpacity.value = clamp(0.38 + rainEff * 0.20, 0.30, 0.58) * (1 - night * 0.22);
     }
 
-    // Upload active splash crowns
     let cCount = 0;
     const cArr = this.splashCrowns.instanceMatrix.array;
     for (let i = 0; i < this._crownPool.length; i++) {
@@ -759,11 +828,10 @@ export class WeatherFX {
     for (let i = 0; i < this._dripPool.length; i++) {
       const d = this._dripPool[i];
       if (!d.active) continue;
-      d.vy += 12.5 * dt; // gravity acceleration from gutter lip
+      d.vy += 12.5 * dt;
       d.y -= d.vy * dt;
       d.x += slantX * 0.12 * dt;
       if (d.y < 0.08) {
-        // Spawn a small splash ring right where the eave drip lands on the street
         const ring = this._ringPool.find((q) => !q.active);
         if (ring) {
           ring.active = true; ring.x = d.x; ring.y = 0.068; ring.z = d.z;
@@ -786,7 +854,6 @@ export class WeatherFX {
       this.eaveDripMat.uniforms.uOpacity.value = clamp(0.45 + runoffI * 0.32, 0.38, 0.72) * (1 - night * 0.25);
     }
 
-    // Subtle roof-ridge rain mist during steady/heavy bursts (reuses puff pool = 0 extra draw calls)
     if (raining && rainEff > 0.38 && this._ridgeLines.length > 0) {
       this._ridgeMistAcc += dt * (rainEff - 0.32) * 3.8 * qScale;
       while (this._ridgeMistAcc >= 1) {
@@ -803,14 +870,16 @@ export class WeatherFX {
       if (this._ridgeMistAcc > 3) this._ridgeMistAcc = 0;
     }
 
-    // ------------------------------------------------------------------ puffs
-    for (const p of this.puffs) {
+    // ------------------------------------------------------------------ puffs (instanced: 1 draw call)
+    const puffWind = wind * (0.85 + Math.max(0, wind - 0.55) * 1.15) * dir;
+    for (let i = 0; i < this.puffs.length; i++) {
+      const p = this.puffs[i];
       if (p.life <= 0) continue;
       p.age += dt;
       if (p.age >= p.life) { p.life = 0; p.m.visible = false; continue; }
       const o = p.o, u = p.age / p.life;
       o.vy -= o.gravity * dt;
-      p.m.position.x += (o.vx + wind * 0.8 * dir) * dt; p.m.position.y += o.vy * dt; p.m.position.z += o.vz * dt;
+      p.m.position.x += (o.vx + puffWind) * dt; p.m.position.y += o.vy * dt; p.m.position.z += o.vz * dt;
       p.m.scale.setScalar(o.size * 2 * (1 + u * o.grow));
       let op = o.opacity;
       if (o.nightColor) {
@@ -820,28 +889,32 @@ export class WeatherFX {
       p.m.material.opacity = op * (1 - u) * Math.min(1, u * 6 + 0.2);
       if (p.m.position.y < 0.05 && o.gravity > 0) { p.life = 0; p.m.visible = false; }
     }
+    this.syncPuffs();
 
     // ------------------------------------------------------------------ clouds
+    if (!this.cloudsOn) {
+      for (let i = 0; i < this.clouds.length; i++) if (this.clouds[i].visible) this.clouds[i].visible = false;
+      return;
+    }
     const cover = clamp(env.clouds, 0, 1), dark = clamp(env.overcast ?? 0, 0, 1);
     const show = Math.round(1 + cover * (CLOUD_N - 1));
     this.cloudColor.set(env.cloudColor || '#fffdf8');
     this._tmp.set('#8d97a4'); this.cloudColor.lerp(this._tmp, dark * 0.85);
     this._tmp.set('#3c4872'); this.cloudColor.lerp(this._tmp, env.night * 0.8);
-    this.clouds.forEach((c, i) => {
-      const u = c.userData;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i], u = c.userData;
       u.sx += (u.v + wind * 0.9 * dir) * dt; if (u.sx > 9.2) u.sx = -9.2; if (u.sx < -9.2) u.sx = 9.2;
       const z = -11, x = u.sx / 0.7071 + z, y = (u.sy + (x + z) * 0.7071 * 0.5446) / 0.8387;
       c.position.set(x, y, z);
       const edge = Math.min(1, Math.max(0, (8.6 - Math.abs(u.sx)) / 1.6));
-      c.visible = this.cloudsOn && i < show && edge > 0.02;
+      c.visible = i < show && edge > 0.02;
       u.mat.emissive.copy(this.cloudColor);
       u.mat.color.copy(this.cloudColor).lerp(CLOUD_SHADE, 0.42 * (1 - Math.max(dark, env.night)));
       u.mat.emissiveIntensity = lerp(0.3, 0.1, Math.max(dark, env.night));
       u.mat.opacity = 0.95 * edge;
-    });
+    }
   }
 
-  /** Telemetry helpers for QA regression gates (read-only). */
   getRainStats() {
     return {
       layers: 3,

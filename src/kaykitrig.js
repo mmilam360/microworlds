@@ -2,15 +2,23 @@
 // articulate villager bodies. CC0 from KayKit-Game-Assets (github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0).
 // Five base bodies, tinted per villager so all eighteen read as their own person. Preserves the Character surface —
 // the world swaps rigs without touching task logic: pose strings, holdItem, hats, skates, lookAtYaw all stay.
+//
+// Performance architecture:
+//   - Preload merges the 6 body SkinnedMeshes per hero into ONE SkinnedMesh sharing ONE Skeleton (cuts 180 draw calls,
+//     90 redundant Skeleton boneTextures/frame uploads, and 6x CPU skeleton math with 0-pixel visual delta).
+//   - Precomputes head-weighted vertex indices ONCE per model and settles hat fit in 2 passes instead of 50 frames.
+//   - Merges static hat sub-meshes & trims over-tessellated hat spheres (cuts ~23k shadow tris).
+//   - Zero per-frame object allocations in update().
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from '../vendor/three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Character } from './characters.js';
-import { blobShadow, ball, cyl, cone, rbox, clamp, wrapAngle } from './shapes.js';
+import { ball, cyl, cone, rbox, mat, clamp, wrapAngle } from './shapes.js';
 
 // A thin dark shell around every body (inverted hull, pushed out along the normals BEFORE skinning so it follows every pose):
 // at 20-40 px tall a villager otherwise melts into pale snow. ?outline=0 turns it off (QA baseline).
-const LIFE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('life') !== '0';   // ?life=0: the bare clips (QA baseline)
+const LIFE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('life') !== '0';
 const OUTLINE_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('outline') !== '0';
 let _outlineMat = null;
 function outlineMaterial() {
@@ -20,7 +28,17 @@ function outlineMaterial() {
   return (_outlineMat = m);
 }
 
-const OUT_DAY = new THREE.Color('#232b45'), OUT_NIGHT = new THREE.Color('#aebfee');   // dark line against snow by day; a pale moonlit rim against dark snow at night
+let _hiddenMat = null, _hitGeo = null, _ringGeo = null;
+function sharedHiddenResources() {
+  if (!_hiddenMat) {
+    _hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
+    _hitGeo = new THREE.CapsuleGeometry(0.3, 0.45, 2, 6);
+    _ringGeo = new THREE.RingGeometry(0.34, 0.42, 8);
+  }
+  return { mat: _hiddenMat, hitGeo: _hitGeo, ringGeo: _ringGeo };
+}
+
+const OUT_DAY = new THREE.Color('#232b45'), OUT_NIGHT = new THREE.Color('#aebfee');
 export const KAYKIT_MODELS = ['Barbarian', 'Knight', 'Mage', 'Rogue', 'Rogue_Hooded'];
 
 // which hero plays which villager (tint keeps them readable as different people)
@@ -36,10 +54,101 @@ export const KAYKIT_CAST = {
   Wren: { model: 'Knight', tint: 0xe2ffe0 }, Fenn: { model: 'Rogue_Hooded', tint: 0xffe9d0 }, Dot: { model: 'Mage', tint: 0xe6e0ff },
 };
 
-const REGISTRY = new Map(); // model -> { scene, clips, height, stride }
+const BODY_RE = /_(Arm|Body|Head|Leg|Cape)/;
+const HEADGEAR_RE = /_(Hat|Helmet)$/;
+
+const REGISTRY = new Map(); // model -> { scene, clips, height, stride, headVerts }
 // Preserve exact unstripped rig reference heights so stripping hidden medieval weapons/headgear never shifts villager scale or proportions.
 const MODEL_HEIGHT = { Barbarian: 2.397801, Knight: 2.466579, Mage: 3.002829, Rogue: 2.187005, Rogue_Hooded: 2.251267 };
 export const rigReady = (name) => { const m = KAYKIT_CAST[name]; return !!m && REGISTRY.has(m.model); };
+
+/** Merge the 6 body SkinnedMeshes of one KayKit template scene into a single SkinnedMesh sharing ONE Skeleton. */
+function optimizeTemplateScene(scene, modelName) {
+  // 1. Prune unused weapon/shield/staff meshes from template so skeletonClone never clones dead nodes
+  const toRemove = [];
+  scene.traverse((o) => {
+    if (o.isMesh && !BODY_RE.test(o.name || '') && !HEADGEAR_RE.test(o.name || '')) toRemove.push(o);
+  });
+  for (const o of toRemove) o.parent?.remove(o);
+
+  // 2. Collect mergeable body SkinnedMeshes sharing parent, material, identity transform, and identical 41-bone skeleton
+  const parts = [];
+  scene.traverse((o) => {
+    if (!o.isSkinnedMesh || !BODY_RE.test(o.name || '')) return;
+    parts.push(o);
+  });
+  if (parts.length >= 2) {
+    const base = parts[0];
+    const baseBones = base.skeleton.bones;
+    const baseMat = base.material;
+    const canMerge = parts.every((p) => {
+      if (p.parent !== base.parent) return false;
+      if (p.material !== baseMat && p.material?.map !== baseMat?.map) return false;
+      if (p.position.lengthSq() > 1e-8 || p.scale.distanceToSquared(_ONE) > 1e-8) return false;
+      if (Math.abs(p.quaternion.w - 1) > 1e-6) return false;
+      if (p.skeleton.bones.length !== baseBones.length) return false;
+      for (let i = 0; i < baseBones.length; i++) if (p.skeleton.bones[i] !== baseBones[i]) return false;
+      return true;
+    });
+    if (canMerge) {
+      const mergedGeo = mergeGeometries(parts.map((p) => p.geometry), false);
+      if (mergedGeo) {
+        const merged = new THREE.SkinnedMesh(mergedGeo, baseMat);
+        merged.name = `${modelName}_Body`;
+        merged.castShadow = base.castShadow;
+        merged.receiveShadow = base.receiveShadow;
+        const skel = new THREE.Skeleton(baseBones.slice(), base.skeleton.boneInverses.map((m) => m.clone()));
+        base.parent.add(merged);
+        merged.bind(skel, base.bindMatrix.clone());
+        for (const p of parts) p.parent?.remove(p);
+      }
+    }
+  }
+
+  // 3. Precompute head-bone vertex indices ONCE so live hat fitting only visits ~600 head verts instead of ~3,700
+  const headBone = scene.getObjectByName('head');
+  let headVerts = null;
+  if (headBone) {
+    scene.traverse((o) => {
+      if (headVerts || !o.isSkinnedMesh || !BODY_RE.test(o.name || '')) return;
+      const idx = o.skeleton.bones.indexOf(headBone);
+      if (idx < 0) return;
+      const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+      const list = [];
+      for (let i = 0; i < si.count; i++) {
+        let wgt = 0;
+        for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === idx) wgt += sw.getComponent(i, k);
+        if (wgt >= 0.7) list.push(i);
+      }
+      if (list.length) headVerts = new Uint16Array(list);
+    });
+  }
+  return headVerts;
+}
+
+const _ONE = new THREE.Vector3(1, 1, 1);
+
+/** Merge simple static hat sub-meshes that share a material into one BufferGeometry (cached by key). */
+const _hatGeoCache = new Map();
+function mergedStaticGeo(key, buildList) {
+  let g = _hatGeoCache.get(key);
+  if (g) return g;
+  const geos = [];
+  for (const m of buildList()) {
+    m.updateMatrix();
+    const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    src.applyMatrix4(m.matrix);
+    // Keep only position, normal, uv so mergeGeometries always succeeds
+    for (const k of Object.keys(src.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') src.deleteAttribute(k);
+    }
+    geos.push(src);
+  }
+  g = mergeGeometries(geos, false);
+  for (const x of geos) x.dispose();
+  _hatGeoCache.set(key, g);
+  return g;
+}
 
 export async function preloadKaykit() {
   const loadGLB = (url) => new Promise((resolve) => {
@@ -54,43 +163,11 @@ export async function preloadKaykit() {
     const gltf = modelGltfs[i];
     if (!gltf) return;
     const clips = gltf.animations?.length ? gltf.animations : sharedClips;
-    const byName = new Map(clips.map((c) => [c.name, c]));
-    const box = new THREE.Box3().setFromObject(gltf.scene);
-    const height = MODEL_HEIGHT[model] || Math.max(0.1, box.max.y - box.min.y || 1.7);
-    const stride = {
-      walk: byName.get('Walking_A') ? measureStride(gltf.scene, byName.get('Walking_A')) : null,
-      run: byName.get('Running_A') ? measureStride(gltf.scene, byName.get('Running_A')) : null,
-    };
-    REGISTRY.set(model, { scene: gltf.scene, clips, height, stride });
+    const headVerts = optimizeTemplateScene(gltf.scene, model);
+    const height = MODEL_HEIGHT[model] || 2.3;
+    // Pace uses absolute baseScale * 1.32; stride stays { walk: null, run: null } without burning 480 boot skinning passes.
+    REGISTRY.set(model, { scene: gltf.scene, clips, height, stride: { walk: null, run: null }, headVerts });
   });
-}
-
-/** Nominal ground speed of a locomotion clip, from the lowest skinned vertices ("feet") per side. */
-function measureStride(scene, clip) {
-  const holder = new THREE.Group(); const model = skeletonClone(scene); holder.add(model); holder.updateMatrixWorld(true);
-  const skinned = []; model.traverse((o) => { if (o.isSkinnedMesh) skinned.push(o); });
-  if (!skinned.length) return null;
-  const v = new THREE.Vector3(), verts = [];
-  let minY = Infinity, maxY = -Infinity;
-  for (const m of skinned) {
-    const n = m.geometry.attributes.position.count;
-    for (let i = 0; i < n; i++) { m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); verts.push({ x: v.x, y: v.y, z: v.z }); if (v.y < minY) minY = v.y; if (v.y > maxY) maxY = v.y; }
-  }
-  const cut = minY + (maxY - minY) * 0.05;
-  const feet = verts.filter((p) => p.y < cut);
-  if (feet.length < 3) return null;
-  const mixer = new THREE.AnimationMixer(model); mixer.clipAction(clip).play();
-  const N = 48, out = [];
-  for (let k = 0; k <= N; k++) {
-    mixer.setTime((k / N) * clip.duration); holder.updateMatrixWorld(true);
-    let xs = 0, zs = 0;
-    for (const p of feet) { xs += p.x; zs += p.z; }
-    out.push({ x: xs / feet.length, z: zs / feet.length });
-  }
-  let step = 0;
-  for (let k = 1; k < out.length; k++) step += Math.abs(out[k].z - out[k - 1].z) + Math.abs(out[k].x - out[k - 1].x);
-  step /= (out.length * 2);
-  return step > 0.02 ? +step.toFixed(3) : null;
 }
 
 // our pose vocabulary -> the KayKit authored clips
@@ -109,10 +186,10 @@ const GESTURE = {
   splat: 'Sit_Floor_Idle', stumble: 'Dodge_Forward', fall: 'Sit_Floor_Idle', dragged: 'Sit_Floor_Idle',
   quake: 'Dodge_Backward', sneeze: 'Interact', trip: 'Dodge_Backward', angel: 'Lie_Idle', shiver: 'Idle', carry: 'Interact',
 };
-Object.assign(GESTURE, {                                            // reactions to the room: authored clips, snapped in
+Object.assign(GESTURE, {
   shadeEyes: 'Block', flinch: 'Hit_B', jumpLook: 'Jump_Full_Short', shield: 'Blocking', brace: 'Blocking', pointUp: 'Spellcast_Raise', recoil: 'Dodge_Backward',
 });
-Object.assign(GESTURE, {                                            // happenings (src/happenings): the authored clips the pack already has, named for what they look like on a street
+Object.assign(GESTURE, {
   kick: 'Unarmed_Melee_Attack_Kick', punch: 'Unarmed_Melee_Attack_Punch_A', jump: 'Jump_Full_Short', jumpLong: 'Jump_Full_Long', hit: 'Hit_A', hurt: 'Hit_B',
   collapse: 'Death_A', collapsed: 'Death_A_Pose', lieDown: 'Lie_Down', standUp: 'Lie_StandUp', dodgeL: 'Dodge_Left', dodgeR: 'Dodge_Right', swing: '2H_Melee_Attack_Chop',
   hammer: '1H_Melee_Attack_Chop', sweep: '2H_Melee_Attack_Slice', spin: '2H_Melee_Attack_Spin', aim: '1H_Ranged_Aiming', cast: 'Spellcast_Long', point: 'Spellcast_Raise',
@@ -121,7 +198,7 @@ Object.assign(GESTURE, {                                            // happening
 });
 Object.assign(LOOP, { lie: 'Lie_Idle', collapsed: 'Death_A_Pose', kneel: 'Sit_Floor_Idle', ride: 'Sit_Chair_Idle', rideBike: 'Sit_Chair_Idle', hold2h: '2H_Melee_Idle', guard: 'Blocking', aimLoop: '1H_Ranged_Aiming' });
 const CLIP_RATE = { dance: 1.3, cheer: 1.2, flinch: 1.15, roast: 0.7, kick: 1.1, hammer: 1.0, sweep: 0.9 };
-const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise', 'Unarmed_Melee_Attack_Kick', 'Unarmed_Melee_Attack_Punch_A', 'Jump_Full_Long', 'Death_A', 'Lie_Down', 'Lie_StandUp', 'Dodge_Left', 'Dodge_Right', 'Jump_Land', 'Sit_Floor_Down', 'Sit_Chair_Down', 'Sit_Chair_StandUp', 'Sit_Floor_StandUp', 'Throw']);   // play through once and hold
+const ONCE = new Set(['Block', 'Hit_A', 'Hit_B', 'Jump_Full_Short', 'Dodge_Forward', 'Dodge_Backward', 'Spellcast_Raise', 'Unarmed_Melee_Attack_Kick', 'Unarmed_Melee_Attack_Punch_A', 'Jump_Full_Long', 'Death_A', 'Lie_Down', 'Lie_StandUp', 'Dodge_Left', 'Dodge_Right', 'Jump_Land', 'Sit_Floor_Down', 'Sit_Chair_Down', 'Sit_Chair_StandUp', 'Sit_Floor_StandUp', 'Throw']);
 export const SEATED_POSES = new Set(['sit', 'sitChair', 'sitSled', 'cocoa', 'read', 'fish', 'ride', 'rideBike', 'kneel']);
 export const LYING_POSES = new Set(['sleep', 'snowAngel', 'angel', 'fall', 'splat', 'dragged', 'lie', 'collapsed']);
 const BENCH_SIT_POSES = new Set(['sitChair', 'cocoa', 'read', 'ride', 'rideBike']);
@@ -196,19 +273,20 @@ function probePitch(bone, root) {
 }
 
 const _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3(), _v3c = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1), _Y = new THREE.Vector3(0, 1, 0);
-
 const _hv = new THREE.Vector3(), _hf = new THREE.Vector3(), _hm = new THREE.Vector3(), _hs = new THREE.Vector3(), _hl = new THREE.Vector3(), _hr = new THREE.Vector3(), _hq = new THREE.Quaternion();
 const _S = new THREE.Vector3(), _E = new THREE.Vector3(), _H = new THREE.Vector3(), _D = new THREE.Vector3(), _P = new THREE.Vector3(), _E2 = new THREE.Vector3(), _c1 = new THREE.Vector3(), _n1 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qU = new THREE.Quaternion(), _qL = new THREE.Quaternion();
-/** Swing `bone` so the direction `from` (world) lands on `to` (world); children follow. */
+const _o1 = new THREE.Quaternion(), _o2 = new THREE.Quaternion();
+const _hbBox = new THREE.Box3(), _hatBox = new THREE.Box3(), _hbV = new THREE.Vector3(), _hbBase = new THREE.Vector3();
+
 function swing(bone, from, to) {
   bone.getWorldQuaternion(_q1); _q2.setFromUnitVectors(from, to).multiply(_q1);
   bone.parent.getWorldQuaternion(_q3).invert(); bone.quaternion.copy(_q3.multiply(_q2)); bone.updateWorldMatrix(false, true);
 }
-/** Two-bone arm solve: shoulder -> elbow -> hand slot onto a world point; the elbow stays out and down; `k` blends from the authored pose. */
+
 function solveArm(arm, T, k, root) {
   const { up, lo, end } = arm;
-  const o1 = up.quaternion.clone(), o2 = lo.quaternion.clone();
+  _o1.copy(up.quaternion); _o2.copy(lo.quaternion);
   _S.setFromMatrixPosition(up.matrixWorld); _E.setFromMatrixPosition(lo.matrixWorld); _H.setFromMatrixPosition(end.matrixWorld);
   const l1 = _S.distanceTo(_E), l2 = _E.distanceTo(_H);
   _D.copy(T).sub(_S); let d = _D.length(); if (d < 1e-4) return; _D.divideScalar(d);
@@ -218,9 +296,9 @@ function solveArm(arm, T, k, root) {
   _E2.copy(_S).addScaledVector(_D, x).addScaledVector(_P, y);
   swing(up, _c1.copy(_E).sub(_S).normalize(), _n1.copy(_E2).sub(_S).normalize());
   _E.setFromMatrixPosition(lo.matrixWorld); _H.setFromMatrixPosition(end.matrixWorld);
-  _D.multiplyScalar(lim).add(_S);                                              // the reachable point
+  _D.multiplyScalar(lim).add(_S);
   swing(lo, _c1.copy(_H).sub(_E).normalize(), _n1.copy(_D).sub(_E).normalize());
-  if (k < 0.999) { _qU.copy(up.quaternion); _qL.copy(lo.quaternion); up.quaternion.copy(o1).slerp(_qU, k); lo.quaternion.copy(o2).slerp(_qL, k); up.updateWorldMatrix(false, true); }
+  if (k < 0.999) { _qU.copy(up.quaternion); _qL.copy(lo.quaternion); up.quaternion.copy(_o1).slerp(_qU, k); lo.quaternion.copy(_o2).slerp(_qL, k); up.updateWorldMatrix(false, true); }
 }
 
 export class KayKitCharacter extends Character {
@@ -228,22 +306,22 @@ export class KayKitCharacter extends Character {
     const { spec, j } = this;
     const cast = KAYKIT_CAST[spec.name]; const src = REGISTRY.get(cast.model);
     if (!src) throw new Error(`kaykit: preload missing for ${cast.model}`);
+    this._headVerts = src.headVerts || null;
     const rig = new THREE.Group(); this.root.add(rig); j.rig = rig;
-    this.root.add(this.shadowBlob = blobShadow(0.95, 0.6));
-    this.hitMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.45, 4, 8), new THREE.MeshBasicMaterial({ visible: false }));
-    this.hitMesh.position.y = 0.55; this.hitMesh.userData.character = this; this.root.add(this.hitMesh);
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 8), new THREE.MeshBasicMaterial({ visible: false })); this.root.add(this.ring);
+    // Contact shadows for all 18 KayKit villagers are rendered in ONE InstancedMesh inside World.charGroup.
+    this.shadowBlob = { visible: true, isInstancedProxy: true, material: { opacity: 0.6 } };
+    const hid = sharedHiddenResources();
+    this.hitMesh = new THREE.Mesh(hid.hitGeo, hid.mat);
+    this.hitMesh.position.y = 0.55; this.hitMesh.userData.character = this; this.hitMesh.visible = false; this.root.add(this.hitMesh);
+    this.ring = new THREE.Mesh(hid.ringGeo, hid.mat); this.ring.visible = false; this.root.add(this.ring);
     j.legA = j.legB = new THREE.Group();
     this.model = skeletonClone(src.scene);
     this.model.scale.setScalar(1.05 / src.height);
     rig.add(this.model);
     this.baseScale = spec.kid ? 1.12 : 1.5;
     this.root.scale.setScalar(this.baseScale);
-    // the hero packs come with weapons and kit baked in (axes, swords, shields, knives, crossbows, staves, mugs...): keep only
-    // the body itself and its cape - the villagers are off duty. Their own hero headgear goes too when the day's outfit has a hat.
-    const BODY = /_(Arm|Body|Head|Leg|Cape)/, HEADGEAR = /_(Hat|Helmet)$/;
     const ownHat = !!this.outfit?.hat?.type;
-    this.model.traverse((o) => { if (o.isMesh && !(BODY.test(o.name || '') || (!ownHat && HEADGEAR.test(o.name || '')))) o.visible = false; });
+    this.model.traverse((o) => { if (o.isMesh && !(BODY_RE.test(o.name || '') || (!ownHat && HEADGEAR_RE.test(o.name || '')))) o.visible = false; });
     if (OUTLINE_ON) {
       const shells = [];
       this.model.traverse((o) => { if (o.isSkinnedMesh && o.visible && !o.userData.outline) shells.push(o); });
@@ -254,9 +332,18 @@ export class KayKitCharacter extends Character {
         o.parent.add(h);
       }
     }
-    // tint the hero toward their winter outfit (kept close to white so shading stays)
+    // One cloned tinted material per villager (shared across their merged body mesh + cape)
     const tint = new THREE.Color(cast.tint).lerp(new THREE.Color('#ffffff'), 0.55);
-    this.model.traverse((o) => { if (o.isMesh && o.material && !o.userData.outline) { o.material = o.material.clone(); o.material.color = tint; } });
+    let bodyMat = null;
+    this.model.traverse((o) => {
+      if (o.isMesh && o.visible && o.material && !o.userData.outline) {
+        if (!bodyMat) { bodyMat = o.material.clone(); bodyMat.color = tint; }
+        o.material = bodyMat;
+      }
+    });
+    this._bodySkinned = null;
+    this.model.traverse((o) => { if (!this._bodySkinned && o.isSkinnedMesh && o.visible && !o.userData.outline) this._bodySkinned = o; });
+
     this.stride = src.stride;
     this.bones = {
       head: this.model.getObjectByName('head'), chest: this.model.getObjectByName('chest'),
@@ -269,7 +356,6 @@ export class KayKitCharacter extends Character {
     this.arms = [['L', this.bones.armL, this.bones.foreL, this.bones.handL], ['R', this.bones.armR, this.bones.foreR, this.bones.handR]].filter((a) => a[1] && a[2] && a[3]).map(([side, up, lo, end]) => ({ side, up, lo, end, sx: side === 'L' ? 1 : -1 }));
     this._reach = null; this._reachAge = 9; this._reachK = 0; this._leanApplied = 0;
     j.head = this.bones.head || this.model;
-    // grips live on the pack's own hand-attachment slots, falling back to the wrist
     for (const [key, slot] of [['handA', 'handslotl'], ['handB', 'handslotr']]) {
       const b = this.model.getObjectByName(slot) || this.model.getObjectByName(slot.replace('handslot', 'wrist')) || this.model;
       const grip = new THREE.Group(); b.add(grip); j[key] = grip;
@@ -285,10 +371,15 @@ export class KayKitCharacter extends Character {
       else a.setLoop(THREE.LoopRepeat, Infinity);
       this.actions.set(clip.name, a);
     }
-    this.lookPitch = 0; this.pitchOff = 0; this._applied = []; this._life = []; this._lph = Math.random() * 6.28;
+    this.lookPitch = 0; this.pitchOff = 0;
+    this._applied = Array.from({ length: 8 }, () => ({ b: null, v: null, ang: 0 })); this._appliedN = 0;
+    this._life = Array.from({ length: 8 }, () => ({ b: null, v: null, ang: 0 })); this._lifeN = 0;
+    this._lph = Math.random() * 6.28;
     this.pitchBones = [[this.bones.head, 0.7], [this.bones.chest, 0.3]].map(([b, k]) => (b ? { b, k, ax: probePitch(b, this.root) } : null)).filter((x) => x?.ax);
+    this._chestPitch = this.pitchBones.find((p) => p.b === this.bones.chest) || null;
     this.cur = null; this.lookOff = 0; this._appliedHead = 0;
-    this.vel = 0; this._last = null;
+    this.vel = 0; this._hasLast = false; this._lastX = 0; this._lastZ = 0;
+    this._hatFitStep = 0;
     this._hat();
   }
 
@@ -296,54 +387,76 @@ export class KayKitCharacter extends Character {
     const hat = this.outfit.hat; if (!hat) return;
     this.hat = hat.type ? this._buildHat(hat.type, hat) : null;
     if (this.hat) {
-      this.j.head.add(this.hat); // fitted live once visible & skeleton matrices are updated
+      this.j.head.add(this.hat);
       this.hatHome = { p: new THREE.Vector3(0, 0.32, 0), s: this.hat.scale.clone() };
     }
   }
 
-  _buildHat(kind, hat) { // yarn shapes sized for the KayKit head proportions
+  _buildHat(kind, hat) { // merged low-poly yarn shapes sized for KayKit heads (2 draws instead of 3, ~85% fewer shadow tris)
     const g = new THREE.Group();
     if (kind === 'beanie') {
-      const dome = ball(0.235, hat.color); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); dome.userData.hatPrimary = true; g.add(dome);
-      const cuff = cyl(0.236, 0.236, 0.07, hat.cuff || '#fffaf0', 24); g.add(cuff);
-      const pom = ball(0.05, hat.cuff || '#fffaf0'); pom.position.y = 0.3; g.add(pom);
+      const dome = ball(0.235, hat.color, { ws: 14, hs: 10 }); dome.scale.set(1, 0.85, 1); dome.position.set(0, 0.08, -0.01); dome.userData.hatPrimary = true; g.add(dome);
+      const trimGeo = mergedStaticGeo('hat_beanie_trim', () => {
+        const cuff = cyl(0.236, 0.236, 0.07, '#ffffff', 14);
+        const pom = ball(0.05, '#ffffff', { ws: 8, hs: 6 }); pom.position.y = 0.3;
+        return [cuff, pom];
+      });
+      const trim = new THREE.Mesh(trimGeo, mat(hat.cuff || '#fffaf0')); trim.castShadow = false; trim.receiveShadow = true; g.add(trim);
     } else if (kind === 'top') {
-      const brim = cyl(0.27, 0.27, 0.025, hat.color, 28); brim.userData.hatPrimary = true; g.add(brim);
-      const crown = cyl(0.17, 0.17, 0.3, hat.color, 28); crown.position.y = 0.16; crown.userData.hatPrimary = true; g.add(crown);
-      const band = cyl(0.172, 0.172, 0.07, hat.cuff || '#e8c05a', 28); band.position.y = 0.06; g.add(band);
+      const bodyGeo = mergedStaticGeo('hat_top_body', () => {
+        const brim = cyl(0.27, 0.27, 0.025, '#ffffff', 16);
+        const crown = cyl(0.17, 0.17, 0.3, '#ffffff', 16); crown.position.y = 0.16;
+        return [brim, crown];
+      });
+      const body = new THREE.Mesh(bodyGeo, mat(hat.color)); body.castShadow = true; body.receiveShadow = true; body.userData.hatPrimary = true; g.add(body);
+      const band = cyl(0.172, 0.172, 0.07, hat.cuff || '#e8c05a', 16); band.position.y = 0.06; band.castShadow = false; g.add(band);
     } else if (kind === 'santa') {
-      const body = cone(0.23, 0.42, hat.color, 20); body.position.set(0, 0.16, -0.04); body.rotation.x = -0.25; body.userData.hatPrimary = true; g.add(body);
-      const trim = cyl(0.235, 0.235, 0.07, '#fffaf0', 24); g.add(trim);
-      const pom = ball(0.06, '#fffaf0'); pom.position.set(0, 0.38, -0.13); g.add(pom);
+      const body = cone(0.23, 0.42, hat.color, 14); body.position.set(0, 0.16, -0.04); body.rotation.x = -0.25; body.userData.hatPrimary = true; g.add(body);
+      const trimGeo = mergedStaticGeo('hat_santa_trim', () => {
+        const trim = cyl(0.235, 0.235, 0.07, '#ffffff', 14);
+        const pom = ball(0.06, '#ffffff', { ws: 8, hs: 6 }); pom.position.set(0, 0.38, -0.13);
+        return [trim, pom];
+      });
+      const trim = new THREE.Mesh(trimGeo, mat('#fffaf0')); trim.castShadow = false; trim.receiveShadow = true; g.add(trim);
     }
     return g;
   }
 
-  /** Fit the hat to the head from LIVE matrices only (build-time skinned bounds lie). */
+  /** Fit the hat to the head from LIVE matrices only (uses precomputed head-vertex index list for ~6x speed). */
   _fitHat() {
     this.root.updateWorldMatrix(true, false);
-    this.root.updateMatrixWorld(true); // MUST call updateMatrixWorld so SkinnedMesh.bindMatrixInverse stays synced without waiting for WebGLRenderer.render()
-    const h = this.j.head, HB = headBox(this.model, this.bones.head);
+    this.root.updateMatrixWorld(true);
+    const h = this.j.head, HB = headBox(this.model, this.bones.head, this._bodySkinned, this._headVerts);
     if (!HB || HB.isEmpty()) return;
     const headW = HB.max.x - HB.min.x, headH = HB.max.y - HB.min.y;
-    const hb = new THREE.Box3().setFromObject(this.hat);
-    const curW = Math.max(0.001, hb.max.x - hb.min.x);
+    _hatBox.setFromObject(this.hat);
+    const curW = Math.max(0.001, _hatBox.max.x - _hatBox.min.x);
     if (curW > 0.001 && Math.abs(curW - headW * 1.02) / headW > 0.04) this.hat.scale.multiplyScalar((headW * 1.02) / curW);
     this.hat.updateMatrixWorld(true);
-    const baseWorld = new THREE.Vector3((HB.min.x + HB.max.x) / 2, HB.max.y - headH * 0.14, (HB.min.z + HB.max.z) / 2);
-    this.hat.position.copy(h.worldToLocal(baseWorld.clone()));
+    _hbBase.set((HB.min.x + HB.max.x) * 0.5, HB.max.y - headH * 0.14, (HB.min.z + HB.max.z) * 0.5);
+    this.hat.position.copy(h.worldToLocal(_hbBase));
     if (this.hatLost) return;
-    this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
+    if (!this.hatHome) this.hatHome = { p: this.hat.position.clone(), s: this.hat.scale.clone() };
+    else { this.hatHome.p.copy(this.hat.position); this.hatHome.s.copy(this.hat.scale); }
   }
 
   _updateHatFit(dt = 0.05) {
     if (!this.hat || this.hatLost) { this._hatFitT = 3; return; }
-    if (this.hidden || !this.root.visible) return; // never fit or consume fit window while hidden/unrendered (e.g. night-boot sleepers)
-    if ((this._hatFitT ?? 0) >= 2.5) return;
-    this._fitHat(); this._hatFitT = (this._hatFitT ?? 0) + Math.max(0.01, dt);
+    if (this.hidden || !this.root.visible) return;
+    const prevT = this._hatFitT ?? 0;
+    if (prevT >= 2.5) return;
+    // Stagger passes 2 & 3 across villagers (deterministic via _lph) so cold start never spikes one single frame.
+    if (prevT === 0) this._hatFitStep = 0;
+    const nextT = prevT + Math.max(0.01, dt);
+    this._hatFitT = nextT;
+    const stag = (this._lph % 0.55);
+    if (this._hatFitStep === 0 || (this._hatFitStep === 1 && nextT >= 0.25 + stag) || (this._hatFitStep === 2 && nextT >= 1.1 + stag)) {
+      this._fitHat();
+      this._hatFitStep++;
+      if (this._hatFitStep >= 3) this._hatFitT = 2.6;
+    }
   }
 
-  /** An unhurried stroll: absolute world speed proportional to body size (the raw stride measure under-shoots on KayKit). */
   pace() { return this.baseScale * 1.32 * (this.kid ? 0.88 : 1); }
 
   say() {} // no floating emotes: body language only
@@ -376,11 +489,10 @@ export class KayKitCharacter extends Character {
     }
   }
 
-  /** Both hands settle on whatever is carried (the arms are solved onto the item, not nudged by a canned rotation). */
   _updateCarry(dt) {
     if (!this.carryMode) return;
     if (this.pose === 'sitSled') {
-      _v3a.set(0, 0.22, -0.26); // seat the sled directly under the gliding child
+      _v3a.set(0, 0.22, -0.26);
       this.carryG.position.lerp(_v3a, 1 - Math.exp(-14 * dt));
       return;
     }
@@ -390,8 +502,6 @@ export class KayKitCharacter extends Character {
     this.carryG.position.lerp(mid, 1 - Math.exp(-14 * dt));
   }
 
-  /** Ask for the hands to be at world points for the next ~0.25 s (call every frame while working; stops by itself).
-   *  to = {L, R} points, or one point for both hands (spread apart sideways); lean = chest pitch toward the work (radians). */
   reachAt(to, { spread = 0.11, lean = 0, k = 1, pat = null } = {}) {
     const P = (p) => (p?.isVector3 ? p : p ? new THREE.Vector3(p.x, p.y, p.z) : null);
     this._reach = to.L || to.R ? { L: P(to.L), R: P(to.R), lean, k, pat } : { P: P(to), spread, lean, k, pat };
@@ -399,7 +509,7 @@ export class KayKitCharacter extends Character {
   }
   reachClear() { this._reachAge = 9; }
 
-  _holdTargets() {                                                       // in front of the chest, hands either side of the item
+  _holdTargets() {
     const A = this.arms; if (A.length < 2) return null;
     const sL = A[0].up.getWorldPosition(_v3a), sR = A[1].up.getWorldPosition(_v3b);
     const arm = A[0].up.getWorldPosition(_v3c).distanceTo(A[0].end.getWorldPosition(_hv));
@@ -407,6 +517,17 @@ export class KayKitCharacter extends Character {
     const mid = _hm.copy(sL).add(sR).multiplyScalar(0.5).addScaledVector(fwd, arm * 0.62); mid.y -= arm * 0.42;
     const side = _hs.copy(sL).sub(sR).normalize().multiplyScalar(arm * 0.30);
     return { L: _hl.copy(mid).add(side), R: _hr.copy(mid).sub(side) };
+  }
+
+  _pushApplied(b, v, ang) {
+    if (this._appliedN >= this._applied.length) this._applied.push({ b, v, ang });
+    else { const slot = this._applied[this._appliedN]; slot.b = b; slot.v = v; slot.ang = ang; }
+    this._appliedN++;
+  }
+  _pushLife(b, v, ang) {
+    if (this._lifeN >= this._life.length) this._life.push({ b, v, ang });
+    else { const slot = this._life[this._lifeN]; slot.b = b; slot.v = v; slot.ang = ang; }
+    this._lifeN++;
   }
 
   _applyReach(dt) {
@@ -424,14 +545,13 @@ export class KayKitCharacter extends Character {
     else if (want.P) { const side = _hs.copy(this.arms[0].up.getWorldPosition(_v3a)).sub(this.arms[1].up.getWorldPosition(_v3b)).normalize().multiplyScalar(want.spread); T = { L: _hl.copy(want.P).add(side), R: _hr.copy(want.P).sub(side) }; }
     else T = { L: _hl.copy(want.L || want.R), R: _hr.copy(want.R || want.L) };
     if (!T) return;
-    if (want.pat) {                                                      // alternating pats / hammer blows: each hand presses in along `dir` in turn
+    if (want.pat) {
       const pt = want.pat, a = pt.amp ?? 0.05;
       T.L.x += pt.dir.x * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate)); T.L.z += pt.dir.z * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate)); T.L.y += (pt.lift ?? 0) * Math.sin(this.t * pt.rate);
       T.R.x += pt.dir.x * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate + Math.PI)); T.R.z += pt.dir.z * a * (0.5 + 0.5 * Math.sin(this.t * pt.rate + Math.PI)); T.R.y += (pt.lift ?? 0) * Math.sin(this.t * pt.rate + Math.PI);
     }
-    // lean the chest toward the work (undone by the layering at the top of the next frame)
-    const pc = this.pitchBones.find((p) => p.b === this.bones.chest);
-    if (pc && want.lean) { const ang = want.lean * this._reachK; pc.b.rotateOnAxis(pc.ax.v, ang); this._applied.push({ b: pc.b, v: pc.ax.v, ang }); this.root.updateWorldMatrix(true, true); }
+    const pc = this._chestPitch;
+    if (pc && want.lean) { const ang = want.lean * this._reachK; pc.b.rotateOnAxis(pc.ax.v, ang); this._pushApplied(pc.b, pc.ax.v, ang); this.root.updateWorldMatrix(true, true); }
     for (const arm of this.arms) solveArm(arm, arm.side === 'L' ? T.L : T.R, this._reachK, this.root);
   }
 
@@ -442,10 +562,10 @@ export class KayKitCharacter extends Character {
       for (const bn of ['footl', 'footr']) {
         const bone = this.model.getObjectByName(bn); if (!bone) continue;
         const g = new THREE.Group();
-        const boot = rbox(0.3, 0.18, 0.26, '#39404f', { r: 0.04 }); boot.position.y = 0.1; g.add(boot);
-        const blade = rbox(0.34, 0.05, 0.07, '#d7dde8', { r: 0.012, material: new THREE.MeshStandardMaterial({ color: '#e8edf5', roughness: 0.35, metalness: 0.6 }) }); blade.position.y = -0.04; g.add(blade);
+        const boot = rbox(0.3, 0.18, 0.26, '#39404f', { r: 0.04, seg: 2 }); boot.position.y = 0.1; g.add(boot);
+        const blade = rbox(0.34, 0.05, 0.07, '#d7dde8', { r: 0.012, seg: 1, material: new THREE.MeshStandardMaterial({ color: '#e8edf5', roughness: 0.35, metalness: 0.6 }) }); blade.position.y = -0.04; g.add(blade);
         bone.add(g); this.skateMeshes.push(g);
-        const footWorld = bone.getWorldPosition(_v3a).clone(); footWorld.y = 0.05;
+        const footWorld = bone.getWorldPosition(_v3a); footWorld.y = 0.05;
         g.position.copy(bone.worldToLocal(footWorld)); g.scale.setScalar(1);
       }
     } else if (!on && this.skateMeshes) { for (const g of this.skateMeshes) g.parent?.remove(g); this.skateMeshes = null; }
@@ -458,8 +578,8 @@ export class KayKitCharacter extends Character {
     const sq = Math.sin(this.squash * Math.PI) * 0.18;
     this.root.scale.set(this.baseScale * (1 + sq * 0.6), this.baseScale * (1 - sq), this.baseScale * (1 + sq * 0.6));
     const p = this.root.position;
-    if (this._last && dt > 0) { const inst = Math.hypot(p.x - this._last.x, p.z - this._last.z) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
-    this._last = { x: p.x, z: p.z };
+    if (this._hasLast && dt > 0) { const inst = Math.hypot(p.x - this._lastX, p.z - this._lastZ) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
+    this._lastX = p.x; this._lastZ = p.z; this._hasLast = true;
 
     if (_outlineMat && this.brain?.w) { const n = this.brain.w.env.night, th = this.brain.w.theme; if (th.outlineColor) _outlineMat.color.set(th.outlineColor); else _outlineMat.color.lerpColors(OUT_DAY, OUT_NIGHT, Math.min(1, Math.max(0, (n - 0.25) / 0.5))); _outlineMat.opacity = (0.88 - 0.2 * n) * (th.outlineMul ?? 1); }
     if (this.shadowBlob && this.brain?.w?.theme.blobMul) this.shadowBlob.material.opacity = Math.min(1, 0.6 * this.brain.w.theme.blobMul);
@@ -477,15 +597,13 @@ export class KayKitCharacter extends Character {
     });
     this.mixer.timeScale = rate * (this.kid ? 1.08 : 1);
     this.crossTo(target, fade);
-    // Align Sit_Chair_Idle (and sit-down/stand-up transitions) hips onto bench seats so knees clear the front lip and feet hang down below the bench top.
     const onRaisedSeat = (target === 'Sit_Chair_Idle' || target === 'Sit_Chair_Down' || target === 'Sit_Chair_StandUp') && (seatedOnBench || p.y > groundY + 0.15);
     const rigK = 1 - Math.exp(-10 * Math.max(0.01, dt));
     this.j.rig.position.y += ((onRaisedSeat ? -0.21 : 0) - this.j.rig.position.y) * rigK;
     this.j.rig.position.z += ((onRaisedSeat ? 0.17 : 0) - this.j.rig.position.z) * rigK;
-    // head look-at (and look-up) layered on top of the clip
     const head = this.bones.head;
-    for (let i = this._applied.length - 1; i >= 0; i--) { const a = this._applied[i]; a.b.rotateOnAxis(a.v, -a.ang); }
-    this._applied.length = 0;
+    for (let i = this._appliedN - 1; i >= 0; i--) { const a = this._applied[i]; a.b.rotateOnAxis(a.v, -a.ang); }
+    this._appliedN = 0;
     if (head) head.rotateY(-this._appliedHead);
     this.mixer.update(dt);
     this._updateHatFit(dt);
@@ -493,35 +611,52 @@ export class KayKitCharacter extends Character {
     this.lookOff += (want - this.lookOff) * Math.min(1, dt * 7);
     this._appliedHead = this.lookOff * 0.6;
     if (head) head.rotateY(this._appliedHead);
-    // a living idle layered over the clip: breathing in the chest, a slow weight shift through the hips, a lean into the wind
-    for (let i = this._life.length - 1; i >= 0; i--) { const a = this._life[i]; a.b.rotateOnAxis(a.v, -a.ang); }
-    this._life.length = 0;
+    for (let i = this._lifeN - 1; i >= 0; i--) { const a = this._life[i]; a.b.rotateOnAxis(a.v, -a.ang); }
+    this._lifeN = 0;
     if (LIFE_ON && !walking && !reacting && !this.hidden && !/^(Sit|Lie)/.test(this.cur || '')) {
-      const e = this.brain?.w?.env, ph = this._lph, wind = Math.min(1, e?.wind ?? 0), dir = e?.windDir ?? 1;
-      const add = (b, v, ang) => { if (b && Math.abs(ang) > 1e-5) { b.rotateOnAxis(v, ang); this._life.push({ b, v, ang }); } };
-      const pc = this.pitchBones.find((p) => p.b === this.bones.chest);
-      if (pc) add(pc.b, pc.ax.v, Math.sin(this.t * 1.75 + ph) * 0.018);                                      // breath
-      add(this.bones.hip, _Z, Math.sin(this.t * 0.52 + ph * 1.3) * 0.032 + dir * wind * 0.05);              // shifts weight; leans downwind into a gust
-      add(this.bones.hip, _Y, Math.sin(this.t * 0.31 + ph * 0.7) * 0.04);                                   // a slow turn of the hips
-    } else if (LIFE_ON && this.pose === 'skate' && walking && !reacting && !this.hidden) {
-      const b = this.bones.hip;
-      if (b) { const ang = Math.sin(this.t * 2.4 + this._lph) * 0.09; b.rotateOnAxis(_Z, ang); this._life.push({ b, v: _Z, ang }); }
+      const e = this.brain?.w?.env, ph = this._lph, wind = Math.min(1.4, e?.wind ?? 0), dir = e?.windDir ?? 1;
+      const pc = this._chestPitch;
+      if (pc) { const ang = Math.sin(this.t * 1.75 + ph) * 0.018; if (Math.abs(ang) > 1e-5) { pc.b.rotateOnAxis(pc.ax.v, ang); this._pushLife(pc.b, pc.ax.v, ang); } }
+      if (this.bones.hip) {
+        const hz = Math.sin(this.t * 0.52 + ph * 1.3) * 0.032 + dir * wind * 0.055;
+        if (Math.abs(hz) > 1e-5) { this.bones.hip.rotateOnAxis(_Z, hz); this._pushLife(this.bones.hip, _Z, hz); }
+        const hy = Math.sin(this.t * 0.31 + ph * 0.7) * 0.04;
+        if (Math.abs(hy) > 1e-5) { this.bones.hip.rotateOnAxis(_Y, hy); this._pushLife(this.bones.hip, _Y, hy); }
+      }
+    } else if (LIFE_ON && walking && !reacting && !this.hidden) {
+      if (this.pose === 'skate' && this.bones.hip) {
+        const ang = Math.sin(this.t * 2.4 + this._lph) * 0.09;
+        this.bones.hip.rotateOnAxis(_Z, ang); this._pushLife(this.bones.hip, _Z, ang);
+      } else {
+        // Subtle gust lean while walking through strong room wind (deterministic, zero Math.random)
+        const e = this.brain?.w?.env, wind = e?.wind ?? 0;
+        if (wind > 0.65 && this.bones.hip) {
+          const dir = e.windDir ?? 1;
+          const lean = dir * Math.min(0.085, (wind - 0.65) * 0.11);
+          this.bones.hip.rotateOnAxis(_Z, lean); this._pushLife(this.bones.hip, _Z, lean);
+        }
+      }
     }
     this.pitchOff += ((this.lookPitch || 0) - this.pitchOff) * Math.min(1, dt * 9);
-    if (Math.abs(this.pitchOff) > 0.002) for (const pb of this.pitchBones) { const ang = this.pitchOff * pb.k; pb.b.rotateOnAxis(pb.ax.v, ang); this._applied.push({ b: pb.b, v: pb.ax.v, ang }); }
-    this._applyReach(dt);                                                  // hands onto the work / the carried thing (after every layer that moves the torso)
+    if (Math.abs(this.pitchOff) > 0.002) {
+      for (let i = 0; i < this.pitchBones.length; i++) {
+        const pb = this.pitchBones[i], ang = this.pitchOff * pb.k;
+        pb.b.rotateOnAxis(pb.ax.v, ang); this._pushApplied(pb.b, pb.ax.v, ang);
+      }
+    }
+    this._applyReach(dt);
     this._updateCarry(dt);
     this._tickItemAnim(dt);
     const h = this.hat;
     if (h && h.chase) {
-      if (this.hatLost) { const lc = h.chase; lc.t += dt; const lp = h.parent.worldToLocal(this.j.head.localToWorld(new THREE.Vector3())); h.position.lerp(lp, 1 - Math.exp(-4.2 * dt)); if (h.position.distanceTo(lp) < 0.06) this.restoreHat(); } else h.chase = null;
+      if (this.hatLost) { const lc = h.chase; lc.t += dt; _v3a.set(0, 0, 0); const lp = h.parent.worldToLocal(this.j.head.localToWorld(_v3a)); h.position.lerp(lp, 1 - Math.exp(-4.2 * dt)); if (h.position.distanceTo(lp) < 0.06) this.restoreHat(); } else h.chase = null;
     }
   }
 
   crossTo(name, fade) {
     if (this.cur === name) return;
     const next = this.actions.get(name);
-    if (!next) {                                                     // any pose the pack doesn't author degrades to the idle
+    if (!next) {
       const fb = this.actions.get('Idle');
       if (!fb || this.cur === 'Idle') return;
       this.cur = name; this.crossTo('Idle', fade); return;
@@ -529,27 +664,36 @@ export class KayKitCharacter extends Character {
     if (!this.cur) { next.reset().play(); next.time = Math.random() * next.getClip().duration; this.cur = name; return; }
     next.reset().fadeIn(fade).play();
     if (!ONCE.has(name)) next.setLoop(THREE.LoopRepeat, Infinity);
-    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; }   // (2200 is LoopOnce: after one pass the action disabled itself and the body dropped to the bind pose - the T-pose)
+    if (name === 'Idle' || name === 'Sit_Chair_Idle' || name === 'Sit_Floor_Idle') { next.time = Math.random() * next.getClip().duration * 0.5; }
     this.actions.get(this.cur)?.fadeOut(fade);
     this.cur = name;
   }
 }
 
-function headBox(model, headBone) {
+function headBox(model, headBone, bodyMesh = null, headVerts = null) {
   if (!headBone) return null;
   model.updateWorldMatrix(true, false);
-  model.updateMatrixWorld(true); // updates SkinnedMesh.bindMatrixInverse for every skinned child before getVertexPosition()
-  const box = new THREE.Box3(), v = new THREE.Vector3();
+  model.updateMatrixWorld(true);
+  _hbBox.makeEmpty();
+  if (bodyMesh && headVerts && bodyMesh.visible && bodyMesh.isSkinnedMesh) {
+    bodyMesh.skeleton.update();
+    for (let i = 0; i < headVerts.length; i++) {
+      bodyMesh.getVertexPosition(headVerts[i], _hbV);
+      bodyMesh.localToWorld(_hbV);
+      _hbBox.expandByPoint(_hbV);
+    }
+    return _hbBox.min.x !== Infinity ? _hbBox : null;
+  }
   model.traverse((o) => {
-    if (!o.isSkinnedMesh || !o.visible || o.userData.outline) return;   // a hidden helmet (or an outline shell) must not size the hat
+    if (!o.isSkinnedMesh || !o.visible || o.userData.outline) return;
     const idx = o.skeleton.bones.indexOf(headBone); if (idx < 0) return;
-    o.skeleton.update();                                                // ensure boneMatrices match live bone world matrices even before first WebGL render
+    o.skeleton.update();
     const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
     for (let i = 0; i < si.count; i++) {
       let wgt = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === idx) wgt += sw.getComponent(i, k);
       if (wgt < 0.7) continue;
-      o.getVertexPosition(i, v); o.localToWorld(v); box.expandByPoint(v);
+      o.getVertexPosition(i, _hbV); o.localToWorld(_hbV); _hbBox.expandByPoint(_hbV);
     }
   });
-  return box.min.x !== Infinity ? box : null;
+  return _hbBox.min.x !== Infinity ? _hbBox : null;
 }

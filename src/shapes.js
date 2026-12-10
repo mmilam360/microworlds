@@ -51,23 +51,26 @@ export function capsule(r, len, color) {
 export function pivot(x = 0, y = 0, z = 0) { const g = new THREE.Group(); g.position.set(x, y, z); return g; }
 
 let blobTex = null;
-export function blobShadow(size = 0.7, opacity = 0.6) {
+export function blobTexture() {
   if (!blobTex) {
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-    // darker core, wider softer falloff so the blob reads as a soft contact shadow
     grd.addColorStop(0, 'rgba(16,14,32,0.72)'); grd.addColorStop(0.45, 'rgba(16,14,32,0.3)'); grd.addColorStop(1, 'rgba(16,14,32,0)');
     g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
     blobTex = new THREE.CanvasTexture(c); blobTex.colorSpace = THREE.SRGBColorSpace;
   }
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false }));
+  return blobTex;
+}
+
+export function blobShadow(size = 0.7, opacity = 0.6) {
+  const g = cached(`bs${size}`, () => new THREE.PlaneGeometry(size, size));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity, depthWrite: false }));
   m.rotation.x = -Math.PI / 2; m.position.y = 0.012; m.renderOrder = 1;
   return m;
 }
 
 let glowTex = null;
-/** Soft additive halo used as a cheap bloom substitute (windows, lamps, fire, star). Opacity is driven by the theme. */
-export function glowSprite(color = '#ffb866', size = 1.2) {
+export function glowTexture() {
   if (!glowTex) {
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const g = c.getContext('2d'); const grd = g.createRadialGradient(64, 64, 2, 64, 64, 62);
@@ -75,6 +78,11 @@ export function glowSprite(color = '#ffb866', size = 1.2) {
     g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
     glowTex = new THREE.CanvasTexture(c); glowTex.colorSpace = THREE.SRGBColorSpace;
   }
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+  return glowTex;
+}
+
+/** Soft additive halo used as a cheap bloom substitute (windows, lamps, fire, star). Opacity is driven by the theme. */
+export function glowSprite(color = '#ffb866', size = 1.2) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
   s.scale.setScalar(size); s.renderOrder = 6; return s;
 }

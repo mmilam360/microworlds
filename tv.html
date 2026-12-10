@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c101b">
+<meta name="robots" content="noindex">
+<title>Microworlds TV Setup</title>
+<link rel="stylesheet" href="./companion/companion.css">
+</head>
+<body class="tv-page">
+<main class="tv-shell card" aria-label="TV pairing setup">
+  <div class="tv-qr-wrap">
+    <div id="qrBox" class="tv-qr-box" aria-label="Pairing QR code"></div>
+    <div class="tv-code-label">Room Code</div>
+    <div id="roomCode" class="tv-code">----</div>
+  </div>
+  <div class="tv-info">
+    <h1>Pair your iPhone sensor</h1>
+    <p class="tv-lead">Prop your iPhone in front of the TV so the town can sense movement, room lights, and sound. Video and audio stay on the phone.</p>
+    <ol class="tv-steps">
+      <li><span class="step-num">1</span><span>Open your iPhone camera and scan the code on the left.</span></li>
+      <li><span class="step-num">2</span><span>Tap Start Camera &amp; Mic, then set the phone facing the room. This screen switches to the town automatically.</span></li>
+    </ol>
+    <div class="tv-actions">
+      <button id="launchBtn" class="btn primary" type="button">Open town now</button>
+      <button id="soundBtn" class="btn" type="button" aria-pressed="false">TV sound: Off</button>
+      <button id="newCodeBtn" class="btn ghost" type="button">New code</button>
+    </div>
+    <div class="tv-foot">
+      <span class="status-pill"><span id="statusDot" class="dot wait"></span><span id="statusText">Waiting for iPhone...</span></span>
+      <span id="pairUrl" class="tv-url"></span>
+    </div>
+    <p class="note" style="margin-top:10px;">On Fire TV Silk, open the browser menu and select Fullscreen to hide the address bar.</p>
+  </div>
+</main>
+<script type="module" src="./companion/tv.js"></script>
+</body>
+</html>

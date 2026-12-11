@@ -25,12 +25,17 @@ test('detectPerfProfile activates Fire TV / Amazon Silk tier on Silk UA or ?tv=1
   assert.equal(silk.isTV, true);
   assert.equal(silk.isSilk, true);
   assert.equal(silk.dprCap, 1.0);
-  assert.equal(silk.postMaxDim, 1280);
-  assert.equal(silk.postMsaa, 0);
+  assert.equal(silk.postMaxDim, 1920);   // TV renders the scene natively at 1080p
+  assert.equal(silk.postMsaa, 2);
   assert.equal(silk.postTaps, 12);
   assert.equal(silk.shadowSize, 1024);
   assert.equal(silk.shadowEvery, 2);
   assert.equal(silk.prefer1080Plates, true);
+
+  for (const tier of ['tvlite', 'low']) {   // the explicit lower-GPU fallback is the previous 1280x720 / no-MSAA look, never chosen silently
+    const lite = detectPerfProfile({ search: `?tier=${tier}`, userAgent: 'Chrome/130' });
+    assert.equal(lite.mode, 'tvlite'); assert.equal(lite.isTV, true); assert.equal(lite.postMaxDim, 1280); assert.equal(lite.postMsaa, 0);
+  }
 
   const forced = detectPerfProfile({ search: '?room=K7M2&tv=1', userAgent: 'Chrome/130' });
   assert.equal(forced.isTV, true);

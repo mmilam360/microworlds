@@ -489,6 +489,37 @@ export class KayKitCharacter extends Character {
     }
   }
 
+  /** GLB tools are authored in metres, not hand-slot units. Cancel inherited bone scale and
+   * orient their +Z working axis explicitly; handA is handL, not handR on this skeleton. */
+  _updateToolAttachment() {
+    const item = this.item, meta = item?.userData?.propMeta;
+    if (!meta || !item.parent) return;
+    const slot = item.parent;
+    slot.updateWorldMatrix(true, false);
+    slot.getWorldScale(_hs);
+    const sc = item.userData.authoredScale ?? 1;
+    item.scale.set(sc / Math.max(0.001, _hs.x), sc / Math.max(0.001, _hs.y), sc / Math.max(0.001, _hs.z));
+    if (item.userData.glide) { item.userData.glide.baseScale.copy(item.scale); item.userData.glide.fromScale = 1; return; }
+    // The carry group inherits the character's scale too. Cancelling it keeps a two-handed
+    // board/box/ladder the SAME physical size in the arms and after it is staged on the ground.
+    if (this.carryMode) return;
+    if (meta.kind === 'tool' && this._toolPose && this.t - this._toolPose.t < 0.15) {
+      if (meta.twoHand) {
+        this.bones.handL.getWorldPosition(_hl); this.bones.handR.getWorldPosition(_hr);
+        _hf.copy(_hr).sub(_hl).normalize();
+      } else _hf.copy(this._toolPose.dir);
+      _hq.setFromUnitVectors(_Z, _hf);
+      slot.getWorldQuaternion(_q1).invert(); item.quaternion.copy(_q1.multiply(_hq));
+      item.position.set(0, 0, 0);
+    } else if (meta.gripOffset) {
+      // A bucket/tote hangs from its bail/dowel, not from its ground-centred pivot.
+      slot.getWorldQuaternion(_q1).invert();
+      this.root.getWorldQuaternion(_hq); item.quaternion.copy(_q1.multiply(_hq));
+      _hv.fromArray(meta.gripOffset).multiplyScalar(-sc).applyQuaternion(_hq);
+      slot.getWorldPosition(_hm); _hm.add(_hv); item.position.copy(slot.worldToLocal(_hm));
+    }
+  }
+
   _updateCarry(dt) {
     if (!this.carryMode) return;
     if (this.pose === 'sitSled') {
@@ -647,6 +678,7 @@ export class KayKitCharacter extends Character {
     this._applyReach(dt);
     this._updateCarry(dt);
     this._tickItemAnim(dt);
+    this._updateToolAttachment();
     const h = this.hat;
     if (h && h.chase) {
       if (this.hatLost) { const lc = h.chase; lc.t += dt; _v3a.set(0, 0, 0); const lp = h.parent.worldToLocal(this.j.head.localToWorld(_v3a)); h.position.lerp(lp, 1 - Math.exp(-4.2 * dt)); if (h.position.distanceTo(lp) < 0.06) this.restoreHat(); } else h.chase = null;

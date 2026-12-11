@@ -1083,6 +1083,7 @@ export function buildVictorian(world) {
     world, group, updaters, streetY: STREET_Y, params: { mode: happenMode },
     geo: {
       bounds: BOUNDS, street: { x0: -3.3, x1: 3.3, z0: -60, z1: 13 }, plazaPt: { x: 0, z: -7 }, plaza: { x: 0, z: -7, rx: 11, rz: 8 }, fire: { x: FP.x, z: FP.z }, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry },
+      shed: { x: shed.x, z: shed.z }, stalls: spots.stall || [],
       houses: house.map((d, i) => ({ id: i, house: d.house, p: d.p, door: doors[i].porch, doorSpec: doors[i], yaw: doors[i].yaw })),
       slabs: layout.slabs.map(([x0, y0, x1, y1]) => ({ x0, x1, z0: -y1, z1: -y0 })), spots, obstacles,
     },

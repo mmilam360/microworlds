@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { World } from './world.js';
 import { preloadVictorian } from './victorian.js';
+import { preloadProps, makeProp, propLibraryStats, PROP_META, propsLoaded } from './props.js';
 import { SensorHub } from './sensors.js';
 import { getLocation, fetchLiveWeather, sunTimes } from './live.js';
 import { clamp } from './shapes.js';
@@ -32,13 +33,15 @@ if (ROOM) {
 
 // ------------------------------------------------------------------ world
 const world = new World(glass, { post: params.get('post'), stage: params.get('stage'), rainSeed: Number.isFinite(RAIN_SEED) ? RAIN_SEED : null, perf });
-if (RIG === 'kaykit') {
-  try { const { preloadKaykit } = await import('./kaykitrig.js'); await preloadKaykit(); world.rigMode = 'kaykit'; }
-  catch (e) { console.warn('[microworlds] kaykit rig unavailable:', e); }
-}
 const requestedTheme = params.get('theme');
 if (requestedTheme && requestedTheme !== 'victorian') console.debug('[microworlds] falling back to victorian for theme:', requestedTheme);
-await preloadVictorian('./assets/victorian/', { prefer1080: perf.prefer1080Plates });
+await Promise.all([
+  RIG === 'kaykit'
+    ? import('./kaykitrig.js').then(({ preloadKaykit }) => preloadKaykit()).then(() => { world.rigMode = 'kaykit'; }).catch((e) => console.warn('[microworlds] kaykit rig unavailable:', e))
+    : Promise.resolve(),
+  preloadVictorian('./assets/victorian/', { prefer1080: perf.prefer1080Plates }),
+  preloadProps('./assets/props/town-props.glb'),
+]);
 world.setTheme('victorian');
 document.body.classList.toggle('box3d', !!world.theme.view);
 const sensors = new SensorHub();
@@ -320,6 +323,7 @@ if (!document.hidden) { startSensorLoop(); startRenderLoop(); }
 // test / debug hook (read-only helpers for the QA harnesses; there is no way to control anyone from the page)
 window.__mw = {
   THREE, world, sensors, ambient, events, live, kiosk, perf, relay, keepAwake,
+  props: { makeProp, propLibraryStats, PROP_META, propsLoaded },
   snapshot: () => world.snapshot(), get happenings() { return world.theme?.props?.happenings; },
   telemetry: () => world.getTelemetry(), resetTelemetry: () => world.resetTelemetry(),
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.05); i++) world.update(0.05); },

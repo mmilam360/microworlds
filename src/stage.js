@@ -59,7 +59,7 @@ export class Stage {
     const vis = w.characters.filter((c) => !c.hidden && !c.dragged && this.inZone(c.root.position));
     this.occ = vis.length;
     // Scale target scene count to awake stage population: a 12-awake Victorian night (~9 on stage) needs a 3rd-scene buffer so 2 scenes stay steady.
-    this.want = (day > 0.5 || this.occ >= 7) ? 3 : 2;
+    this.want = (day > 0.5 || this.occ >= 9) ? 3 : 2;
     const comp = new Map(); let id = 0;                                             // single-linkage clusters
     for (const a of vis) { if (comp.has(a)) continue; const stack = [a]; comp.set(a, id); while (stack.length) { const q = stack.pop(); for (const c of vis) if (!comp.has(c) && Math.hypot(q.x - c.x, q.z - c.z) < LINK) { comp.set(c, id); stack.push(c); } } id++; }
     const groups = Array.from({ length: id }, () => []); for (const [c, g] of comp) groups[g].push(c);

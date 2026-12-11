@@ -13,6 +13,9 @@ const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian
 
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const ctx = await b.newContext({ viewport: { width: 960, height: 540 } });
+// the five-day soak is about lifecycle, not luck: the villagers' choices come from Math.random, and an unseeded run occasionally drew too few
+// organic bench meetings (got 2 of 4) under load. A fixed xorshift seed makes every run play the same five days.
+await ctx.addInitScript(() => { let s = 20261204 >>> 0 || 1; Math.random = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return (s % 1e9) / 1e9; }; });
 await ctx.addInitScript(() => {
   const RD = Date;
   window.__now = new RD(2026, 11, 4, 14, 0, 0).getTime();                         // 2026-12-04 14:00
@@ -62,19 +65,27 @@ const res = await p.evaluate(() => {
   ];
   proj.state.done = []; proj.state.work = 0; proj.state.day = -1; proj.state.today = 0; proj.refresh(false);
 
+  // A happenings routine owns its villager until it finishes: endTask cannot stop it, and beginning a task over
+  // it breaks carried-object custody (page errors). If a routine still owns the builder — this errand timed out,
+  // or an organic one (woodRun) is mid-flight — wait for it to land its unit instead of fighting it.
+  // 110s matches qa/projects.mjs and covers the farthest measured start (62s from 22m; >75s from 53-60m starts).
   const buildOne = (ch) => {
     const T = th.tasks.find((t) => t.id === 'buildProject');
+    const w0 = proj.state.work + proj.state.done.length * 100;
+    if (ch.brain.scripted) {
+      for (let t = 0; t < 110 && ch.brain.scripted; t += 0.05) up(0.05);
+      return (proj.state.work + proj.state.done.length * 100 - w0) > 0;
+    }
     ch.brain.endTask?.(); ch.brain.react = null; ch.hidden = false; ch.root.visible = true; ch.brain.hiddenKind = null;
     ch.brain.state = 'idle'; ch.brain.timer = 0.05;
-    const w0 = proj.state.work + proj.state.done.length * 100;
     const ok = ch.brain.begin(T);
-    for (let t = 0; t < 75 && ch.brain.task; t += 0.05) up(0.05);
+    for (let t = 0; t < 110 && ch.brain.task; t += 0.05) up(0.05);
     return ok && (proj.state.work + proj.state.done.length * 100 - w0) > 0;
   };
 
   // Exhaust Day 1 project budget (MAX_PER_DAY = 3, with other villagers also able to contribute) and verify further attempts are capped
   const kai = w.characters.find((c) => c.name === 'Kai');
-  for (let i = 0; i < 4 && proj.workToday() < 3; i++) buildOne(kai);
+  for (let i = 0; i < 6 && proj.workToday() < 3; i++) buildOne(kai);
   const d1WorkToday = proj.workToday();
   const d1OverCap = buildOne(kai);
   const stageDay1 = proj.stageOf(proj.built[0]);
@@ -116,7 +127,10 @@ const res = await p.evaluate(() => {
   // Helper: let the daytime village run organically so Mara & Kai naturally take benchTalk meetings and helpers bring soup
   let maxBenchSitT = 0;
   const runDaytimeSoak = (secs, stopWhen = null) => {
-    for (const c of w.characters) { c.brain.endTask?.(); if (c.skatesOn) c.setSkates(false); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; }
+    for (const c of w.characters) {
+      if (c.brain.scripted) continue;   // routine-owned villagers finish their errand naturally; killing the leg breaks carried custody
+      c.brain.endTask?.(); if (c.skatesOn) c.setSkates(false); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null;
+    }
     for (let i = 0; i < Math.round(secs / 0.05); i++) {
       up(0.05);
       for (const c of w.characters) if (c.brain.task?.id === 'benchTalk' && c.brain.state === 'perform') maxBenchSitT = Math.max(maxBenchSitT, c.brain.st?.t || 0);
@@ -128,7 +142,7 @@ const res = await p.evaluate(() => {
   const m1 = crossMidnight(2026, 11, 5);
   window.__setNow(2026, 11, 5, 13, 0);
   // Day 2: project budget reset -> finish stage 2
-  for (let i = 0; i < 4 && proj.workToday() < 3; i++) buildOne(kai);
+  for (let i = 0; i < 6 && proj.workToday() < 3; i++) buildOne(kai);
   const stageDay2 = proj.stageOf(proj.built[0]);
   runDaytimeSoak(420);
   const soupDay2 = P.arcs.active.find((a) => a.id === 'soup');
@@ -141,7 +155,7 @@ const res = await p.evaluate(() => {
   const seedBeforeM2 = +wild.stats.seedHours.toFixed(2);
   const m2 = crossMidnight(2026, 11, 6);
   window.__setNow(2026, 11, 6, 13, 0);
-  for (let i = 0; i < 4 && proj.workToday() < 3; i++) buildOne(kai);
+  for (let i = 0; i < 6 && proj.workToday() < 3; i++) buildOne(kai);
   const stageDay3 = proj.stageOf(proj.built[0]);
   const hatsDay3 = inspectHats();
   const renderedHatChanges = Object.keys(hatsDay1.rendered).filter((n) => hatsDay1.rendered[n] !== hatsDay3.rendered[n]).length;

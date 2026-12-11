@@ -26,7 +26,12 @@ console.log('scenarios:', ids.length, ids.join(','));
 // one scenario, start to finish, inside the page (fast: no rendering)
 const runOne = (id) => p.evaluate((id) => {
   const mw = window.__mw, w = mw.world, H = mw.happenings;
-  H.setMode('off'); H.stop(); w.setTimeMode('day');
+  const ordinaryWeights = w.theme.tasks.filter((t) => ['buildProject','repairHouse','marketRun','postRound','woodRun'].includes(t.id)).map((t) => [t,t.weight]);
+  for (const [task] of ordinaryWeights) task.weight = () => 0; // forced scenarios are isolated; the unattended soak below tests ordinary concurrency
+  H.setMode('off'); H.stop();
+  for (let i = 0; i < 12000 && H.runs.length; i++) w.update(0.05);
+  if (H.runs.length) throw new Error('fixture could not drain inventory before scenario');
+  w.setTimeMode('day');
   w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); for (let i = 0; i < 100; i++) w.update(0.05);
   for (const c of w.characters) if (c.hidden) c.brain.exitHome();
   for (let i = 0; i < 120; i++) w.update(0.05);                                              // let everybody settle into ordinary tasks
@@ -56,6 +61,7 @@ const runOne = (id) => p.evaluate((id) => {
   const lowY = low1.filter((n) => low2.includes(n));
   const leaked = rootN() - baseRoot - (H.ledger.damage.length + H.ledger.upgrades.filter((u) => u.state === 'built').length - before.children);
   const out = { id, started: !r.done || !!hist, skipped: r.done && !hist, finished: !H.runs.some((x) => x.def.id === id), hist, simSecs: +(w.t - t0).toFixed(1), left, holding, lying, lowY, leaked, nan, nanWho, thrown, errors: [...H.errors], loadAfter: H.ledger.load() };
+  for (const [task, weight] of ordinaryWeights) task.weight = weight;
   H.errors.length = 0; return out;
 }, id);
 
@@ -95,11 +101,13 @@ if (process.env.SOAK !== '0') {
     for (const h of H.history) seen[h.id] = (seen[h.id] || 0) + 1;
     H.setMode('off'); for (let i = 0; i < 20 * 400; i++) { w.update(0.05); if (!H.runs.length) { if (!H.ledger.count()) break; if (i % 20 === 0) H.force('recover'); } }       // no new events: let the crews finish what is left (the scheduler would send them; it is off here)
     H.stop();
+    for (let i = 0; i < 12000 && H.runs.length; i++) w.update(0.05);
     const stuck = w.characters.filter((c) => c.brain.frozen || c.brain.scripted).map((c) => c.name);
-    return { seen, kinds: Object.keys(seen).length, total: H.history.length, peakLoad, maxConc, maxSecsNoRecovery, loadEnd: H.ledger.load(), upgrades: H.ledger.upgrades.length, errors: [...H.errors], stuck, badRuns: H.history.filter((h) => h.reason === 'timeout' || h.reason === 'error').map((h) => h.id + ':' + h.reason + ':' + Math.round(h.dur || 0)), reasons: H.history.reduce((m, h) => { m[h.reason] = (m[h.reason] || 0) + 1; return m; }, {}), repaired: H.town.stats.repaired || 0 };
+    return { seen, kinds: Object.keys(seen).length, total: H.history.filter((h) => h.cat !== 'routine').length, ordinaryTotal: H.history.filter((h) => h.cat === 'routine').length, conservationFailures: H.history.filter((h) => !h.ok || h.conservation?.violations.length).map((h) => ({id:h.id,reason:h.reason,violations:h.conservation?.violations})), peakLoad, maxConc, maxSecsNoRecovery, loadEnd: H.ledger.load(), upgrades: H.ledger.upgrades.length, errors: [...H.errors], stuck, badRuns: H.history.filter((h) => h.reason === 'timeout' || h.reason === 'error' || h.reason === 'cleanup_failed').map((h) => h.id + ':' + h.reason + ':' + Math.round(h.dur || 0)), reasons: H.history.reduce((m, h) => { m[h.reason] = (m[h.reason] || 0) + 1; return m; }, {}), repaired: H.town.stats.repaired || 0 };
   });
   console.log('soak', JSON.stringify(soak));
   if (soak.errors.length) failures.push({ id: 'soak', bad: ['engine errors: ' + soak.errors.join(' | ').slice(0, 300)] });
+  if (soak.conservationFailures.length) failures.push({ id: 'soak', bad: ['conservation failures: ' + JSON.stringify(soak.conservationFailures)] });
   if (soak.stuck.length) failures.push({ id: 'soak', bad: ['left scripted: ' + soak.stuck.join(',')] });
   if (soak.reasons.error || soak.reasons.timeout) failures.push({ id: 'soak', bad: ['runs ended badly: ' + JSON.stringify(soak.reasons) + ' ' + soak.badRuns.join(',')] });
   if (soak.total < 8) failures.push({ id: 'soak', bad: ['too little happened in 25 minutes watched: ' + soak.total] });

@@ -32,7 +32,7 @@ const r2 = await p.evaluate(() => {
   const s0 = P.built[0].site;
   ch.root.position.set(s0.x + 1.0, w.groundY(s0.x + 1.0, s0.z + 0.5), s0.z + 0.5);
   const visible = (b) => { let n = 0; b.g.traverse((o) => { if (o.isMesh && o.visible && b.g.visible) n++; }); return n; };
-  const log = []; const doOne = () => { ch.brain.endTask?.(); ch.brain.state = 'idle'; ch.brain.timer = 0.1; for (let i = 0; i < 10; i++) up(0.05); const w0 = P.state.work + P.state.done.length * 100; const ok = ch.brain.begin(T); for (let t = 0; t < 110 && ch.brain.task; t += 0.05) up(0.05); return { ok, gained: P.state.work + P.state.done.length * 100 - w0 }; };
+  const log = []; const doOne = () => { ch.brain.endTask?.(); ch.brain.state = 'idle'; ch.brain.timer = 0.1; for (let i = 0; i < 10; i++) up(0.05); const w0 = P.state.work + P.state.done.length * 100; const ok = ch.brain.begin(T); for (let t = 0; t < 110 && (ch.brain.task || ch.brain.scripted); t += 0.05) up(0.05); return { ok, gained: P.state.work + P.state.done.length * 100 - w0 }; };
   // day cap: 4 attempts in one day give 3 units
   const gains = []; for (let i = 0; i < 4; i++) gains.push(doOne().gained);
   log.push({ dayCap: gains, workToday: P.workToday(), stage: P.stageOf(P.built[0]), meshes1: visible(P.built[0]), pending1: !!P.built[0].pending });

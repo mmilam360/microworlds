@@ -33,9 +33,10 @@ export function makeParcels({ world, group, doors, save, load }) {
 
   const persist = () => save?.([...live].map(([i, o]) => ({ i, t: o.t })));
 
-  const put = (i, t) => {
+  const put = (i, t, adopt = null) => {
     if (!(i >= 0 && i < doors.length) || live.has(i)) return false;                            // one parcel a doorstep
-    live.set(i, { mesh: meshAt(i), t, due: world.t + (Date.now() - t > 60000 ? rnd(30, 120) : rnd(150, 360)) });
+    if (adopt) group.attach(adopt); // SAME carried parcel, at the SAME resting transform
+    live.set(i, { mesh: adopt || meshAt(i), t, due: world.t + (Date.now() - t > 60000 ? rnd(30, 120) : rnd(150, 360)) });
     return true;
   };
 
@@ -53,13 +54,23 @@ export function makeParcels({ world, group, doors, save, load }) {
     for (let k = take.length - 1; k >= 0; k--) {
       const q = take[k]; q.t -= dt;
       if (q.t > 0) continue;
-      take.splice(k, 1);
-      const o = live.get(q.i); if (o) { group.remove(o.mesh); live.delete(q.i); persist(); }
+      const o = live.get(q.i);
+      if (!o) { take.splice(k, 1); continue; }
+      if (o.collecting) { take.splice(k, 1); continue; }
+      // Somebody must actually walk to the step and carry this exact object indoors.
+      if (world.theme?.props?.happenings?.collectParcel(q.i)) { o.collecting = true; take.splice(k, 1); }
+      else q.t = 2;
     }
   };
 
   /** the postman leaves one — returns false when that doorstep already has a parcel */
-  const deliverAt = (i) => { if (!put(i, Date.now())) return false; delivered++; persist(); return true; };
+  const deliverAt = (i, adopt = null) => { if (!put(i, Date.now(), adopt)) return false; delivered++; persist(); return true; };
+  const parcelAt = (i) => { const o = live.get(i); return o ? { mesh: o.mesh, door: doors[i] } : null; };
+  const receivedAt = (i, mesh, received) => {
+    const o = live.get(i); if (!o || o.mesh !== mesh) return false;
+    if (!received) { o.collecting = false; return false; }
+    live.delete(i); persist(); return true;
+  };
 
   /** somebody takes it in: the doorstep is clear two to six seconds later */
   const collectAt = (i) => {
@@ -74,5 +85,5 @@ export function makeParcels({ world, group, doors, save, load }) {
     return { parcels, delivered, waiting: take.length };
   };
 
-  return { update, deliverAt, collectAt, stats };
+  return { update, deliverAt, collectAt, parcelAt, receivedAt, stats };
 }

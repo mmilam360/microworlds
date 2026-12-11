@@ -1,12 +1,12 @@
 // A village that BUILDS things. Over several days the villagers raise a greenhouse and then a gazebo, a little at a time: each
 // afternoon a few of them go out and work on it (a stage of the frame, then the roof, then the glass), the structure grows
-// visibly stage by stage, and once finished it simply stays. The progress is saved, so a frame that was off for a week comes back
-// to a bigger village; if you have been away for hours, whatever was added since glows softly for a while (no text, ever).
+// visibly stage by stage, and once finished it simply stays. Active build sites keep a real wooden toolbox & stacked timber
+// beside the plot; builders draw their hammer/saw from the toolbox on arrival and set it back when they finish.
 import * as THREE from 'three';
 import { rbox, cyl, cone, ball, glowMat, glowSprite, rnd } from './shapes.js';
 import { faceYaw } from './brain.js';
-import { firePoolTex } from './props.js';
-import { workAtPoint } from './handwork.js';
+import { firePoolTex, makeProp } from './props.js';
+
 
 export const WORK_PER_STAGE = 3, STAGES = 4, MAX_PER_DAY = 3, AWAY_MS = 6 * 3600 * 1000;
 const WORK_TOTAL = WORK_PER_STAGE * STAGES;
@@ -19,7 +19,7 @@ function buildGreenhouse(glass) {
   for (const [x, z] of [[-1, -1], [0, -1], [1, -1], [-1, 1], [0, 1], [1, 1]]) { const p = cyl(0.05, 0.055, 1.15, wood, 8); p.position.set(x * W / 2, 0.7, z * D / 2); st[1].push(p); }
   for (const z of [-1, 1]) { const b = rbox(W + 0.1, 0.07, 0.08, dark, { r: 0.02 }); b.position.set(0, 1.28, z * D / 2); st[1].push(b); }
   const ridge = rbox(W + 0.2, 0.07, 0.09, dark, { r: 0.02 }); ridge.position.set(0, 1.78, 0); st[2].push(ridge);
-  for (const s of [-1, 1]) { const len = Math.hypot(D / 2, 0.5), r = rbox(W + 0.1, 0.05, 0.07, wood, { r: 0.015 }); r.position.set(0, 1.53, s * D / 4); r.rotation.x = -s * Math.atan2(0.5, D / 2) * -1; st[2].push(r); }
+  for (const s of [-1, 1]) { const r = rbox(W + 0.1, 0.05, 0.07, wood, { r: 0.015 }); r.position.set(0, 1.53, s * D / 4); r.rotation.x = -s * Math.atan2(0.5, D / 2) * -1; st[2].push(r); }
   const pane = (w, h, x, y, z, ry = 0, rx = 0) => { const m = rbox(w, h, 0.03, '#cfeff2', { r: 0.01, material: new THREE.MeshStandardMaterial({ color: '#cfeff2', roughness: 0.15, metalness: 0, transparent: true, opacity: 0.5, emissive: '#ffd890', emissiveIntensity: 0 }) }); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.castShadow = false; glass.push(m.material); return m; };
   for (const z of [-1, 1]) st[3].push(pane(W, 0.95, 0, 0.75, z * D / 2));
   for (const x of [-1, 1]) st[3].push(pane(D, 0.95, x * W / 2, 0.75, 0, Math.PI / 2));
@@ -42,8 +42,6 @@ function buildGazebo(glass) {
 }
 const KINDS = [{ id: 'greenhouse', make: buildGreenhouse }, { id: 'gazebo', make: buildGazebo }];
 
-/** Pick open ground for each project: scan the floor and take the points with the most room around them (clear of obstacles and of every
- *  place people use). `avoid` = [{x, z, r}], `obstacles` = the world's list. */
 function pickSites(n, avoid, obstacles, scan = { x0: -17.5, x1: 17.5, z0: -10, z1: 6.4, sep: 7 }) {
   const R = 1.9, scored = [];
   for (let x = scan.x0; x <= scan.x1; x += 0.7) for (let z = scan.z0; z <= scan.z1; z += 0.7) {
@@ -66,7 +64,7 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   const built = KINDS.slice(0, sites.length).map((k, i) => {
     const g = new THREE.Group(); g.position.set(sites[i].x, 0, sites[i].z); g.rotation.y = 0; g.visible = false; g.userData.project = k.id; group.add(g);
     const m = k.make(glass); m.stages.forEach((arr) => arr.forEach((o) => { o.visible = false; g.add(o); }));
-    // the warmth inside: a light, and a pool of it on the snow (flat, so the floor can never slice it); both rise with the dark once the building is finished
+    // Temporary gear belongs to the builder's conserved routine, never to the render stage.
     const lamp = new THREE.PointLight('#ffb866', 0, 7.5, 1.5); lamp.position.set(0, 1.0, 0); g.add(lamp);
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.MeshBasicMaterial({ map: firePoolTex(), color: '#ffb866', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
     pool.rotation.x = -Math.PI / 2; pool.position.y = 0.057; pool.renderOrder = 3; pool.castShadow = false; g.add(pool);
@@ -74,8 +72,6 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   });
   const currentIdx = () => built.findIndex((b) => !S.done.includes(b.id));
   const stageOf = (b) => (S.done.includes(b.id) ? STAGES : (built[currentIdx()] === b ? Math.min(STAGES, Math.floor(S.work / WORK_PER_STAGE)) : 0));
-  // the walls go up only once nobody is standing on the plot: someone crossing the unbuilt site used to find themselves inside the new
-  // footprint for a frame and get shoved out of it. Until it is clear the stage waits (the work is already counted) and is shown a moment later.
   const onPlot = (b) => world.characters.some((c) => !c.hidden && (b.rect ? Math.abs(c.x - b.site.x) < b.rect.hw + 0.1 && Math.abs(c.z - b.site.z) < b.rect.hd + 0.1 : Math.hypot(c.x - b.site.x, c.z - b.site.z) < b.round + 0.1));
   const refresh = (pop) => built.forEach((b) => {
     const st = stageOf(b);
@@ -92,16 +88,13 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   const workToday = () => (S.day === dayNow() ? S.today : 0);
   const builders = new Set();
 
-  // you were away: whatever grew since you last looked glows softly for a while (no text, ever)
   const nowStage = () => built.reduce((a, b) => a + stageOf(b), 0);
   const away = S.seenAt > 0 && Date.now() - S.seenAt > AWAY_MS && nowStage() > S.seenStage;
   const pulse = glowSprite('#ffe6a8', 4.4); pulse.userData.pulse = true; group.add(pulse); let pulseT = away ? 50 : 0;
   if (away) { const b = built.find((x) => stageOf(x) > 0 && (stageOf(x) < STAGES || true)) || null; if (b) pulse.position.set(b.site.x, 1.1, b.site.z); else pulseT = 0; }
   S.seenAt = Date.now(); S.seenStage = nowStage(); dir.dirty = true;
 
-  // where a wall is, along a bearing from its centre: builders stand a hand's reach from it and press on that spot
   const edge = (b, a) => { const dx = Math.cos(a), dz = Math.sin(a), t = b.rect ? Math.min(b.rect.hw / (Math.abs(dx) + 1e-6), b.rect.hd / (Math.abs(dz) + 1e-6)) : b.round; return { x: b.site.x + dx * t, z: b.site.z + dz * t, dx, dz }; };
-  // Offset rectangular build spots outward along the hit wall face normal(s) by 0.22 m (0.12 m past onPlot's +0.10 m margin, safely clear of tol=0.08 even at 45-degree corners).
   const ring = (b) => {
     const out = [];
     for (let k = 0; k < 16; k++) {
@@ -116,7 +109,7 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   };
   const workY = (b) => [0.3, 0.7, 0.95, 0.8][Math.min(3, Math.floor(S.work / WORK_PER_STAGE))];
   const task = {
-    id: 'buildProject', errand: true, pose: 'decorate', dur: [7, 10], outdoor: true, micro: false,
+    id: 'buildProject', errand: true, pose: 'hammer', dur: [7, 10], outdoor: true, micro: false,
     weight: (c) => (cur() && workToday() < MAX_PER_DAY && builders.size < 2 && c.daylight > 0.45 && c.pI < 0.5 && !c.ch.skatesOn ? 5.5 : 0),
     waypoints(c, w, ch, br) {
       const b = cur(); if (!b) return null;
@@ -124,14 +117,62 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
       const q = spots.find((s) => !w.characters.some((o) => o !== ch && !o.hidden && Math.hypot(o.x - s.x, o.z - s.z) < 1.0)); if (!q) return null;
       br.st.proj = b; builders.add(ch); return [{ x: q.x, z: q.z, yaw: faceYaw(q, b.site), tol: 0.08 }];
     },
-    enter(ch, w, br) { br.st.t = 0; br.st.done = false; },
-    update(dt, ch, w, br) {
-      br.st.t += dt; const b = br.st.proj; ch.lookAtYaw(faceYaw(ch.root.position, b.site));
-      if (!br.st.done) { const e = edge(b, Math.atan2(ch.root.position.z - b.site.z, ch.root.position.x - b.site.x)); workAtPoint(ch, { x: e.x, y: workY(b), z: e.z }, { rate: 6.4, amp: 0.05, lean: 0.5, lift: 0.025 }); }
-      if (!br.st.done && br.st.t > 5) { br.st.done = true; contribute(br.st.proj, ch); }
-      else if (!br.st.done && Math.random() < dt * 1.4) w.fx.puff(br.st.proj.site.x + rnd(-1, 1), rnd(0.5, 1.5), br.st.proj.site.z + rnd(-0.8, 0.8), { color: '#f1e3c4', size: 0.1, grow: 0.9, life: 0.5, vy: 0.3, opacity: 0.55 });   // sawdust
+    enter(ch, w, br) {
+      const b = br.st.proj, at = br.wps[br.wps.length - 1];
+      if (!b || workToday() >= MAX_PER_DAY) { br.endTask('invalid'); return; }
+      const stage = Math.min(3, Math.floor(S.work / WORK_PER_STAGE));
+      const toolName = stage === 1 && (ch.name.charCodeAt(0) & 1) ? 'hand_saw' : 'hammer';
+      const spots = [];
+      for (const r of [2.8, 3.4, 4]) for (let k = 0; k < 16 && spots.length < 2; k++) {
+        const a = k * Math.PI / 8, q = { x: b.site.x + Math.cos(a) * r, z: b.site.z + Math.sin(a) * r };
+        if (w.free(q) && spots.every((s) => Math.hypot(q.x - s.x, q.z - s.z) > 1.3)) spots.push(q);
+      }
+      if (spots.length < 2) { br.endTask('invalid'); return; }
+      br.st.handoff = true;
+      const run = w.theme.props.happenings.routine(ch, 'buildProject', function* (H) {
+        H.onEnd(() => builders.delete(ch));
+        const stand = H.supplyStand(b.site), staged = [];
+        // One real two-handed load: timber strapped across the stocked toolbox.
+        // Both board at the stand, separate at the worksite, and return in the SAME load.
+        let timber;
+        const load = yield H.fetchFromStand(ch, () => {
+          const box = makeProp('toolbox', { carry: true });
+          timber = makeProp('timber_plank'); timber.position.set(0, 0.34, 0); box.add(timber);
+          return box;
+        }, { stand, hand: 'both' });
+        staged.push(yield H.stageProp(ch, load, spots[0]));
+        const timberFrom = timber.getWorldPosition(new THREE.Vector3());
+        H.item(ch, timber, 'both', { fromWorld: timberFrom, origin: 'carried' });
+        staged.push(yield H.stageProp(ch, { prop: timber, hand: 'both' }, spots[1]));
+        const tool = yield H.sub(function* () {
+          // The hammer/saw rides INSIDE the toolbox fetched from the stand; take the real stored tool out at the site.
+          const box = staged[0];
+          if (!box) return yield H.fetchFromStand(ch, () => makeProp(toolName), { stand });
+          const at = box.getWorldPosition(new THREE.Vector3());
+          if (H.dist(ch.root.position, at) > 1.1) yield H.walk(ch, at, { tol: 0.7, travelPose: 'carry' });
+          H.face(ch, at); H.pose(ch, 'reach');
+          const mesh = H.item(ch, makeProp(toolName), 'A', { origin: 'carried', fromWorld: at, dur: 0.3 });
+          return { prop: mesh, origin: mesh.userData._origin, hand: 'A', ch };
+        });
+        if (!(yield H.walk(ch, at, { tol: 0.08 }))) throw new Error('builder did not reach work');
+        const e = edge(b, Math.atan2(at.z - b.site.z, at.x - b.site.x));
+        H.face(ch, b.site); H.work(ch, { x: e.x, y: workY(b), z: e.z }, { kind: toolName === 'hammer' ? 'hammer' : 'saw' });
+        yield H.wait(5.1); H.stopWork(ch);
+        const box = staged[0];
+        if (box && box.userData.propName === 'toolbox') yield H.packInto(ch, box);
+        else yield H.returnToOrigin(ch, tool);
+        yield H.pickupProp(ch, timber, { hand: 'both' });
+        yield H.packInto(ch, box, { offset: [0, 0.34, 0], visible: true });
+        const packed = yield H.pickupProp(ch, box, { hand: 'both' });
+        yield H.returnToOrigin(ch, packed);
+        contribute(b, ch);
+      }, { maxDur: 480 });
+      if (!run) { br.st.handoff = false; br.endTask('invalid'); }
     },
-    exit(ch) { builders.delete(ch); },
+    exit(ch, w, br) {
+      if (br.st.handoff) return;
+      builders.delete(ch); ch.pose = 'idle';
+    },
   };
   function contribute(b, ch) {
     if (S.day !== dayNow()) { S.day = dayNow(); S.today = 0; }
@@ -145,7 +186,7 @@ export function makeProjects({ world, group, obstacles, updaters, avoid, scan })
   let acc = 0, t = 0;
   updaters.push((dt, env) => {
     t += dt; acc += dt;
-    for (const b of built) if (b.pending && !onPlot(b)) { refresh(b.pending === 'pop'); break; }   // the plot is clear now: up it goes
+    for (const b of built) if (b.pending && !onPlot(b)) { refresh(b.pending === 'pop'); break; }
     for (const b of built) { const p = b.g.userData.pop; if (p > 0) { b.g.userData.pop = Math.max(0, p - dt * 2.2); const k = 1 + Math.sin(b.g.userData.pop * Math.PI) * 0.06; b.g.scale.set(k, 1 / k, k); } }
     for (const m of glass) m.emissiveIntensity = m.userData.bulb ? 0.2 + env.night * 3 : env.night * 2.2;
     for (const b of built) { const lit = b.shown >= STAGES ? 1 : 0; b.lamp.intensity = lit * env.night * 9; b.pool.material.opacity = lit * Math.max(0, env.night - 0.1) * 0.7; }

@@ -1,8 +1,174 @@
-// Reusable scenery props for the Victorian town. Each maker returns { group, update(dt, env), ...hooks }.
-// env = { t, wind (0..1.4), quake (0..1), night (0..1), ... } supplied by World each frame.
+// Reusable scenery props + unified Blender 5.3 GLB prop catalog (`assets/props/town-props.glb`).
+// Each scenery maker returns { group, update(dt, env), ...hooks }.
+// Prop catalog shares GPU BufferGeometries and flat Principled materials across all instances so
+// Fire TV draw calls and memory stay flat even when multiple happenings & chores run simultaneously.
 import * as THREE from 'three';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { rbox, ball, cyl, cone, mat, glowSprite, clamp, damp } from './shapes.js';
 
+// ---------------------------------------------------------------------------
+// Unified Blender 5.3 Craft & Village Prop Registry
+// ---------------------------------------------------------------------------
+const PROP_LIB = new Map();       // name -> source THREE.Mesh or THREE.Mesh[]
+const TINT_MAT_CACHE = new Map(); // hex -> shared MeshStandardMaterial for tintable paint surfaces
+let _propsPromise = null;
+let _propsLoaded = false;
+
+/** Metadata for every Blender prop in assets/props/town-props.glb (grip, default carry hand, scale, two-hand IK). */
+export const PROP_META = Object.freeze({
+  // Painting & Renovation
+  paint_can:        { kind: 'staged', hand: 'A',    scale: 1.0,  tintable: true,  carryOff: [0, -0.22, 0.08], gripOffset: [0, 0.35, 0] },
+  paint_brush:      { kind: 'tool',   hand: 'A',    scale: 1.0,  tintable: true },
+  step_ladder:      { kind: 'staged', hand: 'both', scale: 1.0,  carryOff: [0.50, 0, 0.12], carryRot: [0, 0, Math.PI / 2], rungs: [0.32, 0.64, 0.96] },
+  extension_ladder: { kind: 'staged', hand: 'both', scale: 1.0,  carryOff: [0.70, 0, 0.14], carryRot: [0, 0, Math.PI / 2], rungs: [0.35, 0.70, 1.05, 1.40] },
+  drop_cloth:       { kind: 'staged', hand: 'both', scale: 1.0,  carryOff: [0, -0.04, 0.08] },
+  toolbox:          { kind: 'staged', hand: 'A',    scale: 1.0,  carryOff: [0, -0.26, 0.08], gripOffset: [0, 0.29, 0] },
+  hammer:           { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  hand_saw:         { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  timber_plank:     { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, 0.0, 0.06] },
+  // Town Upkeep & Winter Street Care
+  snow_shovel:      { kind: 'tool',   hand: 'A',    scale: 1.05, twoHand: true },
+  push_broom:       { kind: 'tool',   hand: 'A',    scale: 1.05, twoHand: true },
+  garden_rake:      { kind: 'tool',   hand: 'A',    scale: 1.05, twoHand: true },
+  chimney_brush:    { kind: 'tool',   hand: 'A',    scale: 1.05, twoHand: true },
+  wheelbarrow:      { kind: 'staged', hand: 'both', scale: 1.0 },
+  oil_can:          { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  brass_lantern:    { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  watering_can:     { kind: 'staged', hand: 'A',    scale: 1.0,  carryOff: [0, -0.22, 0.08], gripOffset: [0, 0.35, 0] },
+  wood_bucket:      { kind: 'staged', hand: 'A',    scale: 1.0,  carryOff: [0, -0.24, 0.08], gripOffset: [0, 0.39, 0] },
+  // Daily Life, Community, Sport & Visitors
+  market_basket:    { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, -0.06, 0.14] },
+  wrapped_parcel:   { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, -0.04, 0.12] },
+  firewood_bundle:  { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, -0.04, 0.14] },
+  enamel_mug:       { kind: 'tool',   hand: 'A',    scale: 1.15 },
+  kettle:           { kind: 'staged', hand: 'A',    scale: 1.05, carryOff: [0, -0.20, 0.08] },
+  clipboard_ledger: { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  doctor_bag:       { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  bouquet:          { kind: 'tool',   hand: 'A',    scale: 1.10 },
+  chalk_box:        { kind: 'tool',   hand: 'A',    scale: 1.10 },
+  lute:             { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  rolling_hoop:     { kind: 'staged', hand: 'A',    scale: 1.0 },
+  kite:             { kind: 'staged', hand: 'A',    scale: 1.0 },
+  jump_rope:        { kind: 'tool',   hand: 'A',    scale: 1.10 },
+  picnic_loaf:      { kind: 'tool',   hand: 'A',    scale: 1.10 },
+  mail_sack:        { kind: 'tool',   hand: 'A',    scale: 1.05 },
+  laundry_basket:   { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, -0.06, 0.14] },
+  folded_tarp:      { kind: 'carry',  hand: 'both', scale: 1.0,  carryOff: [0, -0.04, 0.12] },
+  tug_rope:         { kind: 'staged', hand: 'both', scale: 1.0 },
+  camera_tripod:    { kind: 'staged', hand: 'both', scale: 1.0 },
+  travel_trunk:     { kind: 'staged', hand: 'both', scale: 1.0 },
+  football:         { kind: 'staged', hand: 'A',    scale: 1.05 },
+  puppet_booth:     { kind: 'staged', hand: 'both', scale: 1.0 },
+  crystal_table:    { kind: 'staged', hand: 'both', scale: 1.0 },
+  dog_prop:         { kind: 'staged', hand: 'both', scale: 1.0 },
+});
+
+export function propsLoaded() { return _propsLoaded; }
+export function propNames() { return [...PROP_LIB.keys()]; }
+export function propLibraryStats() {
+  let tris = 0;
+  const mats = new Set();
+  for (const entry of PROP_LIB.values()) {
+    const meshes = Array.isArray(entry) ? entry : [entry];
+    for (const m of meshes) {
+      const idx = m.geometry.index;
+      tris += idx ? idx.count / 3 : (m.geometry.attributes.position?.count || 0) / 3;
+      const ms = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mm of ms) if (mm) mats.add(mm);
+    }
+  }
+  return { loaded: _propsLoaded, count: PROP_LIB.size, totalTris: Math.round(tris), sharedMaterials: mats.size };
+}
+
+function getTintMaterial(hex) {
+  const key = String(hex).toLowerCase();
+  let m = TINT_MAT_CACHE.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.55, metalness: 0.0 });
+    m.name = 'mw_paint_tint_' + key;
+    m.userData.shared = true;
+    TINT_MAT_CACHE.set(key, m);
+  }
+  return m;
+}
+
+/** Preload assets/props/town-props.glb once and mark every geometry & material shared so runtime clones add zero GPU uploads. */
+export function preloadProps(url = './assets/props/town-props.glb') {
+  if (_propsPromise) return _propsPromise;
+  const loader = new GLTFLoader();
+  _propsPromise = new Promise((resolve) => {
+    loader.load(url, (gltf) => {
+      gltf.scene.traverse((o) => {
+        if (!o.isMesh || !o.geometry) return;
+        const name = (o.name in PROP_META) ? o.name : (o.parent && o.parent.name in PROP_META ? o.parent.name : o.name);
+        o.geometry.userData.shared = true;
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) {
+          if (!m) continue;
+          m.userData.shared = true;
+          if (m.name === 'mw_glow_warm' || m.name === 'mw_glow_aqua') m.toneMapped = false;
+        }
+        const entry = PROP_LIB.get(name);
+        if (!entry) PROP_LIB.set(name, [o]);
+        else entry.push(o);
+      });
+      for (const [k, list] of PROP_LIB.entries()) {
+        if (Array.isArray(list) && list.length === 1) PROP_LIB.set(k, list[0]);
+      }
+      _propsLoaded = PROP_LIB.size > 0;
+      resolve(PROP_LIB.size);
+    }, undefined, (err) => {
+      console.warn('[microworlds] town-props.glb preload failed, using procedural fallbacks:', err?.message || err);
+      _propsLoaded = false;
+      resolve(0);
+    });
+  });
+  return _propsPromise;
+}
+
+function swapTint(material, tint) {
+  if (!tint || !material) return material;
+  const replaceOne = (m) => (m && m.name && m.name.startsWith('mw_paint_accent') ? getTintMaterial(tint) : m);
+  return Array.isArray(material) ? material.map(replaceOne) : replaceOne(material);
+}
+
+/** Instantiate a lightweight clone of a Blender prop from town-props.glb (shares GPU geometry + materials). */
+export function makeProp(name, { scale = null, tint = null, castShadow = false, receiveShadow = true, carry = false } = {}) {
+  const meta = PROP_META[name] || { scale: 1 };
+  const g = new THREE.Group();
+  g.name = 'prop:' + name;
+  g.userData.propName = name;
+  g.userData.propMeta = meta;
+  g.userData.authoredScale = scale ?? meta.scale ?? 1;
+
+  const src = PROP_LIB.get(name);
+  if (src) {
+    const meshes = Array.isArray(src) ? src : [src];
+    for (const s of meshes) {
+      const m = new THREE.Mesh(s.geometry, swapTint(s.material, tint));
+      m.castShadow = castShadow;
+      m.receiveShadow = receiveShadow;
+      g.add(m);
+    }
+    g.userData.fromGlb = true;
+  } else {
+    const fb = rbox(0.22, 0.22, 0.22, tint || '#9a7048', { r: 0.03, shadow: false });
+    fb.position.y = meta.kind === 'tool' ? 0 : 0.11;
+    g.add(fb);
+    g.userData.fromGlb = false;
+  }
+  const sc = scale ?? meta.scale ?? 1;
+  if (sc !== 1) g.scale.setScalar(sc);
+  if (carry) {
+    if (meta.carryOff) g.position.set(meta.carryOff[0], meta.carryOff[1], meta.carryOff[2]);
+    if (meta.carryRot) g.rotation.set(meta.carryRot[0], meta.carryRot[1], meta.carryRot[2]);
+  }
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Scenery Props (fire, clouds, snowballs, snowmen)
+// ---------------------------------------------------------------------------
 let _poolTex = null;
 /** A radial falloff with no visible rim: smooth-stepped stops so the edge is invisible, not a ring. */
 export function firePoolTex() {
@@ -39,7 +205,6 @@ export function makeFire({ withRing = true, withLight = true, transparentFlames 
       const l = cyl(0.06, 0.06, 0.72, '#6b4a33', 10); l.rotation.z = Math.PI / 2; l.rotation.y = (i * Math.PI) / 3; l.position.y = 0.13; group.add(l);
     }
   }
-  // Flame = 9 instanced teardrop tongues in three nested colours (1 draw call instead of 9).
   const palette = [new THREE.Color('#ff7a12'), new THREE.Color('#ffb01e'), new THREE.Color('#fff2a0')];
   const flameMat = new THREE.MeshBasicMaterial({
     color: '#ffffff', toneMapped: false, fog: false,
@@ -60,15 +225,13 @@ export function makeFire({ withRing = true, withLight = true, transparentFlames 
   if (withLight) {
     light = new THREE.PointLight('#ff9a4a', 0, 11, 1.4); light.position.y = 0.8; group.add(light);
   }
-  // The glow is two things, never one big sprite: a pool of light lying ON the snow (flat, can never be cut)
-  // plus a small halo around the flames that stays entirely above the ground.
   const halo = glowSprite('#ff8a3a', 1.7); halo.position.y = 0.98; group.add(halo);
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 7.6), new THREE.MeshBasicMaterial({ map: firePoolTex(), color: '#ff9a4a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
   pool.rotation.x = -Math.PI / 2; pool.position.y = 0.058; pool.renderOrder = 3; pool.castShadow = false; group.add(pool);
   let level = 1, blown = 0, t = Math.random() * 10;
   const api = {
     group, light, flameMesh, pool, halo,
-    fuel: 1, // 0..1: a fire needs wood; below ~0.1 it dies, and a low fire burns small
+    fuel: 1,
     blow(strength = 1) { blown = Math.max(blown, 2.8 + strength * 2); },
     relight(fuel = 0.55) { blown = 0; api.fuel = Math.max(api.fuel, fuel); },
     get lit() { return level > 0.4; },
@@ -76,12 +239,11 @@ export function makeFire({ withRing = true, withLight = true, transparentFlames 
       t += dt; blown = Math.max(0, blown - dt);
       const burning = blown <= 0 && api.fuel > 0.08;
       level = damp(level, burning ? 1 : 0, burning ? 1.1 : (blown > 0 ? 7 : 0.6), dt);
-      const size = 0.45 + 0.55 * clamp(api.fuel, 0, 1); // a low fire burns small
+      const size = 0.45 + 0.55 * clamp(api.fuel, 0, 1);
       const vis = level > 0.02;
       flameMesh.visible = vis;
       if (vis) {
         const wDir = env.windDir ?? 1;
-        // Negative Z rotation bends the flame tip toward +X (downwind when wDir > 0)
         const windBend = -wDir * env.wind * 0.30 * level;
         for (let i = 0; i < flames.length; i++) {
           const u = flames[i];

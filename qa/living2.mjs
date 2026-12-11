@@ -6,11 +6,13 @@
 //   i  a house with somebody in it smokes               j  no page errors at all
 //   node qa/living2.mjs            (needs the local server on :5173)
 import assert from 'node:assert/strict';
+import { installFixtureDrain } from './_fixture-drain.mjs';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 // post=0 keeps this 30+ simulated-minute logic soak deterministic and fast under SwiftShader; default post=2 is gated by qa/kiosk.mjs and qa/look-check.mjs.
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian&sensors=0&live=0&post=0';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 900, height: 506 } });
+await p.addInitScript(installFixtureDrain);
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push(m.text().slice(0, 200)); });
 // a wall clock the test can set: the weekday matters (the postman, the choir), the hour matters (the round, the seed)
 await p.addInitScript(() => {
@@ -53,6 +55,7 @@ assert.equal(sim.sledsClearOfBaked, true, 'live sleds must not duplicate the bak
 // ---- a. the wild life is wired: a cat, birds, and bird-feeding itself tops up the feeder (not a decoupled clock timer)
 const wild = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, P = th.props, W = P.wildlife, st = (o) => (typeof o.stats === 'function' ? o.stats() : o.stats);
+  window.__mwDrain();
   const t0 = { w: typeof W?.update, s: typeof P.sky?.update };
   // Drain seed completely, set clock to 07:40 without Nana feeding -> clock alone must NOT silently add 4 h of seed
   for (let i = 0; i < 10; i++) W.update(3600, w.env);
@@ -84,6 +87,9 @@ assert.ok(wild.b.seedHours >= 3, `addSeed(3) must top the feeder up (seedHours $
 // the cat is not a villager sitting down: five minutes of the real town and its body never enters a wall, a fence or a bench (soft ones included)
 const catRun = await p.evaluate(() => {
   const w = window.__mw.world, W = w.theme.props.wildlife, R = 0.12; w.setTimeMode('day');
+  // the cat's sits last 60-180 s and its perches are drawn from Math.random: unseeded, a 5-minute window occasionally holds under 200 moving frames
+  // (measured over 34 seeds: min 325, one unseeded outlier at 159). Seeded, the same code scores the same on every run.
+  let rs = 7 * 2654435761 >>> 0 || 1; Math.random = () => { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return ((rs >>> 0) % 1e9) / 1e9; };
   const inside = (x, z) => w.obstacles.some((o) => (o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) < o.r + R : x > o.x0 - R && x < o.x1 + R && z > o.z0 - R && z < o.z1 + R));
   let framesIn = 0, moved = 0, maxStep = 0, px = null, pz = null;
   for (let i = 0; i < 20 * 300; i++) {
@@ -134,12 +140,14 @@ assert.ok(starPx.bottom < 0.16, 'the streak stays in the top of the frame: ' + J
 // ---- c. the postman: a parcel on a doorstep that stays put until somebody takes it in
 const post = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, P = th.props;
+  window.__mwDrain();
   window.__setNow(2026, 11, 2, 12, 0); w.setTimeMode('day'); w.director.nextEventIn = 1e9;   // no gust or visitor in the middle of the round
   w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.react = null; c.brain.forceNext = null; c.brain.post = null; c.brain.state = 'idle'; c.brain.timer = 12; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.holdItem(null); c.brain.frozen = false; }
   const st0 = P.parcels.stats();
   for (let i = 0; i < st0.parcels.length; i++) if (st0.parcels[i]) P.parcels.collectAt(i);
-  for (let t = 0; t < 160; t++) w.update(0.05);                                  // let the morning's parcels be taken in
+  for (let t = 0; t < 2400 && P.parcels.stats().parcels.some(Boolean); t++) w.update(0.05); // real recipient fetches, not a timer deleting the meshes
+  window.__mwDrain();
   const task = th.tasks.find((t) => t.id === 'postRound');
   const otto = w.characters.find((c) => c.name === 'Otto') || w.characters.find((c) => !c.kid);
   otto.brain.endTask?.(); otto.brain.react = null; otto.brain.forceNext = null; otto.brain.post = null; otto.brain.state = 'idle'; otto.hidden = false; otto.root.visible = true; otto.brain.hiddenKind = null; otto.holdItem(null);
@@ -159,18 +167,21 @@ const post = await p.evaluate(() => {
   w.director.save?.();
   const door = st.parcels.findIndex((n) => n > 0);
   const persisted = (w.director.state.vic.parcels || []).length;         // the doorstep list is written into the saved state
+  const parcelUuid = P.parcels.parcelAt(door)?.mesh.uuid;
   P.parcels.collectAt(door);
   let t2 = 0;
-  for (; t2 < 8 * 20; t2++) { w.update(0.05); if (!P.parcels.stats().parcels[door]) break; }
+  for (; t2 < 120 * 20; t2++) { w.update(0.05); if (!P.parcels.stats().parcels[door]) break; }
   const gone = !P.parcels.stats().parcels[door], after = +(t2 * 0.05).toFixed(1);
+  const physicalReturn = P.happenings.history.some((h) => h.id === 'daily:collectParcel' && h.ok && h.conservation.objects.some((o) => o.uuid === parcelUuid && o.events.some((e) => e.event === 'return')));
+  window.__mwDrain();
   for (const c of w.characters) c.brain.endTask?.();
-  return { began, left, away, ndoors, doors: [...doors], secs: +(t * 0.05).toFixed(1), st, door, gone, after, persisted };
+  return { began, left, away, ndoors, doors: [...doors], secs: +(t * 0.05).toFixed(1), st, door, gone, after, persisted, physicalReturn };
 });
 console.log('post', JSON.stringify(post));
 assert.ok(post.began, 'the postman must be able to start his round');
 assert.ok(post.left && post.door >= 0, 'the round should leave a parcel on a doorstep: ' + JSON.stringify(post.st));
 assert.ok(post.persisted >= 1, 'a parcel left out must be written into the saved town state');
-assert.ok(post.gone && post.after >= 1 && post.after <= 7, `a parcel is taken in after a few seconds (gone=${post.gone} after ${post.after}s)`);
+assert.ok(post.gone && post.physicalReturn && post.after >= 1 && post.after < 120, `the SAME parcel must be fetched and carried through a real door within a bounded route (gone=${post.gone}, physical=${post.physicalReturn}, after=${post.after}s)`);
 assert.ok(post.ndoors >= 3 && post.doors.length >= 3, `the round visits several doors (${post.ndoors} parcels at ${post.doors})`);
 assert.ok(post.away, 'after the round the postman leaves up the lane');
 // a real reload, straight away and with no save from the test: the parcels still on the steps come back where they were
@@ -202,6 +213,7 @@ assert.ok(taken < 400, `left-out parcels are taken in after a plausible while (s
 // ---- d. the firewood run: out past the gate, back with an armful, set down at the door
 const wood = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme;
+  window.__mwDrain();
   window.__setNow(2026, 11, 2, 11, 0); w.setTimeMode('day'); w.director.nextEventIn = 1e9;
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.react = null; c.brain.forceNext = null; c.brain.state = 'idle'; c.brain.timer = 6; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.holdItem(null); c.brain.frozen = false; }
   const task = th.tasks.find((t) => t.id === 'woodRun');
@@ -213,14 +225,14 @@ const wood = await p.evaluate(() => {
   let itemFrames = 0, hid = false, t = 0, done = false, back = null, maxStep = 0, px = null;
   for (; t < 250 * 20; t++) {
     w.update(0.05);
-    if (ch.brain.task?.id === 'woodRun' && ch.item) itemFrames++;
+    if ((ch.brain.task?.id === 'woodRun' || ch.brain.scripted === 'daily:woodRun') && ch.item) itemFrames++;
     if (ch.hidden) { hid = true; px = null; }
     else if (hid) {
       if (!back) back = { x: ch.x, z: ch.z, gate: +Math.hypot(ch.x - gate.edge.x, ch.z - gate.edge.z).toFixed(2) };
       if (px) maxStep = Math.max(maxStep, Math.hypot(ch.x - px.x, ch.z - px.z));
       px = { x: ch.x, z: ch.z };
     }
-    if (!ch.brain.task && t > 40) { done = true; break; }
+    if (!ch.brain.task && !ch.brain.scripted && t > 40) { done = true; break; }
   }
   return { began, itemFrames, hid, done, back, maxStep: +maxStep.toFixed(2), secs: +(t * 0.05).toFixed(1), name: ch.name, taskId: ch.brain.task?.id || null };
 });
@@ -235,6 +247,7 @@ assert.ok(wood.maxStep < 0.5, `the walk home is a walk, no jumps (max step ${woo
 // ---- e. a snowball fight: snow in the air (puffs with gravity), a duck or a hit, and a cheer at the end
 const fight = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme;
+  window.__mwDrain();
   w.director.nextEventIn = 1e9;
   const shedSt = th.props.setpieces?.state; if (shedSt) shedSt.nextBlow = w.t + 1e6;
   let calls = 0;
@@ -277,6 +290,7 @@ assert.ok(fight.dodges || fight.hits, 'the target should duck or be hit at least
 // ---- f. a sled: borrowed (the prop leaves the snow), dragged, then a real glide
 const sled = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, P = th.props; w.director.nextEventIn = 1e9;
+  window.__mwDrain();
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 6; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.holdItem(null); c.brain.frozen = false; }
   const R = 0.25, solid = (x, z) => !w.free({ x, z }) || w.obstacles.some((o) => (o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) < o.r + R : x > o.x0 - R && x < o.x1 + R && z > o.z0 - R && z < o.z1 + R));   // benches count: a sled is not someone sitting down
   const kid = w.characters.find((c) => c.kid && c.name !== 'Pip') || w.characters.find((c) => c.kid);
@@ -351,6 +365,7 @@ assert.ok(melt.warm < melt.cold * 0.7, `a thaw must melt visibly faster (cold ${
 // ---- h. the choir: Wednesday evening, the lane in front of the church, a handful of them standing together
 const choir = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, P = th.props;
+  window.__mwDrain();
   window.__setNow(2026, 11, 2, 18, 45); w.setTimeMode('dusk'); w.director.nextEventIn = 1e9;
   w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.2, wind: 0.1 });
   for (const c of w.characters) { c.brain.endTask?.(); if (c.skatesOn) c.setSkates(false); c.hidden = false; c.root.visible = true; c.brain.state = 'idle'; c.brain.hiddenKind = null; c.brain.timer = 0.1; c.brain.lastTask = null; c.holdItem(null); c.brain.frozen = false; }
@@ -391,6 +406,7 @@ assert.ok(choir.singing.length >= 3, 'they stand singing, not idling: ' + JSON.s
 // ---- i. a house with somebody in it: its chimney smokes, and only its chimney
 const amb = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme;
+  window.__mwDrain();
   window.__setNow(2026, 11, 2, 20, 30); w.setTimeMode('dusk'); w.director.nextEventIn = 1e9;
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.react = null; c.brain.forceNext = null; c.brain.state = 'idle'; c.brain.timer = 1e9; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.holdItem(null); c.brain.frozen = true; }   // everyone else stays out of doors for the whole measurement (frozen prevents waveAtNeighbour->waveBack from clearing timer)
   let n = 0, xs = [];
@@ -417,6 +433,7 @@ assert.ok(amb.spread < 2.5, `only the occupied house should smoke (chimney x spr
 // ---- i2. a whole street indoors: never more than six houses smoke, and a chimney never gets two plumes at once
 const cap = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, P = th.props;
+  window.__mwDrain();
   window.__setNow(2026, 11, 2, 20, 30); w.setTimeMode('dusk'); w.director.nextEventIn = 1e9;
   const doors = P.houseDoors, people = w.characters.slice(0, Math.min(w.characters.length, doors.length, 10));
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.react = null; c.brain.forceNext = null; c.brain.state = 'idle'; c.brain.timer = 1e9; c.hidden = false; c.root.visible = true; c.brain.hiddenKind = null; c.holdItem(null); c.brain.frozen = true; }

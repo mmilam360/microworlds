@@ -1,5 +1,9 @@
 // DISASTERS & THE DAMAGE THEY LEAVE. REFERENCE MODULE: the damage kinds below are the contract for anything that can be left lying about;
 // 'recover' (src/happenings.js) walks crews to ledger items and clears them, so every kind needs a build() and a repair spec.
+// Only weather is natural here. Every manufactured prop (shovel, plank, bucket, lantern, firewood, flag) enters through a real
+// house door (H.fetchFromDoor), a real supply stand/shed (H.fetchFromStand) or the off-screen gate (H.offscreenPt), and every one of
+// them is either carried back to that origin (H.returnToOrigin) or, for the regimental flag, carried all the way past the frame before
+// being lowered (H.drop(..., { returned: true })).
 import * as THREE from 'three';
 import { rbox, cyl, ball } from '../shapes.js';
 
@@ -39,7 +43,7 @@ export default function register(R) {
     repair: { tool: 'broom', pose: 'sweep', crew: 1, dur: [7, 13], rate: 3.5, y: 0.15 },
   });
 
-  // ---- WINDSTORM (reference, existing)
+  // ---- WINDSTORM (reference, existing): pure weather, natural branches fall into the ledger
   R.scenario({
     id: 'windstorm', cat: 'disaster', major: true, maxDur: 160, cooldown: 1500, watch: 1, dormant: 0.05,
     weight: (c) => (c.watched ? 1 : 0.3) * (c.mood === 'adventurous' ? 1.6 : 1),
@@ -90,37 +94,49 @@ export default function register(R) {
     },
   });
 
-  // ---- SNOWFALL DIG OUT: heavy snow drifts at house doors; villagers shovel them out one by one
+  // ---- SNOWFALL DIG OUT: drifts block two house doors; both villagers fetch real snow shovels (one out of a house door, one off the
+  //      supply stand) IN PARALLEL, dig with true two-hand shovel strokes, fix the drifts, and carry the shovels back in parallel.
   R.scenario({
-    id: 'snowfallDigOut', cat: 'disaster', major: true, maxDur: 200, cooldown: 2200, watch: 1.2, dormant: 0.03,
+    id: 'snowfallDigOut', cat: 'disaster', major: true, maxDur: 240, cooldown: 2200, watch: 1.2, dormant: 0.03,
     weight: (c) => (c.snowy ? 1 : 0) * (c.night > 0.6 ? 0 : 1),
     *run(H, c) {
-      const houses = [H.geo.houses[0], H.geo.houses[2]].filter(h => h);
+      const houses = [H.geo.houses[0], H.geo.houses[2]].filter((h) => h);
+      if (!houses.length) return;
       const actors = H.actors(Math.min(houses.length, 2), { fuzz: 8, min: 1 });
-      if (!actors || !houses.length) return;
+      if (!actors) return;
+      const stand = H.supplyStand(houses[0].door);
+      const drifts = [];
       for (let i = 0; i < Math.min(actors.length, houses.length); i++) {
-        const drift = H.ledger.add('drift', { x: houses[i].door.x + Math.random() * 0.3 - 0.15, z: houses[i].door.z - 1.2, sev: 1.2 });
+        drifts.push(H.ledger.add('drift', { x: houses[i].door.x + Math.random() * 0.3 - 0.15, z: houses[i].door.z - 1.2, sev: 1.2 }));
       }
-      yield H.wait(2);
+      yield H.wait(1.6);
+
+      // 1. Fetch the real Blender snow shovels: digger 0 pulls one through the nearest house door, digger 1 lifts one off the
+      //    supply stand — both fetched at the same time so neither shovel ever pops into being in the middle of the street.
+      const fetched = yield actors.map((ch, i) => (i === 0
+        ? H.fetchFromDoor(ch, () => kit.tool.shovel(), { house: H.nearestHouse(ch.root.position) || houses[0], hand: 'A' })
+        : H.fetchFromStand(ch, () => kit.tool.shovel(), { stand, hand: 'A' })));
+
+      // 2. Walk the blocked doorways together, then dig out both drifts at once with real two-hand shaft work.
+      const digPts = drifts.map((d) => geo.snap({ x: d.x, z: d.z + 0.5 }, 2.5) || { x: d.x, z: d.z + 0.55 });
+      yield actors.map((ch, i) => H.walk(ch, digPts[i], { tol: 0.55, travelPose: 'carry' }));
       for (let i = 0; i < actors.length; i++) {
-        const ch = actors[i];
-        const house = houses[i % houses.length];
-        const drift = H.ledger.nearest(house.door, ['drift'], 5);
-        if (!drift) continue;
-        const shovel = H.prop(kit.tool.shovel(), { at: { x: ch.x, z: ch.z } });
-        yield H.walk(ch, { x: drift.x, z: drift.z + 0.5 }, { tol: 0.6 });
-        H.item(ch, shovel, 'A');
-        H.pose(ch, 'sweep');
-        H.work(ch, { x: drift.x, y: 0.3, z: drift.z }, { rate: 1, amp: 0.4, lean: 0.15 });
-        yield H.wait(8 + Math.random() * 6);
-        H.stopWork(ch);
-        H.pose(ch, 'idle');
-        H.item(ch, null);
-        H.drop(shovel);
-        H.ledger.fix(drift);
-        yield H.wait(1);
+        const d = drifts[i];
+        H.face(actors[i], d);
+        H.pose(actors[i], 'sweep');
+        H.work(actors[i], { x: d.x, y: 0.3, z: d.z }, {
+          kind: 'shovel', rate: 4.0,
+          onScoop: (at) => H.kick(at.x, at.z, 2),
+        });
       }
-      yield H.wait(2);
+      yield H.wait(9 + Math.random() * 4);
+      for (const ch of actors) { H.stopWork(ch); H.pose(ch, 'idle'); }
+      for (const d of drifts) { H.kick(d.x, d.z, 3); H.ledger.fix(d); }
+      yield H.wait(0.9);
+
+      // 3. Every shovel goes back where it came from — door occlusion and supply stand — in parallel.
+      yield fetched.map((g, i) => H.returnToOrigin(actors[i], g));
+      yield H.wait(0.8);
     },
   });
 
@@ -190,37 +206,67 @@ export default function register(R) {
     },
   });
 
-  // ---- FLOOD: pond overflows (heavy water visual), planks placed, buckets deployed
+  // ---- FLOOD: pond overflows; the crew fetches real planks & buckets off the nearest supply stand IN PARALLEL, lays a walkway
+  //      along the pond bank, bails the water out, then carries planks and buckets back to the stand. Standing water stays behind.
   R.scenario({
-    id: 'flood', cat: 'disaster', major: true, maxDur: 180, cooldown: 2000, watch: 1.2, dormant: 0.02,
+    id: 'flood', cat: 'disaster', major: true, maxDur: 225, cooldown: 2000, watch: 1.2, dormant: 0.02,
     weight: (c) => (c.rainy ? 1.2 : 0) * (c.month >= 10 || c.month <= 2 ? 0.8 : 1),
     *run(H, c) {
       const n = 3 + Math.floor(Math.random() * 2);
-      const actors = H.actors(n, { near: H.geo.pond, within: 20, fuzz: 10, min: 1 });
+      const actors = H.actors(n, { near: H.geo.pond, within: 20, fuzz: 10, min: 2 });
       if (!actors) return;
       H.weather({ precip: 'rain', intensity: 0.7, clouds: 0.85, wind: 0.4 });
-      yield H.wait(2);
+      yield H.wait(1.6);
       const pond = H.geo.pond;
-      const planks = [];
-      for (let i = 0; i < 2; i++) {
-        const plank = H.prop(kit.plank(1.8), { at: { x: pond.x + (i - 0.5) * 1.5, z: pond.z - 0.8 } });
-        planks.push(plank);
-        yield H.wait(0.5);
+      const stand = H.supplyStand(pond);
+      const plankCrew = actors.slice(0, Math.min(2, actors.length - 1));
+      const bailCrew = actors.slice(plankCrew.length);
+
+      // 1. Planks (both hands) and buckets come off the nearest supply stand at the same time — nothing appears mid-street.
+      const fetched = yield [
+        ...plankCrew.map((ch) => H.fetchFromStand(ch, () => kit.tool.plankCarry(1.6), { stand, hand: 'both' })),
+        ...bailCrew.map((ch) => H.fetchFromStand(ch, () => kit.tool.bucket(), { stand, hand: 'A' })),
+      ];
+      const plankCarries = fetched.slice(0, plankCrew.length);
+      const bucketCarries = fetched.slice(plankCrew.length);
+
+      // 2. Lay the temporary walkway planks cleanly along the flooded pond bank.
+      const bankPts = plankCarries.map((_, i) => geo.snap({ x: pond.x + (i - (plankCarries.length - 1) / 2) * 1.7, z: pond.z - 0.9 }, 2.5)
+        || { x: pond.x + (i - (plankCarries.length - 1) / 2) * 1.7, z: pond.z - 0.9 });
+      const stagedPlanks = yield plankCrew.map((ch, i) => H.stageProp(ch, plankCarries[i], bankPts[i], { stagedMesh: kit.plank(1.7) }));
+
+      // 3. Bail the overflow out of the pond edge while the plank crew beds the walkway down.
+      const bailPts = bailCrew.map((_, i) => geo.snap({ x: pond.x + (i - (bailCrew.length - 1) / 2) * 1.3, z: pond.z - 1.4 }, 3)
+        || { x: pond.x + (i - (bailCrew.length - 1) / 2) * 1.3, z: pond.z - 1.4 });
+      if (bailCrew.length) yield bailCrew.map((ch, i) => H.walk(ch, bailPts[i], { tol: 0.5, travelPose: 'carry' }));
+      for (let i = 0; i < plankCrew.length; i++) {
+        const s = stagedPlanks[i]; if (!s) continue;
+        H.face(plankCrew[i], s);
+        H.pose(plankCrew[i], 'crouch');
+        H.work(plankCrew[i], { x: s.position.x, y: 0.18, z: s.position.z }, { rate: 3.0, amp: 0.14, lean: 0.42 });
       }
-      for (let i = 0; i < actors.length; i++) {
-        const ch = actors[i];
-        const bucket = H.prop(kit.tool.bucket(), { at: { x: ch.x, z: ch.z } });
-        H.item(ch, bucket, 'A');
-        H.pose(ch, 'lift');
-        yield H.walk(ch, { x: pond.x + Math.random() * 2 - 1, z: pond.z - 1 + Math.random() * 0.5 });
-        yield H.wait(1);
-        H.pose(ch, 'idle');
-        H.item(ch, null);
-        H.drop(bucket);
-        yield H.wait(0.5);
+      for (const ch of bailCrew) {
+        H.face(ch, pond);
+        H.pose(ch, 'crouch');
+        H.work(ch, { x: pond.x, y: 0.12, z: pond.z }, { rate: 2.4, amp: 0.34, lean: 0.46 });
       }
+      for (let k = 0; k < 4; k++) {
+        for (const ch of bailCrew) {
+          H.puff(ch.x + H.rnd(-0.22, 0.22), 0.26, ch.z + H.rnd(-0.22, 0.22), { color: '#5a8bb8', size: 0.12, grow: 1.35, life: 0.7, vy: 0.9, opacity: 0.6 });
+        }
+        yield H.wait(1.3 + Math.random() * 0.7);
+      }
+      for (const ch of actors) { H.stopWork(ch); H.pose(ch, 'idle'); }
+
+      // 4. The natural standing water stays behind (recover crews clear it later).
       H.ledger.add('puddle', { x: pond.x, z: pond.z, sev: 1.5 });
-      yield H.wait(8 + Math.random() * 10);
+
+      // 5. Pick the planks back up and carry planks + buckets back to the stand in parallel.
+      yield ([
+        ...plankCrew.map((ch, i) => (stagedPlanks[i] ? H.returnToOrigin(ch, stagedPlanks[i], { kind: 'stand', pt: stand }) : null)),
+        ...bailCrew.map((ch, i) => H.returnToOrigin(ch, bucketCarries[i])),
+      ]).filter(Boolean);
+      yield H.wait(1.2);
     },
   });
 
@@ -248,61 +294,92 @@ export default function register(R) {
     },
   });
 
-  // ---- FOG BANK: fog rolls in, visibility drops, a lantern-bearer escorts people cautiously
+  // ---- FOG BANK: fog rolls in; the leader pulls a real brass lantern out of a house door, escorts the neighbours through the
+  //      fog to that same doorway, and carries the lantern back inside it.
   R.scenario({
-    id: 'fogBank', cat: 'disaster', maxDur: 240, cooldown: 1300, watch: 1.2, dormant: 0.1,
+    id: 'fogBank', cat: 'disaster', maxDur: 280, cooldown: 1300, watch: 1.2, dormant: 0.1,
     weight: (c) => (c.fog > 0.5 ? 1.5 : 0.3) * (c.night > 0.3 ? 1.2 : 0.8),
     *run(H, c) {
       const n = 2 + Math.floor(Math.random() * 2);
       const actors = H.actors(n, { near: H.geo.plazaPt, within: 18, fuzz: 8, min: 1 });
       if (!actors) return;
       H.weather({ fog: 0.8, clouds: 0.7, wind: 0.3 });
-      yield H.wait(2);
+      yield H.wait(1.8);
       const leader = actors[0];
       const followers = actors.slice(1);
-      const lantern = H.prop(kit.lantern(), { at: { x: leader.x, y: 0.3, z: leader.z } });
-      H.item(leader, lantern, 'A');
+      const houseEnd = H.randomHouse({ within: { pt: H.geo.plazaPt, r: 22 } }) || H.nearestHouse(H.geo.plazaPt);
+
+      // 1. The lantern comes out of a real house door — the very doorway the neighbours will be escorted back to.
+      const lanternCarry = yield H.fetchFromDoor(leader, () => kit.tool.lantern(), { house: houseEnd, hand: 'A' });
       H.pose(leader, 'carry');
       if (followers.length) {
         yield H.walkAll(followers.map((ch, k) => [ch, { x: leader.x + (k % 2 ? 1 : -1) * 1.1, z: leader.z + 0.6 }]), { tol: 0.6 });
       }
-      yield H.wait(1.5);
-      // Escort together through the fog: plaza first, then to a nearby doorway
+      yield H.wait(1.2);
+
+      // Escort together through the fog: the plaza first, then on to the doorway.
       yield H.walkAll(actors.map((ch, i) => [ch, { x: H.geo.plazaPt.x + (i ? (i % 2 ? 1 : -1) * 1.0 : 0), z: H.geo.plazaPt.z + (i ? 0.8 : 0) }]), { tol: 1, speed: 0.75 });
-      const houseEnd = H.randomHouse({ within: { pt: H.geo.plazaPt, r: 22 } }) || H.nearestHouse(H.geo.plazaPt);
       if (houseEnd) {
         yield H.walkAll(actors.map((ch, i) => [ch, { x: houseEnd.door.x + (i ? (i % 2 ? 0.9 : -0.9) : 0), z: houseEnd.door.z + (i ? 0.7 : 0) }]), { tol: 1, speed: 0.75 });
       }
-      yield H.wait(1);
+      yield H.wait(0.8);
       for (const ch of actors) H.pose(ch, 'idle');
-      H.item(leader, null);
-      H.drop(lantern);
-      yield H.wait(5 + Math.random() * 7);
+
+      // 2. The lantern goes back inside the door it was taken from.
+      if (houseEnd) yield H.returnToOrigin(leader, lanternCarry, { kind: 'door', house: houseEnd });
+      else yield H.returnToOrigin(leader, lanternCarry);
+      yield H.wait(1.4);
     },
   });
 
-  // ---- COLD SNAP: everyone huddles at the fire, shivers, breath puffs visible
+  // ---- COLD SNAP: one villager hauls a real firewood bundle from the supply stand and stokes the plaza fire with ember puffs
+  //      while the neighbours ring up around the flames, shivering with visible breath.
   R.scenario({
-    id: 'coldSnap', cat: 'disaster', maxDur: 140, cooldown: 1500, watch: 0.9, dormant: 0.06,
+    id: 'coldSnap', cat: 'disaster', maxDur: 190, cooldown: 1500, watch: 0.9, dormant: 0.06,
     weight: (c) => (!c.snowy && c.precipI < 0.3 ? 1 : 0.2) * (c.night > 0.5 ? 1.2 : 1),
     *run(H, c) {
       const n = 3 + Math.floor(Math.random() * 2);
       const actors = H.actors(n, { near: H.geo.fire, within: 8, fuzz: 5, min: 2 });
       if (!actors) return;
       H.weather({ wind: 0, fog: 0.1 });
-      yield H.wait(1);
-      const pts = actors.map((_, i) => { const a = (i / actors.length) * Math.PI * 2; return { x: H.geo.fire.x + Math.cos(a) * 2, z: H.geo.fire.z + Math.sin(a) * 2 }; });
-      yield H.walkAll(actors.map((ch, i) => [ch, pts[i]]));
-      for (const ch of actors) {
-        H.face(ch, H.geo.fire);
-        H.pose(ch, 'shiver');
+      yield H.wait(0.8);
+      const fire = H.geo.fire;
+      const [stoker, ...neighbors] = actors;
+      const ringPts = neighbors.map((_, i) => {
+        const a = (i / Math.max(1, neighbors.length)) * Math.PI * 2 + Math.PI;
+        return geo.snap({ x: fire.x + Math.cos(a) * 2, z: fire.z + Math.sin(a) * 2 }, 2) || { x: fire.x + Math.cos(a) * 2, z: fire.z + Math.sin(a) * 2 };
+      });
+
+      // 1. Firewood comes off the nearest supply stand in both hands, while the neighbours take their places at the fire.
+      const [logs] = yield [
+        H.fetchFromStand(stoker, () => kit.tool.firewoodBundle(), { stand: H.supplyStand(fire), hand: 'both' }),
+        ...neighbors.map((ch, i) => H.walk(ch, ringPts[i])),
+      ];
+      const stokePt = geo.snap({ x: fire.x + 0.9, z: fire.z + 0.75 }, 2) || { x: fire.x + 0.9, z: fire.z + 0.75 };
+      yield H.walk(stoker, stokePt, { tol: 0.45, travelPose: 'carry' });
+
+      // 2. Stoke the flames: embers flare, the neighbours shiver.
+      for (const ch of neighbors) { H.face(ch, fire); H.pose(ch, 'shiver'); }
+      H.face(stoker, fire);
+      H.pose(stoker, 'crouch');
+      H.work(stoker, { x: fire.x, y: 0.32, z: fire.z }, { rate: 2.8, amp: 0.24, lean: 0.5 });
+      for (let k = 0; k < 4; k++) {
+        H.puff(fire.x + H.rnd(-0.35, 0.35), 0.5 + Math.random() * 0.4, fire.z + H.rnd(-0.35, 0.35),
+          { color: k % 2 ? '#f0a24a' : '#f6c96a', size: 0.14, grow: 1.6, life: 0.9, vy: 1.2, opacity: 0.7 });
+        yield H.wait(0.6 + Math.random() * 0.4);
       }
+      H.stopWork(stoker);
+      H.pose(stoker, 'idle');
+
+      // 3. The bundle is fed into the fire (burned up in the flames, physically accounted for).
+      yield H.stokeFire(stoker, logs);
+
+      // 4. Warm up: visible breath from everyone gathered round.
       for (let k = 0; k < 6; k++) {
-        for (let i = 0; i < 2; i++) {
-          const idx = Math.floor(Math.random() * actors.length);
-          H.puff(actors[idx].x, 1.3, actors[idx].z, { color: '#e8f0ff', size: 0.2, grow: 1.5, life: 0.8, vy: 0.5, opacity: 0.6 });
+        for (const ch of actors) {
+          H.puff(ch.x + H.rnd(-0.1, 0.1), 1.3, ch.z + H.rnd(-0.1, 0.1), { color: '#e8f0ff', size: 0.2, grow: 1.5, life: 0.8, vy: 0.5, opacity: 0.6 });
         }
-        yield H.wait(1.5 + Math.random() * 1);
+        yield H.wait(1.4 + Math.random() * 0.9);
       }
       for (const ch of actors) H.pose(ch, 'idle');
       yield H.wait(2);
@@ -420,21 +497,29 @@ export default function register(R) {
     },
   });
 
-  // ---- ARMY MARCH: a column of 5-7 villagers (reused, marching in file with flag) leaves debris
+  // ---- ARMY MARCH: a column of villagers comes in from beyond the frame at x = -26, marches through the plaza and leaves paused
+  //      debris behind, and only lowers the regimental flag once the column has cleared the far side of the frame at x = 26.
   R.scenario({
-    id: 'armyMarch', cat: 'disaster', major: true, maxDur: 200, cooldown: 2600, watch: 1.5, dormant: 0.02,
+    id: 'armyMarch', cat: 'disaster', major: true, maxDur: 230, cooldown: 2600, watch: 1.5, dormant: 0.02,
     weight: (c) => (c.watched ? 1.8 : 0.3) * (c.month !== 12 ? 1 : 0.5),
     *run(H, c) {
       const marchers = H.actors(5 + Math.floor(Math.random() * 3), { fuzz: 30, min: 3 });
       if (!marchers) return;
       const audience = H.actors(2 + Math.floor(Math.random() * 2), { exclude: marchers, fuzz: 15, min: 0 });
-      const entry = { x: H.geo.plazaPt.x - 25, z: H.geo.plazaPt.z };
+      const entry = { x: -26, z: H.geo.plazaPt.z };
       const mid1 = { x: H.geo.plazaPt.x, z: H.geo.plazaPt.z };
       const mid2 = { x: H.geo.plazaPt.x + 15, z: H.geo.plazaPt.z };
-      const exit = { x: H.geo.plazaPt.x + 25, z: H.geo.plazaPt.z };
-      yield H.walkAll(marchers.map((ch, i) => [ch, entry, { tol: 0.8 }]));
-      const flag = H.prop(kit.flag('#c8553d', 1.4), { at: entry, yaw: 0 });
-      H.item(marchers[0], flag, 'A');
+      const exit = { x: 26, z: H.geo.plazaPt.z };
+      yield H.walkAll(marchers.map((ch) => [ch, entry, { tol: 0.8, speed: 1.15 }]));
+
+      // The flag only comes into being once marcher 0 is beyond the frame at the entry gate.
+      yield H.until(() => marchers[0].x <= -24, 10);
+      const flag = H.prop(kit.flag('#c8553d', 1.4), { at: entry, origin: 'offscreen' });
+      H.item(marchers[0], flag, 'A', { instant: true, origin: 'offscreen' });
+      // The rear marshal brings a real route lantern from beyond the same frame edge.
+      const marshal = marchers[marchers.length - 1];
+      if (marshal.x > -24) throw new Error('march marshal never reached off-screen supply');
+      const lantern = H.item(marshal, kit.tool.lantern(), 'A', { instant: true, origin: 'offscreen' });
       H.pose(marchers[0], 'carry');
       for (let i = 1; i < marchers.length; i++) H.pose(marchers[i], 'march');
       if (audience && audience.length > 0) {
@@ -459,9 +544,15 @@ export default function register(R) {
           H.ledger.add('trampledSnow', { x: p.x, z: p.z, sev: 0.8 });
         }
       }
+
+      // The flag is only lowered once the column has cleared the far frame (x >= 24) — never mid-street.
+      yield H.until(() => marchers[0].x >= 24, 12);
       for (const ch of marchers) H.pose(ch, 'idle');
+      yield H.until(() => marshal.x >= 24, 12);
+      if (marshal.x < 24) throw new Error('march lantern did not exit frame');
+      H.item(marshal, null); H.drop(lantern);
       H.item(marchers[0], null);
-      H.drop(flag);
+      H.drop(flag, { returned: true });
       yield H.wait(2);
     },
   });

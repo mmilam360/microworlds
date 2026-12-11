@@ -11,6 +11,7 @@ import { rnd, pick, clamp, wrapAngle, damp } from './shapes.js';
 import { planAvoid, pickGaze } from './pedestrians.js';
 
 export const faceYaw = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+const REACTIONS = new Set(['gust', 'notice', 'glare', 'dimmed', 'quake', 'wave', 'startle', 'flinch', 'cheer', 'bow', 'poke', 'splat', 'cmdIdle', 'waveBack']);
 
 export class Brain {
   constructor(ch, world) {
@@ -241,7 +242,12 @@ export class Brain {
     this.visitAt = null; // cleared BEFORE t.exit so callOnNeighbour.exit can set visitAt for stepInside while every other exit/reset clears stale state
     if (t?.exit) t.exit(ch, this.w, this);
     const wasRaised = !ch.__hapRide && ch.root.position.y > this.w.groundY(ch.root.position.x, ch.root.position.z) + 0.035;
-    ch.holdItem(null); ch.moving = false; ch.pose = wasRaised ? 'chairUp' : 'idle'; ch.lookAtYaw(null);
+    // A hap task is only one walking leg. The outer generator still owns the SAME carried object
+    // when a blocked leg aborts and retries. Its fetch/stage/return lifecycle, not path failure,
+    // decides when to detach it. releaseActor clears this ownership before final task cleanup.
+    const conservedCarry = this.scripted && t?.hap && ch.item && ch.__hapHeld?.mesh === ch.item;
+    if (!conservedCarry) ch.holdItem(null);
+    ch.moving = false; ch.pose = conservedCarry ? 'carry' : wasRaised ? 'chairUp' : 'idle'; ch.lookAtYaw(null);
     ch.speed = ch.pace();
     this.w.release(ch);
     if (this.cargo) { this.cargo.done?.(ch, this.w); this.cargo = null; } // a traveller's load is put down where it belongs
@@ -250,6 +256,9 @@ export class Brain {
 
   // ---- reactions (override whatever the character is doing) ---------------------------
   reactTo(type, opts = {}) {
+    // Reject unknown input before releasing a task. Otherwise a walker is left travelling
+    // with task=null and crashes at arrival (authored lightning uses the flinch reaction).
+    if (!REACTIONS.has(type)) return;
     const ch = this.ch;
     if (ch.dragged) return;
     if (this.state === 'doorEnter' || this.state === 'doorExit') {
@@ -277,7 +286,9 @@ export class Brain {
     this.visitAt = null; this._sitDownT = 0;
     // a hard interruption drops whatever the villager was carrying, but the load still gets where it was headed
     if (this.cargo) { ch.holdItem(null); this.cargo.done?.(ch, this.w); this.cargo = null; }
-    ch.holdItem(null); ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
+    const conservedCarry = this.scripted && ch.item && ch.__hapHeld?.mesh === ch.item;
+    if (!conservedCarry) ch.holdItem(null);
+    ch.moving = false; this.w.release(ch); this.task = null; this.partner = null;
     let spec = null;
     if (type === 'gust') spec = this._gustReaction(opts); else if (type === 'notice') spec = this._noticeReaction(opts);
     else if (type === 'glare') spec = this._glareReaction(opts); else if (type === 'dimmed') spec = this._dimReaction(opts);
@@ -285,6 +296,7 @@ export class Brain {
       quake:   { dur: 3.4, pose: 'stumble', say: '!' },
       wave:    { dur: 2.6, pose: 'wave', say: opts.kidAudience ? 'star' : 'heart', face: true },
       startle: { dur: 1.3, pose: ch.kid && Math.random() < 0.5 ? 'jumpLook' : 'flinch', say: '!', face: true },   // flinch, then look out at the room
+      flinch:  { dur: 1.3, pose: 'flinch', face: true },
       cheer:   { dur: 2.4, pose: 'cheer', say: 'star', face: true },
       bow:     { dur: 2.0, pose: 'bow', face: true },
       poke:    { dur: 1.5, pose: 'hop', say: 'heart', face: true },
@@ -660,6 +672,9 @@ export class Brain {
         wps.push({ x: landing.x, z: landing.z, tol: 0.22 });
       }
       this.wps = wps; this.wpi = 0; this.sp = 0; ch.speed = ch.pace(); ch.pose = 'idle';
+      // A carried rig (clothes rack, plank, toolbox) rides ahead of the body and can poke through the facade on the very first frame (measured:
+      // a 1.6 m rack showed up to 2.7% visible pixels at reveal on some doors). It stays inside with the body until the body is at the door mid-point.
+      this._doorHeld = ch.item || null; if (this._doorHeld) this._doorHeldVis = this._doorHeld.visible, this._doorHeld.visible = false;
       this.task = null; w.release(ch);
       this.doorPhase = 'walkOut'; this._doorTransitT = 0;
       return;
@@ -670,6 +685,7 @@ export class Brain {
       const dist = this.moveToward(wp.x, wp.z, dt, 1, wp);
       if (dist < (wp.tol ?? 0.18) || this._doorTransitT > 14.5) {
         this.wpi++;
+        if (this._doorHeld && (this.wpi >= 1)) { if (this._doorHeld === ch.item) this._doorHeld.visible = this._doorHeldVis !== false; this._doorHeld = null; }
         if (this.wpi >= this.wps.length || this._doorTransitT > 14.5) {
           this._releaseDoorLock();
           const opts = this._exitOpts || {}; this._exitOpts = null;

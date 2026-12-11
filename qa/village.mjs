@@ -5,12 +5,14 @@
 //   - state persists across a reload
 //   node qa/village.mjs          (needs the local server on :5173)
 import assert from 'node:assert/strict';
+import { installFixtureDrain } from './_fixture-drain.mjs';
 const PW = process.env.PLAYWRIGHT || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const BASE = process.env.MW_URL || 'http://127.0.0.1:5173/';
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 const page = await ctx.newPage();
+await page.addInitScript(installFixtureDrain);
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_ABORTED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -78,6 +80,7 @@ assert.ok(report.shed.helpers >= 2, `rebuilding should be a group effort: ${JSON
 report.skate = await page.evaluate(() => {
   const mw = window.__mw, w = mw.world; w.director.nextEventIn = 1e9;
   const iso = (keep) => {
+    window.__mwDrain();   // a woodRun/marketRun routine in flight owns its villager: let it finish and put its prop back before the fixture takes over
     for (const o of w.characters) {
       o.brain.cancelMicro?.(); o.brain.react = null; o.brain.endTask?.(); o.holdItem(null); w.release(o);
       if (keep.includes(o)) { o.hidden = false; o.root.visible = true; o.brain.state = 'idle'; o.brain.hiddenKind = null; o.brain.timer = 0.2; o.brain.frozen = false; }

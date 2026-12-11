@@ -214,7 +214,8 @@ const soak = await p.evaluate(() => {
   w.resetTelemetry();
 
   const clipByTask = {}, clipByPose = {};
-  const runW = (c) => { let s = 0; for (const a of c.actions.values()) if (a.isRunning()) s += a.getEffectiveWeight(); return s; };
+  // Scheduled clamped clips still contribute their pose while paused; stopped clips do not.
+  const runW = (c) => { let s = 0; for (const a of c.actions.values()) if (a.isScheduled()) s += a.getEffectiveWeight(); return s; };
   let totalSamples = 0, bindFrames = 0;
   let sledGlideSamples = 0, sledGlideWalkA = 0, sledGlideSeated = 0;
   let skateSamples = 0, skateWalkA = 0, skateLoopClip = 0;

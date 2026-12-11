@@ -6,6 +6,7 @@
 //   5. nobody stands inside anything solid in the plate, and everyone walks ON the cobbles, after a few minutes of real simulation
 //   node qa/victorian.mjs         (needs the local server on :5173)
 import assert from 'node:assert/strict';
+import { installFixtureDrain } from './_fixture-drain.mjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
@@ -14,6 +15,7 @@ const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian&sensors=0&live=0&post=0';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
+await p.addInitScript(installFixtureDrain);
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push(m.text().slice(0, 200)); });
 await p.goto(URL, { waitUntil: 'load' });
 await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12, null, { timeout: 120000 });
@@ -135,11 +137,13 @@ const living = await p.evaluate(() => {
   out.saved = (localStorage.getItem('mw-trample-v1') || '').length;
   // (b) appointments: Sunday 18:05 the village gathers at the fire; Monday 07:50 Nana feeds the birds
   const names = (ids, secs, setup) => { const seen = new Map(); for (let t = 0; t < secs * 20; t++) { w.update(0.05); if (t % 20) continue; for (const c of w.characters) { const id = c.brain.task?.id; if (id && ids.includes(id)) { (seen.get(c.name) || seen.set(c.name, new Set()).get(c.name)).add(id); } } } return [...seen.keys()]; };
+  window.__mwDrain();
   w.setTimeMode('dusk'); dir.nowFn = () => new Date(2026, 11, 6, 18, 5, 0); for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; }
   out.sundayAtFire = names(['warm', 'cocoa', 'roast'], 240).length;
   w.setTimeMode('day'); dir.nowFn = () => new Date(2026, 11, 7, 7, 52, 0); dir.nextEventIn = 1e9;
   // everyone free at 07:52: no chain left over from the blocks above (a next snowman piece, the skating that follows putting skates on)
   // and no gust or visitor halfway through. Before this the check missed when Nana was still mid-snowman or on skates from the Sunday block.
+  window.__mwDrain();
   for (const c of w.characters) { c.brain.forceNext = null; c.brain.revenge = null; c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
   const nanaC = w.characters.find((c) => c.name === 'Nana'), skateOff = th.tasks.find((t) => t.id === 'skateOff');
   if (nanaC?.skatesOn && skateOff) { nanaC.brain.timer = 1e9; nanaC.brain.begin(skateOff); for (let t = 0; t < 60 * 20 && nanaC.skatesOn; t++) w.update(0.05); nanaC.brain.forceNext = null; nanaC.brain.endTask?.(); nanaC.brain.state = 'idle'; nanaC.brain.timer = 0.1; }   // she takes them off the proper way first
@@ -147,7 +151,8 @@ const living = await p.evaluate(() => {
   dir.nextEventIn = 20;
   dir.nowFn = () => new Date(2026, 11, 7, 13, 0, 0);
   // (c) the soup story: Bram keeps in, neighbours carry bowls to the step, the stack grows
-  const day = dir.state.days || 0; P.arcs.active = [{ id: 'soup', start: day - 1, gave: {}, meetings: 0, count: 0 }];
+  // drain first, THEN start the story: a drain that runs after it lets the neighbours deliver the day's two bowls (the cap) before the window being measured opens
+  const day = dir.state.days || 0; window.__mwDrain(); P.arcs.active = [{ id: 'soup', start: day - 1, gave: {}, meetings: 0, count: 0 }];
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.state = 'idle'; c.brain.timer = 0.1; c.hidden = false; c.root.visible = true; }
   const seen = {}; for (let t = 0; t < 20 * 420; t++) { w.update(0.05); if (t % 20) continue; for (const c of w.characters) { const id = c.brain.task?.id; if (id === 'convalesce' || id === 'bringSoup') seen[id] = (seen[id] || 0) + 1; } }
   const bram = w.characters.find((c) => c.name === 'Bram');
@@ -193,8 +198,11 @@ assert.ok(leg.slabs >= 6, 'layout.json must list the cobbled slabs (the snow-wea
 await p.setViewportSize({ width: 800, height: 450 }); await p.waitForTimeout(300);
 const motion = await p.evaluate(() => {
   const w = window.__mw.world, THREE = window.__mw.THREE, th = w.theme, out = {};
-  const runW = (c) => { let s = 0; for (const a of c.actions.values()) if (a.isRunning()) s += a.getEffectiveWeight(); return s; };
+  // A clamped, paused sit-down action still poses the skeleton at full weight.
+  // isRunning() excludes it and falsely labels a seated villager as a T-pose.
+  const runW = (c) => { let s = 0; for (const a of c.actions.values()) if (a.isScheduled()) s += a.getEffectiveWeight(); return s; };
   // (a) every pose the town uses, entered from every other kind of pose, is a running animation 3 seconds later (the old LoopOnce bug dropped people into the bind pose)
+  window.__mwDrain();
   const real = w.update; w.update = () => {};
   for (const c of w.characters) { c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
   const kai = w.characters.find((c) => c.name === 'Kai'); kai.hidden = false; kai.root.visible = true; kai.brain.hiddenKind = null; kai.brain.state = 'idle'; kai.brain.timer = 1e9; kai.root.position.set(2, 0.05, -4);
@@ -237,7 +245,7 @@ assert.ok(motion.wanderShare < 0.32, `too much standing about / aimless wanderin
 const talk = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, T = th.tasks.find((t) => t.id === 'chat'); w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
   // Clear all transient state left over from the 12-minute motion soak (micro-behaviors, reactions, revenge, skates, queued w._later notices, in-flight happenings, and any in-flight shed animation)
-  th.props.happenings?.stop(); th.props.happenings?.setMode('off');
+  window.__mwDrain(); th.props.happenings?.setMode('off');
   w._later = [];
   for (const c of w.characters) {
     c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.revenge = null; c.brain.cargo = null;
@@ -271,7 +279,7 @@ assert.ok(talk.hasTalk && talk.hasGesture && talk.nods > 0.05, 'talking should s
 // (d) building a snow-person: scoop, carry, lift, press; every piece eases in (no popping), the hands are on the piece when it grows, the figure is finished after the last piece
 const build = await p.evaluate(() => {
   const w = window.__mw.world, th = w.theme, f = th.props.folk[0], sm = f.sm, THREE = window.__mw.THREE, out = { jumps: 0, maxStep: 0, handFar: 0, stages: [] }, RAD = [0.21, 0.15, 0.11, 0.04, 0.12, 0.12];
-  th.props.happenings?.stop();
+  window.__mwDrain();
   sm.melt(); for (let i = 0; i < 400; i++) sm.update(0.1); f.by = null;
   for (const c of w.characters) { c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.snowSite = null; c.hidden = true; c.root.visible = false; c.brain.state = 'hidden'; c.brain.hiddenKind = 'offstage'; c.brain.timer = 1e9; }
   const ch = w.characters.find((c) => c.name === 'Mara'); ch.hidden = false; ch.root.visible = true; ch.brain.hiddenKind = null; ch.brain.state = 'idle'; ch.brain.timer = 0.1; ch.brain.frozen = true; ch.root.position.set(f.x + 3.2, 0.05, f.z + 3.0);

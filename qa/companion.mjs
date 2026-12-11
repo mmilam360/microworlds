@@ -138,9 +138,11 @@ assert.deepEqual(relayEvs.camAfter, [0, 17, 56], 'camera stayed locked through r
 await phonePage.click('#stealthBtn');
 const stealthOn = await phonePage.evaluate(() => !document.getElementById('stealthVeil').hidden);
 assert.equal(stealthOn, true, 'Blackout screen activates');
-await phonePage.click('#stealthVeil');
-await phonePage.waitForTimeout(80);
-await phonePage.click('#stealthVeil');
+// both taps are dispatched inside the page: playwright's click() actionability waits can stretch past the 450 ms double-tap window on a loaded host
+await phonePage.evaluate(async () => {
+  const veil = document.getElementById('stealthVeil'), tap = () => veil.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+  tap(); tap();
+});
 const stealthOff = await phonePage.evaluate(() => document.getElementById('stealthVeil').hidden);
 assert.equal(stealthOff, true, 'Double-tap wakes controls from blackout screen');
 

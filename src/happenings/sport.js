@@ -1,4 +1,10 @@
-// SPORT & PLAY - things people do in the street for no reason. REFERENCE MODULE: kickabout is the worked example of the contract.
+// SPORT & PLAY - things people do in the street for no reason.
+// Physical conservation contract (docs/scenario-props-manifest.json #61-#72):
+//   * every manufactured prop enters through a real depth-occluded house door (H.fetchFromDoor) or a real
+//     supply stand (H.fetchFromStand), is set down on the ground while it is used (H.stageProp), and is then
+//     picked back up (H.pickupProp) and carried home to that same origin (H.returnToOrigin);
+//   * the ONLY natural props here are snowballs scooped straight out of the ground snow (`origin: 'natural'`);
+//   * pure body play (leapfrog / racesToTheFire / tagChase / iceSlideLine) never spawns a prop at all.
 import * as THREE from 'three';
 
 export default function register(R) {
@@ -14,8 +20,9 @@ export default function register(R) {
     } };
   };
 
+  // 1. kickabout - first kid brings the real football out of a house door, kicks passes round a ring, carries it home
   R.scenario({
-    id: 'kickabout', cat: 'sport', maxDur: 170, cooldown: 420, watch: 1.3, dormant: 0.35,
+    id: 'kickabout', cat: 'sport', maxDur: 215, cooldown: 420, watch: 1.3, dormant: 0.35,
     weight: (c) => (c.night > 0.65 || c.precipI > 0.45 || c.stormy ? 0 : 1) * (c.mood === 'playful' ? 1.7 : 1) * (c.free >= 2 ? 1 : 0),
     *run(H, c) {
       const mid = H.streetPt({ z0: -22, z1: 6 });
@@ -23,7 +30,11 @@ export default function register(R) {
       const kids = H.actors(n, { kid: true, near: mid, fuzz: 12, min: 2 }) || H.actors(2, { near: mid, fuzz: 12 });
       if (!kids) return;
       const ring = kids.map((_, i) => { const a = (i / kids.length) * Math.PI * 2 + 0.6; return { x: mid.x + Math.cos(a) * 2.1, z: mid.z + Math.sin(a) * 2.1 }; });
-      const ball = H.prop(kit.ball(), { at: mid });
+
+      // The leather football is a real object: fetched from inside the nearest house door and put down at mid.
+      const ballCarry = yield H.fetchFromDoor(kids[0], () => kit.ball(), { house: H.nearestHouse(mid), hand: 'both' });
+      const ball = yield H.stageProp(kids[0], ballCarry, mid, { yaw: 0.4 });
+
       yield H.walkAll(kids.map((k, i) => [k, ring[i]]));
       for (const k of kids) H.face(k, mid);
       yield H.wait(0.6);
@@ -35,7 +46,8 @@ export default function register(R) {
         H.face(a, b); H.pose(a, 'kick'); yield H.wait(0.32);
         const target = miss ? { x: b.x + (Math.random() < 0.5 ? -1 : 1) * 2.6, z: b.z + (Math.random() - 0.5) * 3 } : { x: b.x, z: b.z + 0.25 };
         H.kick(a.x, a.z, 3);
-        yield flight(H, ball, { x: a.x + Math.sin(a.root.rotation.y) * 0.3, z: a.z + Math.cos(a.root.rotation.y) * 0.3 }, target, miss ? 1.3 : 0.95, miss ? 0.3 : 0.55);
+        // every pass starts exactly where the ball currently sits, so the ball never teleports between feet
+        yield flight(H, ball, { x: ball.position.x, z: ball.position.z }, target, miss ? 1.3 : 0.95, miss ? 0.3 : 0.55);
         H.pose(a, 'idle');
         if (miss) { yield H.walk(b, target, { run: true, tol: 0.5 }); H.pose(b, 'crouch'); yield H.wait(0.5); H.pose(b, 'idle'); }
         else { H.face(b, a); yield H.wait(0.45); }
@@ -43,10 +55,14 @@ export default function register(R) {
       }
       for (const k of kids) { H.pose(k, 'cheer'); } yield H.wait(1.8);
       for (const k of kids) H.pose(k, 'idle');
+      // The last kid to touch the ball scoops it up and carries it back inside the door it came from.
+      const last = kids[holder];
+      const picked = yield H.pickupProp(last, ball, { hand: 'both' });
+      yield H.returnToOrigin(last, picked);
     },
   });
 
-  // 2. snowballFight - two sides, throws, one gets hit and flops
+  // 2. snowballFight - two sides, throws, one gets hit and flops. Snowballs are scooped natural snow, never manufactured props.
   R.scenario({
     id: 'snowballFight', cat: 'sport', maxDur: 160, cooldown: 480, watch: 1.4, dormant: 0.25,
     weight: (c) => (c.night > 0.65 || c.precipI < 0.3 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 4 ? 1 : 0),
@@ -74,8 +90,9 @@ export default function register(R) {
           const thrower = Math.random() < 0.5 ? H.pick(team1) : H.pick(team2);
           const target = Math.random() < 0.5 ? H.pick(team2) : H.pick(team1);
           H.pose(thrower, 'toss'); H.face(thrower, target);
-          // a real snowball: leaves the thrower's hand, arcs across, bursts where it lands (a hit if it was on target)
-          const hit = thrower !== target && H.rnd() < 0.3, ball = H.prop(kit.snowball(), { at: { x: thrower.x, z: thrower.z } });
+          H.kick(thrower.x, thrower.z, 2, '#f6f9fc'); // scoops snow off the ground before the throw
+          // a real snowball scooped from the ground snow: leaves the hand, arcs across, bursts where it lands (a hit if on target)
+          const hit = thrower !== target && H.rnd() < 0.3, ball = H.prop(kit.snowball(), { at: { x: thrower.x, z: thrower.z }, origin: 'natural' });
           const from = { x: thrower.x, z: thrower.z }, to = { x: target.x + (hit ? 0 : (Math.random() - 0.5) * 2.4), z: target.z + (hit ? 0 : (Math.random() - 0.5) * 2) };
           const dur = 0.55 + Math.hypot(to.x - from.x, to.z - from.z) * 0.07;
           H.each((dt, ht) => {
@@ -99,9 +116,9 @@ export default function register(R) {
     },
   });
 
-  // 3. snowmanContest - two teams race to build, judge picks
+  // 3. snowmanContest - two teams pack snow, judge brings a real scoring ledger out of a door, inspects both, carries it back
   R.scenario({
-    id: 'snowmanContest', cat: 'sport', maxDur: 150, cooldown: 600, watch: 1.3, dormant: 0.3,
+    id: 'snowmanContest', cat: 'sport', maxDur: 195, cooldown: 600, watch: 1.3, dormant: 0.3,
     weight: (c) => (c.night > 0.65 || c.precipI < 0.35 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 5 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -20, z1: 10 });
@@ -117,11 +134,16 @@ export default function register(R) {
       yield H.walkAll([...team1.map((p) => [p, site1]), ...team2.map((p) => [p, site2])]);
       for (const p of team1) H.pose(p, 'crouch');
       for (const p of team2) H.pose(p, 'crouch');
-      yield H.wait(8 + Math.random() * 3);
+      // Teams pack snowmen while the judge walks to a real house door and brings out the scoring ledger.
+      const fetchWait = H.fetchFromDoor(judge[0], () => kit.tool.clipboard(), { house: H.nearestHouse(area), hand: 'A' });
+      yield [fetchWait, 6 + Math.random() * 2.5];
+      const clipCarry = fetchWait.value;
       for (const p of builders) H.pose(p, 'idle');
-      yield H.walk(judge[0], area);
-      H.face(judge[0], site1); yield H.wait(2.5);
-      H.face(judge[0], site2); yield H.wait(2.5);
+      yield H.walk(judge[0], area, { travelPose: 'carry' });
+      H.pose(judge[0], 'reach');
+      H.face(judge[0], site1); yield H.wait(2.2);
+      H.face(judge[0], site2); yield H.wait(2.2);
+      H.pose(judge[0], 'idle');
       const winner = H.rnd() < 0.5 ? team1 : team2;
       const loser = winner === team1 ? team2 : team1;
       for (const p of winner) H.pose(p, 'cheer');
@@ -130,33 +152,40 @@ export default function register(R) {
       yield H.wait(1.8);
       for (const p of builders) H.pose(p, 'idle');
       for (const p of judge) H.pose(p, 'idle');
+      // Ledger goes back inside the same door.
+      yield H.returnToOrigin(judge[0], clipCarry);
     },
   });
 
-  // 4. tugOfWar - 2v2 along a rope
+  // 4. tugOfWar - 2v2 along the real braided tug_rope, lifted off the supply stand and carried back to it
   R.scenario({
-    id: 'tugOfWar', cat: 'sport', maxDur: 140, cooldown: 500, watch: 1.3, dormant: 0.3,
+    id: 'tugOfWar', cat: 'sport', maxDur: 185, cooldown: 500, watch: 1.3, dormant: 0.3,
     weight: (c) => (c.night > 0.65 || c.stormy ? 0 : 1) * (c.free >= 4 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -18, z1: 10 });
       const pullers = H.actors(4, { near: area, fuzz: 10 });
       if (!pullers) return;
       const side1 = pullers.slice(0, 2), side2 = pullers.slice(2, 4);
-      const p1 = { x: area.x - 1.8, z: area.z }, p2 = { x: area.x + 1.8, z: area.z };
+      const p1 = { x: area.x - 1.7, z: area.z }, p2 = { x: area.x + 1.7, z: area.z };
+
+      // Real 3 m braided hempen tug_rope: lifted off the nearest supply stand, carried out, laid down at the line.
+      const ropeCarry = yield H.fetchFromStand(side1[0], () => kit.tugRope(), { hand: 'both' });
+      const rope = yield H.stageProp(side1[0], ropeCarry, area);
+      const ropeX = rope.position.x;
+
       yield H.walkAll([...side1.map((p) => [p, p1]), ...side2.map((p) => [p, p2])]);
       for (const p of side1) H.face(p, p2);
       for (const p of side2) H.face(p, p1);
+      for (const p of pullers) H.pose(p, 'hold2h');
       yield H.wait(0.8);
       let t = 0, power1 = 0, power2 = 0;
       const duration = 6 + Math.random() * 4;
-      const rope = H.prop(kit.plank(0.8), { at: area });
       yield H.until(() => {
         t += 0.05;
-        power1 += H.rnd(-0.15, 0.25);
-        power2 += H.rnd(-0.15, 0.25);
-        power1 = H.clamp(power1, -1, 1);
-        power2 = H.clamp(power2, -1, 1);
-        rope.position.x = area.x + (power1 - power2) * 0.5;
+        power1 = H.clamp(power1 + H.rnd(-0.15, 0.25), -1, 1);
+        power2 = H.clamp(power2 + H.rnd(-0.15, 0.25), -1, 1);
+        rope.position.x = ropeX + (power1 - power2) * 0.45;
+        rope.rotation.y = (power1 - power2) * 0.06;
         return t > duration;
       }, duration + 1);
       const winner = power1 > power2 ? side1 : side2;
@@ -165,31 +194,45 @@ export default function register(R) {
       for (const p of loser) { H.pose(p, 'stumble'); H.react(p, 'startle'); }
       yield H.wait(1.5);
       for (const p of pullers) H.pose(p, 'idle');
-      H.drop(rope);
+      // Coil it up, carry it back to the stand it came from.
+      const picked = yield H.pickupProp(side1[0], rope, { hand: 'both' });
+      yield H.returnToOrigin(side1[0], picked);
     },
   });
 
-  // 5. hopscotch - kids chalk then hop
+  // 5. hopscotch - kid brings the chalk box out of a door, chalks a court, hops the squares, carries chalk home
   R.scenario({
-    id: 'hopscotch', cat: 'sport', maxDur: 130, cooldown: 450, watch: 1.2, dormant: 0.4,
+    id: 'hopscotch', cat: 'sport', maxDur: 175, cooldown: 450, watch: 1.2, dormant: 0.4,
     weight: (c) => (c.night > 0.65 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -16, z1: 8 });
       const kids = H.actors(1, { kid: true, near: area, fuzz: 10 });
       if (!kids) return;
+      const kid = kids[0];
       const court = { x: area.x, z: area.z };
-      yield H.walk(kids[0], court);
-      H.pose(kids[0], 'crouch'); yield H.wait(2.5);
-      H.pose(kids[0], 'idle');
+
+      // Real wooden chalk_box from the nearest house door, set down beside the court.
+      const chalkCarry = yield H.fetchFromDoor(kid, () => kit.tool.chalkBox(), { house: H.nearestHouse(court), hand: 'A' });
+      const chalk = yield H.stageProp(kid, chalkCarry, { x: court.x + 0.6, z: court.z - 0.9 }, { y: geo.streetY + 0.03 });
+
+      yield H.walk(kid, court, { tol: 0.3 });
+      H.face(kid, { x: court.x, z: court.z + 1 });
+      H.pose(kid, 'crouch');
+      for (let i = 0; i < 4; i++) { H.kick(court.x + H.rnd(-0.4, 0.4), court.z + H.rnd(-0.6, 0.6), 1, '#eef3f8'); yield H.wait(0.6); }
+      H.pose(kid, 'idle');
+      yield H.wait(0.4);
       for (let i = 0; i < 7 + Math.floor(Math.random() * 3); i++) {
-        H.pose(kids[0], 'jump');
-        H.kick(court.x + H.rnd(-0.3, 0.3), court.z + H.rnd(-0.5, 0.5), 1);
+        H.pose(kid, 'jump');
+        H.kick(kid.x, kid.z, 1, '#eef3f8');
         yield H.wait(0.6);
-        H.pose(kids[0], 'idle');
+        H.pose(kid, 'idle');
         yield H.wait(0.3);
       }
-      H.pose(kids[0], 'wave'); yield H.wait(1.2);
-      H.pose(kids[0], 'idle'); yield H.wait(0.8);
+      H.pose(kid, 'wave'); yield H.wait(1.2);
+      H.pose(kid, 'idle'); yield H.wait(0.5);
+
+      const picked = yield H.pickupProp(kid, chalk, { hand: 'A' });
+      yield H.returnToOrigin(kid, picked);
     },
   });
 
@@ -259,7 +302,7 @@ export default function register(R) {
     },
   });
 
-  // 7. racesToTheFire - 3 villagers sprint to the plaza fire, winner cheers, loser slumps
+  // 7. racesToTheFire - 3 villagers sprint to the plaza fire, winner cheers, loser slumps. Pure bodies, no props.
   R.scenario({
     id: 'racesToTheFire', cat: 'sport', maxDur: 140, cooldown: 500, watch: 1.3, dormant: 0.25,
     weight: (c) => (c.night > 0.65 || c.stormy ? 0 : 1) * (c.free >= 3 ? 1 : 0),
@@ -283,35 +326,52 @@ export default function register(R) {
       }
       yield H.wait(1.8);
       for (const r of racers) H.pose(r, 'idle');
+      yield H.wait(0.6);
     },
   });
 
-  // 8. hoopRolling - kid rolls a barrel hoop down the street
+  // 8. hoopRolling - kid brings the real Blender iron-banded hoop out of a door and rolls it down the street, then carries it home
   R.scenario({
-    id: 'hoopRolling', cat: 'sport', maxDur: 120, cooldown: 420, watch: 1.1, dormant: 0.4,
+    id: 'hoopRolling', cat: 'sport', maxDur: 165, cooldown: 420, watch: 1.1, dormant: 0.4,
     weight: (c) => (c.night > 0.65 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H, c) {
       const start = H.streetPt({ z0: -18, z1: 2 });
       const kid = H.actors(1, { kid: true, near: start, fuzz: 10 });
       if (!kid) return;
-      const hoop = H.prop(kit.crate(), { at: start, y: geo.streetY });
-      hoop.scale.set(0.5, 0.5, 0.5);
-      yield H.walk(kid[0], { x: start.x, z: start.z + 10 }, { speed: 1.1 });
-      let t = 0;
-      yield H.until(() => {
-        t += 0.05;
-        hoop.position.z += 0.15;
-        hoop.rotation.x += 0.3;
-        return hoop.position.z > start.z + 10;
-      }, 20);
-      H.pose(kid[0], 'wave'); yield H.wait(1.2);
-      H.pose(kid[0], 'idle');
+      const ch = kid[0];
+
+      // Real rolling_hoop from the nearest house door, set upright on the street.
+      const hoopCarry = yield H.fetchFromDoor(ch, () => kit.rollingHoop(), { hand: 'A' });
+      const hoop = yield H.stageProp(ch, hoopCarry, start);
+
+      const laneX = hoop.position.x;
+      const z0 = hoop.position.z;
+      const endZ = z0 + 8.5;
+      const speed = 1.15, radius = 0.30;
+      yield H.walk(ch, { x: laneX + 0.62, z: z0 - 0.05 }, { tol: 0.3, speed: 1.0 });
+      H.face(ch, { x: laneX, z: endZ });
+      yield H.wait(0.3);
+
+      // The hoop rolls along +Z with its rim turning exactly to the distance travelled; the kid keeps pace beside it.
+      H.each((dt) => {
+        if (!hoop.parent) return true;
+        hoop.position.z += speed * dt;
+        hoop.rotation.x += (speed / radius) * dt;
+        hoop.position.x = laneX + Math.sin(hoop.position.z * 0.4) * 0.12;
+        return hoop.position.z >= endZ;
+      });
+      yield [H.walk(ch, { x: laneX + 0.62, z: endZ }, { speed }), H.until(() => hoop.position.z >= endZ - 0.02, 14)];
+
+      H.pose(ch, 'wave'); yield H.wait(1.2);
+      H.pose(ch, 'idle'); yield H.wait(0.3);
+      const picked = yield H.pickupProp(ch, hoop, { hand: 'A' });
+      yield H.returnToOrigin(ch, picked);
     },
   });
 
-  // 9. kiteFlying - kid + adult, kite on a line (wind permitting)
+  // 9. kiteFlying - kid brings the real diamond kite out of a door, launches it overhead on the breeze, reels it in, carries it home
   R.scenario({
-    id: 'kiteFlying', cat: 'sport', maxDur: 140, cooldown: 550, watch: 1.2, dormant: 0.2,
+    id: 'kiteFlying', cat: 'sport', maxDur: 185, cooldown: 550, watch: 1.2, dormant: 0.2,
     weight: (c) => (c.night > 0.65 || c.wind < 0.4 ? 0 : 1) * (c.free >= 2 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -20, z1: 8 });
@@ -321,25 +381,63 @@ export default function register(R) {
       if (!helper) return;
       const pt = area;
       yield H.walkAll([...flyer.map((f) => [f, pt]), ...helper.map((h) => [h, { x: pt.x + 1, z: pt.z }])]);
-      H.pose(flyer[0], 'point'); H.pose(helper[0], 'wave');
-      yield H.wait(0.5);
-      const kite = H.prop(kit.flag('#c8553d'), { at: { x: pt.x, z: pt.z - 3 } });
-      let ky = 0;
-      yield H.until(() => {
-        ky += H.rnd(-0.08, 0.15);
-        ky = H.clamp(ky, -1, 2);
-        kite.position.y = geo.streetY + 1 + ky;
-        kite.position.x += H.rnd(-0.1, 0.15);
-        kite.position.z -= 0.1;
-        kite.rotation.z += H.rnd(-0.2, 0.2);
-        return kite.position.z < pt.z - 10;
-      }, 15);
-      H.pose(flyer[0], 'wave'); H.pose(helper[0], 'cheer'); yield H.wait(1.3);
+
+      // Real diamond kite from the nearest house door, laid by the kid's feet ready to launch.
+      const kiteCarry = yield H.fetchFromDoor(flyer[0], () => kit.kite(), { house: H.nearestHouse(pt), hand: 'A' });
+      const kite = yield H.stageProp(flyer[0], kiteCarry, { x: pt.x + 0.5, z: pt.z + 0.6 }, { y: geo.streetY + 0.25, yaw: Math.PI });
+
+      H.pose(flyer[0], 'reach'); H.pose(helper[0], 'point');
+      yield H.wait(0.6);
+
+      // Launch: the kite stands up into the breeze and climbs on a taut line.
+      let kt = 0;
+      H.each((dt) => {
+        if (!kite.parent) return true;
+        kt += dt;
+        const climb = Math.min(1, kt / 2.4);
+        kite.position.set(
+          pt.x + 0.5 + Math.sin(kt * 0.8) * 0.8,
+          geo.streetY + 0.25 + climb * 3.2 + Math.sin(kt * 1.7) * 0.12,
+          pt.z + 0.6 - kt * 0.12,
+        );
+        kite.rotation.x = -(Math.PI / 2) * Math.min(1, climb * 1.25);
+        kite.rotation.y = Math.sin(kt * 0.6) * 0.3;
+        kite.rotation.z = Math.sin(kt * 1.5) * 0.12;
+        return kt >= 10;
+      });
+      yield H.until(() => kt >= 10, 13);
+
+      // Reel it back in hand over hand until it settles at the kid's feet.
+      const fromP = kite.position.clone();
+      const fromRotX = kite.rotation.x;
+      const reelDur = 3.4;
+      let rt = 0;
+      H.each((dt) => {
+        if (!kite.parent) return true;
+        rt += dt;
+        const u = Math.min(1, rt / reelDur), e = u * u * (3 - 2 * u);
+        kite.position.set(
+          H.lerp(fromP.x, pt.x + 0.45, e),
+          H.lerp(fromP.y, geo.streetY + 0.3, e),
+          H.lerp(fromP.z, pt.z + 0.55, e),
+        );
+        kite.rotation.x = H.lerp(fromRotX, 0, e);
+        kite.rotation.y = H.lerp(kite.rotation.y, 0, Math.min(1, dt * 2.4));
+        kite.rotation.z = H.lerp(kite.rotation.z, 0, Math.min(1, dt * 2.4));
+        return u >= 1;
+      });
+      yield H.until(() => rt >= reelDur, 5);
+
+      H.pose(flyer[0], 'idle'); H.pose(helper[0], 'cheer');
+      yield H.wait(1.1);
+      H.pose(helper[0], 'idle');
+      const picked = yield H.pickupProp(flyer[0], kite, { hand: 'A' });
+      yield H.returnToOrigin(flyer[0], picked);
       for (const p of [...flyer, ...helper]) H.pose(p, 'idle');
     },
   });
 
-  // 10. tagChase - kids tag each other, one frozen "it"
+  // 10. tagChase - kids tag each other, one frozen "it". Pure running, no props.
   R.scenario({
     id: 'tagChase', cat: 'sport', maxDur: 130, cooldown: 480, watch: 1.3, dormant: 0.3,
     weight: (c) => (c.night > 0.65 || c.stormy ? 0 : 1) * (c.free >= 3 ? 1 : 0),
@@ -372,9 +470,9 @@ export default function register(R) {
     },
   });
 
-  // 11. skippingRope - two turn, one jumps
+  // 11. skippingRope - kid fetches the real jump_rope out of a door, two turn, one jumps, rope goes back home
   R.scenario({
-    id: 'skippingRope', cat: 'sport', maxDur: 120, cooldown: 450, watch: 1.2, dormant: 0.35,
+    id: 'skippingRope', cat: 'sport', maxDur: 165, cooldown: 450, watch: 1.2, dormant: 0.35,
     weight: (c) => (c.night > 0.65 ? 0 : 1) * (c.free >= 3 ? 1 : 0),
     *run(H, c) {
       const area = H.streetPt({ z0: -16, z1: 8 });
@@ -382,6 +480,10 @@ export default function register(R) {
       if (!kids) return;
       const jumper = kids[0], turner1 = kids[1], turner2 = kids[2];
       const pt1 = { x: area.x - 1.2, z: area.z }, pt2 = { x: area.x + 1.2, z: area.z }, ptJ = { x: area.x, z: area.z };
+
+      // Real coiled hemp jump_rope out of the nearest house door.
+      const ropeCarry = yield H.fetchFromDoor(turner1, () => kit.tool.jumpRope(), { house: H.nearestHouse(area), hand: 'A' });
+
       yield H.walkAll([[jumper, ptJ], [turner1, pt1], [turner2, pt2]]);
       H.pose(turner1, 'swing'); H.pose(turner2, 'swing');
       yield H.wait(0.5);
@@ -397,12 +499,13 @@ export default function register(R) {
         H.pose(jumper, 'idle');
       }
       H.pose(turner1, 'idle'); H.pose(turner2, 'idle');
-      yield H.wait(1.2);
+      yield H.wait(0.6);
+      yield H.returnToOrigin(turner1, ropeCarry);
       for (const k of kids) H.pose(k, 'idle');
     },
   });
 
-  // 12. iceSlideLine - kids take a running slide along an icy patch, someone wipes out
+  // 12. iceSlideLine - kids take a running slide along an icy patch, someone wipes out. Pure bodies, no props.
   R.scenario({
     id: 'iceSlideLine', cat: 'sport', maxDur: 140, cooldown: 480, watch: 1.2, dormant: 0.3,
     weight: (c) => (c.night > 0.65 || c.precipI < 0.2 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 2 ? 1 : 0),

@@ -36,6 +36,11 @@ const res = await page.evaluate(() => {
   const bram = w.characters.find((c) => c.name === 'Bram');
 
   const iso = (keep) => {
+    // End and physically drain outstanding generator-owned errands before this fixture resets
+    // brains/visibility. Otherwise the fixture itself hides an active courier mid-return.
+    P.happenings.stop();
+    for (let i = 0; i < 12000 && P.happenings.runs.length; i++) w.update(0.05);
+    if (P.happenings.runs.length) throw new Error('fixture could not drain physical inventory');
     for (const c of w.characters) {
       c.brain.endTask?.(); c.brain.cancelMicro(); c.brain.react = null; c.brain.forceNext = null; c.brain.post = null; c.brain.revenge = null; c.holdItem(null); w.release(c);
       if (keep.includes(c)) { c.hidden = false; c.root.visible = true; c.brain.state = 'idle'; c.brain.hiddenKind = null; c.brain.timer = 1e9; c.brain.frozen = false; }
@@ -71,7 +76,9 @@ const res = await page.evaluate(() => {
       maxY = Math.max(maxY, ch.root.position.y);
       const st = ch.brain.state;
       if (tPerform == null && (st === 'perform' || st === 'hidden')) tPerform = +t.toFixed(1);
-      if (tPerform != null && st === 'idle' && !ch.brain.task) { tDone = +t.toFixed(1); break; }
+      // A generator-owned errand can be idle BETWEEN walking legs while still carrying its
+      // real load. Require ownership release, not a transient leg boundary, before judging it.
+      if (tPerform != null && st === 'idle' && !ch.brain.task && !ch.brain.scripted && !ch.brain.frozen) { tDone = +t.toFixed(1); break; }
     }
     if (ch.skatesOn && task.id !== 'skateOff') ch.setSkates(false);
     out.push({ task: task.id, began, tPerform, tDone, holding: !!ch.item, maxY: +maxY.toFixed(2) });

@@ -25,17 +25,19 @@ const r = await p.evaluate(async () => {
   const out = { theme: th.id };
   const sample = (id, secs, work) => {
     reset(); ch.brain.frozen = false; ch.brain.timer = 1e9; const ok = work.start(); const d = []; let finiteOk = true;
-    for (let t = 0; t < secs && (ch.brain.task || t < 1); t += 0.05) { up(0.05); const g = work.gap(); if (g) d.push(...g); finiteOk = finiteOk && finite(); }
+    for (let t = 0; t < secs && (ch.brain.task || ch.brain.scripted || t < 1); t += 0.05) { up(0.05); const g = work.gap(); if (g) d.push(...g); finiteOk = finiteOk && finite(); }
     out[id] = { started: ok !== false, task: ch.brain.task?.id || null, n: d.length, med: med(d) == null ? null : +med(d).toFixed(3), p90: d.length ? +[...d].sort((a, b) => a - b)[Math.floor(d.length * 0.9)].toFixed(3) : null, finite: finiteOk };
   };
 
   // 1) raising a wall (buildProject): hand-to-box distance
   const pr = P.projects; pr.state.work = 5; pr.state.today = 0; pr.state.day = -1; pr.refresh(false); const bd = pr.cur();
   ch.root.position.set(bd.site.x - 3.5, w.groundY(bd.site.x - 3.5, bd.site.z + 2), bd.site.z + 2);
-  sample('build', 40, {
+  // buildProject is now a real fetch/stage/work routine (toolbox from the stand, timber, then hammer or saw): the hands are measured only
+  // on the frames where the work IK is driving them (ch._toolPose is stamped with ch.t by hammerAt/sawAt), and the window covers the whole unit.
+  sample('build', 110, {
     start: () => ch.brain.begin(T('buildProject')),
     gap: () => {
-      if (ch.brain.state !== 'perform' || !ch.brain.st?.proj || ch.brain.st.t < 0.6 || ch.brain.st.done) return null;
+      if (!ch._toolPose || Math.abs(ch._toolPose.t - ch.t) > 0.06 || Math.hypot(ch.x - bd.site.x, ch.z - bd.site.z) > 6) return null;
       const o = bd.obs; const hs = [pos(ch.bones.handL), pos(ch.bones.handR)];
       return hs.map((h) => {
         if (o.x0 !== undefined) { const dx = Math.max(o.x0 - h.x, 0, h.x - o.x1), dz = Math.max(o.z0 - h.z, 0, h.z - o.z1); return Math.hypot(dx, dz, Math.max(0, h.y - 1.4)); }

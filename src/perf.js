@@ -10,16 +10,18 @@ export function detectPerfProfile({ search = typeof location !== 'undefined' ? l
   const tvFlag = params.get('tv') === '1' || params.get('tv') === 'true';
   const uaTV = TV_UA_RE.test(userAgent || '');
   const isSilk = /\bSilk\b/i.test(userAgent || '');
-  const isTV = tierParam === 'tv' || tierParam === 'low' || (tierParam !== 'high' && tierParam !== 'desktop' && (tvFlag || uaTV));
+  const lite = tierParam === 'low' || tierParam === 'tvlite';                      // explicit, documented lower-GPU fallback (the old 1280-wide look); never chosen silently
+  const isTV = tierParam === 'tv' || lite || (tierParam !== 'high' && tierParam !== 'desktop' && (tvFlag || uaTV));
 
   if (isTV) {
     return {
-      mode: 'tv',
+      mode: lite ? 'tvlite' : 'tv',
       isTV: true,
       isSilk,
       dprCap: 1.0,
-      postMaxDim: 1280,
-      postMsaa: 0,
+      postMaxDim: lite ? 1280 : 1920,                 // TV default: the scene is rendered natively at 1080p, matching the 1080 plates 1:1 (was 1280x720 upscaled 1.5x = soft, ghosted edges)
+      postMsaa: lite ? 0 : 2,                         // 2x MSAA resolves on-tile on mobile GPUs; clean villager silhouettes without a 4x bandwidth bill
+      postBloomPasses: 1,
       postTaps: 12,
       shadowSize: 1024,
       shadowEvery: 2,
@@ -35,6 +37,7 @@ export function detectPerfProfile({ search = typeof location !== 'undefined' ? l
     dprCap: 2,
     postMaxDim: 2880,
     postMsaa: 4,
+    postBloomPasses: 2,
     postTaps: 22,
     shadowSize: 2048,
     shadowEvery: 1,

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GOLD = path.join(here, 'golden', 'victorian'); fs.mkdirSync(GOLD, { recursive: true }); fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
-const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?sensors=0&live=0' + '&post=' + (process.env.POST ?? '2');
+const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?sensors=0&live=0' + '&post=' + (process.env.POST ?? '2') + (process.env.MW_EXTRA ? '&' + process.env.MW_EXTRA : '');
 const UPDATE = !!process.env.UPDATE;
 const SIZES = [[1280, 720], [1920, 1080], [1000, 800]], MODES = ['day', 'dusk', 'night'];
 const TW = 64;

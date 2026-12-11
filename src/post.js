@@ -71,6 +71,7 @@ export class MiniaturePost {
     this.maxDim = opts.maxDim ?? 2880;
     this.maxSamples = opts.maxSamples ?? 4;
     this.highTaps = opts.highTaps ?? 22;
+    this.bloomPasses = opts.bloomPasses ?? (this.maxSamples === 0 ? 1 : 2);
     this.onLevelChange = opts.onLevelChange || null;
     this.cfg = { focusPad: 0.02, falloff: 0.24, maxBlur: 5.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts };
     this.baseCfg = { ...this.cfg };
@@ -143,7 +144,7 @@ export class MiniaturePost {
       this.qBright.m.uniforms.tScene.value = this.scene.texture; this.qBright.m.uniforms.texel.value.set(1 / this.W, 1 / this.H);
       this.qBright.m.uniforms.threshold.value = c.threshold;
       r.setRenderTarget(this.b0); r.render(this.qBright.sc, this.cam);
-      const passes = this.maxSamples === 0 ? 1 : 2;                                  // TV tier: single H+V quarter-res blur saves 2 fullscreen passes with identical glow radius
+      const passes = this.bloomPasses;                                               // TV tier: single H+V quarter-res blur saves 2 fullscreen passes with identical glow radius
       for (let pass = 0; pass < passes; pass++) {
         this.qBlur.m.uniforms.tSrc.value = this.b0.texture; this.qBlur.m.uniforms.dir.value.set((passes === 1 ? 2.2 : 1.6) / this.b0.width, 0); r.setRenderTarget(this.b1); r.render(this.qBlur.sc, this.cam);
         this.qBlur.m.uniforms.tSrc.value = this.b1.texture; this.qBlur.m.uniforms.dir.value.set(0, (passes === 1 ? 2.2 : 1.6) / this.b0.height); r.setRenderTarget(this.b0); r.render(this.qBlur.sc, this.cam);

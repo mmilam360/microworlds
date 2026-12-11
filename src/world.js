@@ -79,6 +79,7 @@ export class World {
       maxDim: this.perf.postMaxDim,
       maxSamples: this.perf.postMsaa,
       highTaps: this.perf.postTaps,
+      bloomPasses: this.perf.postBloomPasses,
       onLevelChange: (lvl) => {
         if (this.perf.isTV) {
           this._shadowEvery = lvl >= 2 ? 2 : lvl === 1 ? 3 : 4;

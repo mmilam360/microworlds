@@ -31,5 +31,31 @@ try{
  });
  if(process.env.MW_EVIDENCE)fs.writeFileSync(process.env.MW_EVIDENCE,JSON.stringify(rows,null,2));
  const failed=rows.filter(r=>r.key==='push_broom'?(r.min<-.01||r.max>.11||r.gripGap>.03||r.offhandGap>.06):r.min<.03);
- console.log(JSON.stringify({checked:rows.length,failed}));assert.equal(rows.length,54);assert.deepEqual(failed,[],'broom must stay within6cm of cobbles with both hands attached; carried ladders must clear ground');console.log('TOOL_CONTACT_PASS');
+ console.log(JSON.stringify({checked:rows.length,failed}));assert.equal(rows.length,54);assert.deepEqual(failed,[],'broom must stay within6cm of cobbles with both hands attached; carried ladders must clear ground'); console.log('TOOL_CONTACT_PASS');
+ // ---- painted-surface contact: feet ride the ice slab; seated hips rest on the painted seat top, not inside it
+ const surface = await p.evaluate(() => {
+  const mw = window.__mw, w = mw.world, T = mw.THREE, th = w.theme;
+  const ice = th.spots.iceFish[0], bank = th.spots.pondEdge[0];
+  const lift = +(th.groundY(ice.x, ice.z) - th.groundY(0, 6)).toFixed(4);
+  const rimLift = +(th.groundY(bank.x, bank.z) - th.groundY(0, 6)).toFixed(4);
+  const c = w.characters[0];
+  const seats = [];
+  for (const kind of ['parkBench', 'skateBench', 'fireSeat']) {
+   for (const s of (th.spots[kind] || []).slice(0, 2)) {
+    c.brain.endTask?.(); c.brain.react = null; c.hidden = false; c.root.visible = true;
+    c.root.position.set(s.x, s.y, s.z); c.root.rotation.y = s.yaw; c.pose = 'sit';
+    c.brain.state = 'perform'; c.brain.wps = [s]; c.brain.wpi = 0; c.brain.timer = 1e9;
+    for (let i = 0; i < 40; i++) c.update(0.05);
+    c.root.updateMatrixWorld(true);
+    const hip = c.model.getObjectByName('hips');
+    seats.push({ kind, hips: +(hip ? hip.getWorldPosition(new T.Vector3()).y - s.y : -9).toFixed(3), y: +(hip ? hip.getWorldPosition(new T.Vector3()).y : -9).toFixed(3) });
+   }
+  }
+  return { lift, rimLift, seats };
+ });
+ console.log('surface', JSON.stringify(surface));
+ assert.equal(surface.lift, 0.075, 'pond ice slab must lift feet onto its top face (measured 7.5 cm)');
+ assert.ok(surface.rimLift < 0.01, 'ice lift must ease back to the snow at the rim, not pop');
+ assert.ok(surface.seats.every((r) => r.y >= 0.52 && Math.abs(r.hips) <= 0.04), 'seated hips must rest on the painted seat top (>=0.52 m), not 7 cm inside it: ' + JSON.stringify(surface.seats));
+ console.log('SURFACE_CONTACT_PASS');
 }finally{await b.close();}

@@ -24,7 +24,7 @@ let _outlineMat = null;
 function outlineMaterial() {
   if (_outlineMat) return _outlineMat;
   const m = new THREE.MeshBasicMaterial({ color: '#232b45', side: THREE.BackSide, fog: true });      // OPAQUE: a blended hull let the background show through every silhouette (the see-through edge on a big screen)
-  m.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(normal) * 0.065;'); };
+  m.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(normal) * 0.032;'); };
   return (_outlineMat = m);
 }
 
@@ -38,8 +38,8 @@ function sharedHiddenResources() {
   return { mat: _hiddenMat, hitGeo: _hitGeo, ringGeo: _ringGeo };
 }
 
-const OUT_SOFT = new THREE.Color('#9aa4bd');
-const OUT_DAY = new THREE.Color('#232b45'), OUT_NIGHT = new THREE.Color('#aebfee');
+const OUT_SOFT = new THREE.Color('#4c5872');
+const OUT_DAY = new THREE.Color('#1b2236'), OUT_NIGHT = new THREE.Color('#2b3550');
 export const KAYKIT_MODELS = ['Barbarian', 'Knight', 'Mage', 'Rogue', 'Rogue_Hooded'];
 
 // which hero plays which villager (tint keeps them readable as different people)
@@ -613,7 +613,7 @@ export class KayKitCharacter extends Character {
     if (this._hasLast && dt > 0) { const inst = Math.hypot(p.x - this._lastX, p.z - this._lastZ) / dt; this.vel += (Math.min(inst, 6) - this.vel) * Math.min(1, dt * 8); }
     this._lastX = p.x; this._lastZ = p.z; this._hasLast = true;
 
-    if (_outlineMat && this.brain?.w) { const n = this.brain.w.env.night, th = this.brain.w.theme; if (th.outlineColor) _outlineMat.color.set(th.outlineColor); else _outlineMat.color.lerpColors(OUT_DAY, OUT_NIGHT, Math.min(1, Math.max(0, (n - 0.25) / 0.5))); const a = Math.min(1, (0.88 - 0.2 * n) * (th.outlineMul ?? 1)); _outlineMat.color.lerp(OUT_SOFT, (1 - a) * 0.5); }   // the old translucency is baked into the colour instead, so the look stays but the edge is solid
+    if (_outlineMat && this.brain?.w) { const n = this.brain.w.env.night, th = this.brain.w.theme; if (th.outlineColor) _outlineMat.color.set(th.outlineColor); else _outlineMat.color.lerpColors(OUT_DAY, OUT_NIGHT, Math.min(1, Math.max(0, (n - 0.25) / 0.5))); const a = Math.min(1, (0.88 - 0.2 * n) * (th.outlineMul ?? 1)); _outlineMat.color.lerp(OUT_SOFT, (1 - a) * 0.30); }   // the old translucency is baked into the colour instead, so the look stays but the edge is solid
     if (this.shadowBlob && this.brain?.w?.theme.blobMul) this.shadowBlob.material.opacity = Math.min(1, 0.6 * this.brain.w.theme.blobMul);
     const reacting = this.brain?.state === 'react';
     const lastWp = this.brain?.wps?.length ? this.brain.wps[this.brain.wps.length - 1] : null;

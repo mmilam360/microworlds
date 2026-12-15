@@ -1139,7 +1139,7 @@ export function buildVictorian(world) {
 
   return {
     id: 'victorian', name: 'Victorian town', group, obstacles, spots, doors, doorFor, gates, walkways, arriveTask, pois, tasks,
-    growthSource: { layout, plateMat, doorList },
+    growthSource: { layout, plateMat },
     onDayRoll, flushSave, coldByDefault: true,
     micros: [...commonMicros(),
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },

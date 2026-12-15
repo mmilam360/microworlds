@@ -21,9 +21,10 @@ const dragSled = () => {
 
 export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, parcels, sleds = [] }) {
   const inside = (d) => d.x > bounds.minX + 0.6 && d.x < bounds.maxX - 0.6 && d.z > bounds.minZ + 0.6 && d.z < bounds.maxZ - 0.6;
+  const built = d => world.theme?.props?.growth?.isBuilt(d.house) ?? true;
   const usable = doors.map((d, i) => ({ d, i })).filter((q) => inside(q.d));
   const pickDoor = (ch, w, { far = 0.5 } = {}) => {
-    const pool = doors.filter((d) => d !== ownDoor && w.free({ x: d.x, z: d.z }));
+    const pool = doors.filter((d) => d !== ownDoor && built(d) && w.free({ x: d.x, z: d.z }));
     if (!pool.length) return null;
     const scored = pool.map((d) => ({ d, s: 1 + far * Math.hypot(d.x - ch.root.position.x, d.z - ch.root.position.z) / 12 })); let r = Math.random() * scored.reduce((a, b) => a + b.s, 0);
     for (const q of scored) { r -= q.s; if (r <= 0) return q.d; } return scored[0].d;
@@ -87,7 +88,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
     weight: (c) => (c.ch === postmanOf() && weekday() && !roundDone() && hourOf() >= 9 && hourOf() < 13 && adultFree(c) && c.ch.brain.lastTask !== 'woodRun' ? 2.6 : 0),
     waypoints(c, w, ch, br) {
       if (!br.post || br.post.i >= br.post.list.length) {
-        const pool = usable.filter((q) => q.d !== ownDoor);
+        const pool = usable.filter((q) => q.d !== ownDoor && built(q.d));
         if (!pool.length) return null;
         const want = Math.min(pool.length, 3 + Math.floor(Math.random() * 3));
         const left = pool.slice(), list = []; let at = { x: ch.x, z: ch.z };
@@ -108,7 +109,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         let ok = false;
         H.onEnd(() => { if (!ok) br.post = null; });
         // The sack comes out of a real door that is not on today's round; it stays the SAME sack for all deliveries.
-        const origin = usable.find((q) => !list.some((l) => l.i === q.i)) || usable[0];
+        const origin = usable.find((q) => built(q.d) && !list.some((l) => l.i === q.i)) || usable.find(q => built(q.d));
         const house = origin && H.geo.houses.find((h) => h.door && Math.hypot(h.door.x - origin.d.x, h.door.z - origin.d.z) < 0.1);
         if (!house) throw new Error('no real door for the postal sack');
         const sack = yield H.fetchFromDoor(ch, () => {

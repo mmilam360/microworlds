@@ -4,14 +4,14 @@ import { makeProp } from './props.js';
 
 // Construction is earned at the plot, not inferred from the calendar on reload.
 export function makeTownGrowth(world, theme) {
-  const { layout, plateMat, doorList } = theme.growthSource;
+  const { layout, plateMat } = theme.growthSource;
   const ids = layout.doors.map(d => d.house);
   const dir = world.director;
   const state = dir.state.growth = createGrowthState(dir.state.growth, ids, layout.home);
   dir.dirty = true;
   const allObstacles = theme.obstacles.slice();
   const allPois = theme.pois.slice();
-  const allDestinations = doorList.slice();
+  // Door indexes are persisted parcel addresses. Filter when selecting a destination, never renumber them.
   const allHouses = theme.props.happenings.geo.houses.slice();
   const originalDoorFor = theme.doorFor;
   const sites = ids.map(id => {
@@ -36,7 +36,6 @@ export function makeTownGrowth(world, theme) {
   const replace = (array, values) => array.splice(0, array.length, ...values);
   function refresh() {
     replace(theme.obstacles, allObstacles.filter(o => !ids.includes(o.name) || state.work[o.name] > 0));
-    replace(doorList, allDestinations.filter(d => isBuilt(d.house)));
     replace(theme.props.happenings.geo.houses, allHouses.filter(d => isBuilt(d.house)));
     replace(theme.pois, allPois.filter(p => !sites.some(s => !isBuilt(s.id) && Math.hypot(p.x - s.door.porch.x, p.z - s.door.porch.z) < 2)));
     world._nav = null;

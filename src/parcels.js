@@ -36,7 +36,7 @@ export function makeParcels({ world, group, doors, save, load }) {
   const put = (i, t, adopt = null) => {
     if (!(i >= 0 && i < doors.length) || live.has(i)) return false;                            // one parcel a doorstep
     if (adopt) group.attach(adopt); // SAME carried parcel, at the SAME resting transform
-    live.set(i, { mesh: adopt || meshAt(i), t, due: world.t + (Date.now() - t > 60000 ? rnd(30, 120) : rnd(150, 360)) });
+    live.set(i, { mesh: adopt || meshAt(i), t, due: world.t + (Date.now() - t > 60000 ? rnd(30, 120) : rnd(150, 270)) });
     return true;
   };
 

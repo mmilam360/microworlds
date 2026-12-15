@@ -57,12 +57,13 @@ export async function preloadVictorian(base = './assets/victorian/', { prefer108
     }
     return loadTex(`${name}.jpg`, true);
   };
-  const [day, dusk, night, depth, layout] = await Promise.all([
+  const [day, dusk, night, depth, layout, startDay, startDusk, startNight, startDepth] = await Promise.all([
     loadPlate('day'), loadPlate('dusk'), loadPlate('night'),
     loadTex('depth.png', false),
     fetch(base + 'layout.json').then((r) => r.json()),
+    loadPlate('start-day'), loadPlate('start-dusk'), loadPlate('start-night'), loadTex('start-depth.png', false),
   ]);
-  ASSETS = { day, dusk, night, depth, layout };
+  ASSETS = { day, dusk, night, depth, layout, startDay, startDusk, startNight, startDepth };
   return ASSETS;
 }
 
@@ -81,6 +82,7 @@ uniform float uWet, uPuddle, uRainI, uRainHaze, uTime, uNight, uDusk;
 uniform vec3 uHazeCol, uSkyReflCol;
 uniform vec4 uBolt;
 uniform vec3 uPlateLights[${PLATE_LIGHT_MAX}];
+uniform sampler2D tStartDay, tStartDusk, tStartNight, tStartDepth;
 uniform int uGrowthCount;
 uniform vec4 uGrowthRects[64];
 
@@ -117,21 +119,19 @@ void main() {
   float wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
   float wz = 56.0 - z;
   vec2 wxz = vec2(wx, wz);
-  // The fixed plate contains the finished town. Replace unfinished house pixels
-  // with ground depth so the live timber frames and builders can occupy the plot.
+  // Use the matching half-built Blender render for both color and occlusion.
   for (int i = 0; i < 64; i++) {
     if (i >= uGrowthCount) break;
     vec4 r = uGrowthRects[i];
-    if (wy > 0.22 && wx >= r.x && wx <= r.y && wz >= r.z && wz <= r.w) {
-      float groundZ = (0.08 - 17.0) / (pNdc.y / 3.7531987 - 0.2027273);
-      if (groundZ > 0.0) {
-        z = groundZ; wx = (pNdc.x / 2.1109867) * z; wy = 0.08; wz = 56.0 - z; wxz = vec2(wx, wz);
-        c = vec3(0.73, 0.79, 0.86) * uW.x + vec3(0.43, 0.46, 0.62) * uW.y + vec3(0.09, 0.13, 0.28) * uW.z;
-      }
+    if (wx >= r.x && wx <= r.y && wz >= r.z && wz <= r.w) {
+      d = texture2D(tStartDepth, vUv);
+      z = uNear + (d.r + d.g / 255.0) * (uFar - uNear) + uBias;
+      wx = pNdc.x / 2.1109867 * z; wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
+      wz = 56.0 - z; wxz = vec2(wx, wz); skyMask = smoothstep(192.0, 214.0, z);
+      c = texture2D(tStartDay, vUv).rgb * uW.x + texture2D(tStartDusk, vUv).rgb * uW.y + texture2D(tStartNight, vUv).rgb * uW.z;
       break;
     }
   }
-
   float groundMask = smoothstep(0.58, 0.24, wy) * (1.0 - step(175.0, z));
   float cobbleSlab = 0.0;
   if (uWet > 0.002 && groundMask > 0.01) {
@@ -404,6 +404,8 @@ export function buildVictorian(world) {
   const plateMat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true, transparent: false, fog: false,
     uniforms: { tDay: { value: day }, tDusk: { value: dusk }, tNight: { value: night }, tDepth: { value: depth }, uW: { value: new THREE.Vector3(0, 1, 0) }, uScale: { value: new THREE.Vector2(1, 1) },
+      tStartDay: { value: ASSETS.startDay }, tStartDusk: { value: ASSETS.startDusk },
+      tStartNight: { value: ASSETS.startNight }, tStartDepth: { value: ASSETS.startDepth },
       uGrowthCount: { value: 0 }, uGrowthRects: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) },
       uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
       uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },

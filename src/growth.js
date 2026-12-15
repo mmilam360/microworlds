@@ -32,7 +32,7 @@ export function makeTownGrowth(world, theme) {
     return { id, obstacle, door, group, foundation, frame, beams };
   });
   const isBuilt = id => !ids.includes(id) || state.work[id] === 4;
-  let active = null, since = 0;
+  let active = null;
   const replace = (array, values) => array.splice(0, array.length, ...values);
   function refresh() {
     replace(theme.obstacles, allObstacles.filter(o => !ids.includes(o.name) || state.work[o.name] > 0));
@@ -54,37 +54,49 @@ export function makeTownGrowth(world, theme) {
   theme.doorFor = ref => { const d = originalDoorFor(ref); return isBuilt(d?.house) ? d : null; };
   refresh();
   const current = () => sites.find(s => state.work[s.id] < 4) || null;
-  function update(dt) {
-    state.elapsed += dt; since += dt;
-    if (since < 15) return;
-    since = 0; dir.dirty = true;
-    if (active) return;
-    const site = current(); if (!site) return;
-    const completed = sites.filter(s => state.work[s.id] === 4).length - Math.ceil(ids.length / 2);
-    if (state.elapsed < completed * 1800) return;
-    const ch = world.characters.find(c => !c.kid && !c.hidden && !c.brain.scripted && !c.brain.cmd && !c.skatesOn && !c.brain.task?.hide);
-    if (!ch || !world.free(site.door.porch)) return;
-    const stage = state.work[site.id];
-    active = { house: site.id, stage, villager: ch.name, phase: 'fetch' };
-    const run = theme.props.happenings.routine(ch, 'buildTown', function* (H) {
-      H.onEnd(() => { active = null; });
-      const load = yield H.fetchFromStand(ch, () => makeProp('toolbox', { carry: true }), { stand: H.supplyStand(site.door.porch), hand: 'both' });
-      if (!(yield H.walk(ch, site.door.porch, { tol: 0.15 }))) throw new Error('town builder could not reach plot');
-      active.phase = 'work'; H.face(ch, site.door.interior);
-      H.pose(ch, 'hammer');
-      yield H.wait(18);
-      // Wait until the new foundation is clear; never grow solid walls around a passer-by.
-      let clear = false;
-      for (let i = 0; i < 30; i++) {
-        clear = !world.bodies.some(c => !c.hidden && c.x > site.obstacle.x0 - 0.4 && c.x < site.obstacle.x1 + 0.4 && c.z > site.obstacle.z0 - 0.4 && c.z < site.obstacle.z1 + 0.4);
-        if (clear) break;
-        yield H.wait(1);
-      }
-      if (clear && state.work[site.id] === stage) { state.work[site.id]++; state.completedJobs++; refresh(); dir.save(); }
-      active.phase = 'return';
-      yield H.returnToOrigin(ch, load);
-    }, { maxDur: 600 });
-    if (!run) active = null;
+  function update(dt) { state.elapsed += dt; }
+  function due() {
+    if (active || state.elapsed < 120) return false;
+    const completed = Math.floor(state.completedJobs / 4);
+    return state.elapsed >= completed * 1800 && !!current();
   }
+  theme.tasks.push({
+    id: 'buildTown', errand: true, outdoor: true, micro: false, dur: [7, 10], pose: 'hammer',
+    weight: c => due() && c.daylight > 0.45 && !c.ch.skatesOn && !c.ch.kid ? 5.5 : 0,
+    waypoints(c, w, ch, br) {
+      if (!due()) return null;
+      const site = current();
+      if (!w.free(site.door.porch)) return null;
+      br.st.site = site;
+      active = { house: site.id, stage: state.work[site.id], villager: ch.name, phase: 'travel' };
+      return [{ ...site.door.porch, tol: 0.15 }];
+    },
+    enter(ch, w, br) {
+      const site = br.st.site, stage = active.stage;
+      active.phase = 'fetch'; br.st.handoff = true;
+      const run = theme.props.happenings.routine(ch, 'buildTown', function* (H) {
+        H.onEnd(() => { active = null; });
+        const load = yield H.fetchFromStand(ch, () => makeProp('hammer'), { stand: H.supplyStand(site.door.porch), hand: 'A' });
+        if (!(yield H.walk(ch, site.door.porch, { tol: 0.15 }))) throw new Error('town builder could not reach plot');
+        active.phase = 'work'; H.face(ch, site.door.interior);
+        H.pose(ch, 'hammer');
+        yield H.wait(18);
+        // Wait until the new foundation is clear; never grow solid walls around a passer-by.
+        let clear = false;
+        for (let i = 0; i < 30; i++) {
+          clear = !world.bodies.some(c => !c.hidden && c.x > site.obstacle.x0 - 0.4 && c.x < site.obstacle.x1 + 0.4 && c.z > site.obstacle.z0 - 0.4 && c.z < site.obstacle.z1 + 0.4);
+          if (clear) break;
+          yield H.wait(1);
+        }
+        if (clear && state.work[site.id] === stage) { state.work[site.id]++; state.completedJobs++; refresh(); dir.save(); }
+        active.phase = 'return';
+        yield H.returnToOrigin(ch, load);
+      }, { maxDur: 600 });
+      if (!run) { br.st.handoff = false; br.endTask('invalid'); active = null; }
+    },
+    exit(ch, w, br) {
+      if (!br.st.handoff && active?.villager === ch.name) active = null;
+    },
+  });
   return { state, sites, isBuilt, update, refresh, get active() { return active; }, snapshot: () => ({ release: state.release, total: ids.length, built: sites.filter(s => isBuilt(s.id)).length, elapsed: state.elapsed, jobs: state.completedJobs, active, stages: { ...state.work } }) };
 }

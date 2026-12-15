@@ -1,10 +1,10 @@
 // Forced-scenario fixture only. Ordinary errands keep their real lifecycle and inventory.
-export const routineTaskIds = ['buildProject', 'repairHouse', 'marketRun', 'postRound', 'woodRun'];
+export const routineTaskIds = ['buildTown', 'buildProject', 'repairHouse', 'marketRun', 'postRound', 'woodRun'];
 
 // Pass as page.evaluate(quietScenarios). Do not close over Node/module state.
 export function quietScenarios({ seconds = 1200 } = {}) {
   const w = window.__mw.world, H = window.__mw.happenings;
-  const ids = ['buildProject', 'repairHouse', 'marketRun', 'postRound', 'woodRun'];
+  const ids = ['buildTown', 'buildProject', 'repairHouse', 'marketRun', 'postRound', 'woodRun'];
   H.setMode('off');
   const pending = () => w.characters.filter((c) => ids.includes(c.brain.task?.id));
   const runs = new Set(H.runs), oldHistory = new Set(H.history);

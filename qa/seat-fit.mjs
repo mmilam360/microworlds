@@ -37,11 +37,18 @@ try {
   }
   return { rows };
  });
- const failed = result.rows.filter(r => r.back < -.12 || Math.abs(r.hipY) > .08 || r.hipZ < -.04 || r.hipZ > .38 || r.footY > r.seatY);
+ const failed = result.rows.filter(r => !Number.isFinite(r.back) || !Number.isFinite(r.hipY) || !Number.isFinite(r.hipZ) || !Number.isFinite(r.footY) || r.back < -.12 || Math.abs(r.hipY) > .06 || r.hipZ < -.04 || r.hipZ > .38 || r.footY > r.seatY);
+ const counts = {};
+ for (const r of result.rows) { const k = r.kind + ':' + r.index; counts[k] = (counts[k] || new Set()).add(r.name); }
+ const badCounts = Object.entries(counts).filter(([, s]) => s.size !== 18).map(([k, s]) => ({ spot: k, distinct: s.size }));
+ const neg = result.rows.filter(r => Number.isFinite(r.back) && r.back - .25 < -.12);
+ const negKinds = new Set(neg.map(r => r.kind));
  fs.mkdirSync('qa/out', { recursive: true });
  fs.writeFileSync('qa/out/seat-fit.json', JSON.stringify(result, null, 2));
- console.log(JSON.stringify({ checked: result.rows.length, worstBack: Math.min(...result.rows.map(r => r.back)), failed: failed.slice(0, 12), totalFailed: failed.length }));
+ console.log(JSON.stringify({ checked: result.rows.length, worstBack: Math.min(...result.rows.map(r => r.back)), failed: failed.slice(0, 12), totalFailed: failed.length, badCounts, negDetected: neg.length, negKinds: [...negKinds] }));
  assert.ok(result.rows.length >= 200, 'all seats and all 18 villagers must be sampled');
+ assert.deepEqual(badCounts, [], 'exactly 18 distinct villagers per spot in each kind');
  assert.deepEqual(failed, [], 'seated backs clear the backrest while hips stay on the seat and feet below it');
+ assert.ok(neg.length > 0 && ['fireSeat', 'parkBench', 'skateBench'].every(k => negKinds.has(k)), 'negative control detects translated rows per kind');
  console.log('SEAT_FIT_PASS');
 } finally { await b.close(); }

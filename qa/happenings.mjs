@@ -44,7 +44,7 @@ console.log('scenarios:', ids.length, ids.join(','));
 // one scenario, start to finish, inside the page (fast: no rendering)
 const runOne = (id) => p.evaluate((id) => {
   const mw = window.__mw, w = mw.world, H = mw.happenings;
-  const ordinaryWeights = w.theme.tasks.filter((t) => ['buildProject','repairHouse','marketRun','postRound','woodRun'].includes(t.id)).map((t) => [t,t.weight]);
+  const ordinaryWeights = w.theme.tasks.filter((t) => ['buildTown', 'buildProject','repairHouse','marketRun','postRound','woodRun'].includes(t.id)).map((t) => [t,t.weight]);
   for (const [task] of ordinaryWeights) task.weight = () => 0; // forced scenarios are isolated; the unattended soak below tests ordinary concurrency
   H.setMode('off'); // finish pre-existing work normally; zero weights cannot cancel a traveling task's future enter()
   w.setTimeMode('day');

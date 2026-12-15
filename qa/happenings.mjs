@@ -6,6 +6,7 @@
 //   node qa/happenings.mjs                (needs the local server on :5173)
 //   IDS=kickabout,windstorm node qa/happenings.mjs      SHARD=1/3 node qa/happenings.mjs      SOAK=0 to skip the soak
 import assert from 'node:assert/strict';
+import { quietScenarios } from './quiet-scenarios.mjs';
 const { chromium } = await import(process.env.PW || '/home/mm/ontonite-ops-audit/node_modules/playwright/index.mjs');
 const URL = (process.env.MW_URL || 'http://127.0.0.1:5173/') + '?theme=victorian&sensors=0&live=0&post=0';
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
@@ -14,6 +15,23 @@ const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console',
 const boot = async () => {
   await p.goto(URL, { waitUntil: 'load' });
   await p.waitForFunction(() => window.__mw?.world?.characters?.length >= 12 && window.__mw?.happenings, null, { timeout: 120000 });
+  await p.evaluate((source) => { window.__quietScenarios = (0, eval)('(' + source + ')'); }, quietScenarios.toString());
+  // Proof hooks (qa/happenings-ambient.mjs, qa/happenings-negative.mjs). Off in a normal run.
+  if (process.env.PRE_AMBIENT) await p.evaluate(() => {
+    // a REAL ordinary traveller in flight when the scenario is forced: Vera is on her way to the far gate for firewood
+    window.__preAmbient = () => {
+      const w = window.__mw.world, actor = w.characters.find((c) => c.name === 'Vera'), task = w.theme.tasks.find((t) => t.id === 'woodRun'), gate = w.theme.gates.find((g) => g.id === 'far');
+      actor.brain.endTask(); actor.hidden = false; actor.root.visible = true;
+      actor.root.position.set(gate.approach.x, w.groundY(gate.approach.x, gate.approach.z), gate.approach.z); actor.brain.begin(task);
+      return actor.brain.task?.id;
+    };
+  });
+  if (process.env.NEGATIVE) await p.evaluate(() => {
+    // scenarios that break the rules ON PURPOSE: the battery must flag both, or its checks are decoration
+    const H = window.__mw.happenings, base = { cat: 'qa', maxDur: 30, cooldown: 0, watch: 1, dormant: 1, major: false, weight: () => 0 };
+    H.scenarios.set('qaLeakMesh', { id: 'qaLeakMesh', ...base, *run(HH) { const a = HH.actors(1); if (!a) return; HH.root.add(new HH.THREE.Mesh(new HH.THREE.BoxGeometry(0.3, 0.3, 0.3), new HH.THREE.MeshBasicMaterial())); yield 2; } });
+    H.scenarios.set('qaThrow', { id: 'qaThrow', ...base, *run(HH) { const a = HH.actors(1); if (!a) return; yield 1; throw new Error('qa intentional failure'); } });
+  });
   await p.evaluate(() => { const w = window.__mw.world; w.setTimeMode('day'); w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); for (let i = 0; i < 400; i++) w.update(0.05); });
 };
 await boot();
@@ -28,13 +46,14 @@ const runOne = (id) => p.evaluate((id) => {
   const mw = window.__mw, w = mw.world, H = mw.happenings;
   const ordinaryWeights = w.theme.tasks.filter((t) => ['buildProject','repairHouse','marketRun','postRound','woodRun'].includes(t.id)).map((t) => [t,t.weight]);
   for (const [task] of ordinaryWeights) task.weight = () => 0; // forced scenarios are isolated; the unattended soak below tests ordinary concurrency
-  H.setMode('off'); H.stop();
-  for (let i = 0; i < 12000 && H.runs.length; i++) w.update(0.05);
-  if (H.runs.length) throw new Error('fixture could not drain inventory before scenario');
+  H.setMode('off'); // finish pre-existing work normally; zero weights cannot cancel a traveling task's future enter()
   w.setTimeMode('day');
   w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.15, wind: 0.12 }); for (let i = 0; i < 100; i++) w.update(0.05);
   for (const c of w.characters) if (c.hidden) c.brain.exitHome();
   for (let i = 0; i < 120; i++) w.update(0.05);                                              // let everybody settle into ordinary tasks
+  const ambient = window.__preAmbient ? window.__preAmbient() : null;
+  const drained = window.__quietScenarios(); // wait for both ordinary travelers AND their later daily:* runs, audit conservation
+  if (ambient && !drained.completed.some((h) => h.id === 'daily:woodRun')) return { id, started: false, why: 'PRE_AMBIENT: the injected woodRun errand never ran, so this proof would be vacuous' };
   const before = { children: H.ledger.damage.length + H.ledger.upgrades.filter((u) => u.state === 'built').length, load: H.ledger.load() };
   const rootN = () => w.theme.group.children.find((g) => g.name === 'happenings').children.length;
   const baseRoot = rootN();
@@ -42,10 +61,12 @@ const runOne = (id) => p.evaluate((id) => {
   const def = H.scenarios.get(id), t0 = w.t;
   const r = H.force(id);
   if (!r) return { id, started: false, why: 'force returned null (threw during start)', errors: [...H.errors] };
+  const targetRun = H.runs.find((x) => x.id === r.id);
   const seen = new Set(); let nan = false, nanWho = null, maxSim = (def.maxDur || 180) + 30, steps = 0, thrown = null;
   try {
     while (H.runs.some((x) => x.def.id === id) && (w.t - t0) < maxSim) {
       w.update(0.05); steps++;
+      if (H.runs.some((x) => x !== targetRun)) throw new Error('fixture contaminated: ' + H.runs.filter((x) => x !== targetRun).map((x) => x.def.id).join(','));
       if (steps % 20 === 0) for (const r2 of H.runs) for (const a of r2.actors) seen.add(a.name);
       if (steps % 10 === 0) for (const c of w.characters) { const q = c.root.position; if (!Number.isFinite(q.x + q.y + q.z) && !nan) { nan = true; nanWho = c.name + ' pose=' + c.pose + ' state=' + c.brain.state + ' task=' + (c.brain.task?.id || '-') + ' run=' + H.runs.map((x) => x.def.id).join('+'); } }
     }

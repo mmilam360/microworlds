@@ -25,7 +25,7 @@ import { compileActivity, PROPS } from './activities.js';
 import { rbox, cyl, ball, rnd, pick, clamp, glowSprite, glowTexture } from './shapes.js';
 import { CAST } from './characters.js';
 import { makeTrampleMap, makeTrampleOverlay, makeTrampleSaver } from './snowmemory.js';
-import { ritualMul, activeRitual, RITUALS } from './rituals.js';
+import { ritualMul, activeRitual, reservedAgainst, RITUALS } from './rituals.js';
 import { makeArcState, tickArcs, arcOf, soupPhase, canBringSoup, noteBowl, noteMeeting, lanternHung, ARCS } from './arcs.js';
 
 export const STREET_Y = 0.05;
@@ -81,6 +81,8 @@ uniform float uWet, uPuddle, uRainI, uRainHaze, uTime, uNight, uDusk;
 uniform vec3 uHazeCol, uSkyReflCol;
 uniform vec4 uBolt;
 uniform vec3 uPlateLights[${PLATE_LIGHT_MAX}];
+uniform int uGrowthCount;
+uniform vec4 uGrowthRects[64];
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -115,6 +117,20 @@ void main() {
   float wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
   float wz = 56.0 - z;
   vec2 wxz = vec2(wx, wz);
+  // The fixed plate contains the finished town. Replace unfinished house pixels
+  // with ground depth so the live timber frames and builders can occupy the plot.
+  for (int i = 0; i < 64; i++) {
+    if (i >= uGrowthCount) break;
+    vec4 r = uGrowthRects[i];
+    if (wy > 0.22 && wx >= r.x && wx <= r.y && wz >= r.z && wz <= r.w) {
+      float groundZ = (0.08 - 17.0) / (pNdc.y / 3.7531987 - 0.2027273);
+      if (groundZ > 0.0) {
+        z = groundZ; wx = (pNdc.x / 2.1109867) * z; wy = 0.08; wz = 56.0 - z; wxz = vec2(wx, wz);
+        c = vec3(0.73, 0.79, 0.86) * uW.x + vec3(0.43, 0.46, 0.62) * uW.y + vec3(0.09, 0.13, 0.28) * uW.z;
+      }
+      break;
+    }
+  }
 
   float groundMask = smoothstep(0.58, 0.24, wy) * (1.0 - step(175.0, z));
   float cobbleSlab = 0.0;
@@ -388,6 +404,7 @@ export function buildVictorian(world) {
   const plateMat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true, transparent: false, fog: false,
     uniforms: { tDay: { value: day }, tDusk: { value: dusk }, tNight: { value: night }, tDepth: { value: depth }, uW: { value: new THREE.Vector3(0, 1, 0) }, uScale: { value: new THREE.Vector2(1, 1) },
+      uGrowthCount: { value: 0 }, uGrowthRects: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) },
       uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
       uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },
       uHazeCol: { value: new THREE.Vector3(0.55, 0.60, 0.68) }, uSkyReflCol: { value: new THREE.Vector3(0.45, 0.52, 0.62) },
@@ -765,7 +782,11 @@ export function buildVictorian(world) {
       if (r.boost < 60 || !Array.isArray(r.who) || r.who.length !== 1 || appt[r.id] === dKey) continue;
       const c = world.characters.find((q) => q.name === r.who[0]); if (!c) continue;
       if (activeRitual(c.name, c.kid, hNow)?.id !== r.id) continue;
-      if (c.brain.task?.id === r.task) { appt[r.id] = dKey; dir.dirty = true; continue; }
+      if (c.brain.task?.id === r.task) {
+        // Reaching the feeder is not feeding. A cancelled approach must leave today's appointment open.
+        if (r.id !== 'birds' || c.brain.st?.seeded) { appt[r.id] = dKey; dir.dirty = true; }
+        continue;
+      }
       if (!c.hidden && c.brain.state === 'idle' && !c.brain.frozen && !c.brain.forceNext) { c.brain.forceNext = r.task; c.brain.timer = Math.min(c.brain.timer, 0.3); }
     }
   });
@@ -970,7 +991,7 @@ export function buildVictorian(world) {
     if (t.id === 'wander') tasks[i] = { ...t, weight: () => 0.3 };
     if (t.id === 'chat') { const w0 = t.weight; tasks[i] = { ...t, weight: (c, ...r) => w0(c, ...r) * 2.6 }; }
   }
-  for (const t of tasks) { if (typeof t.weight !== 'function') continue; const w0 = t.weight; t.weight = function (c, ...rest) { const base = w0.call(t, c, ...rest); return base > 0 ? base * ritualMul(c.ch.name, c.ch.kid, t.id, rightNow()) : base; }; }
+  for (const t of tasks) { if (typeof t.weight !== 'function') continue; const w0 = t.weight; t.weight = function (c, ...rest) { const base = w0.call(t, c, ...rest); if (base <= 0) return base; const now = rightNow(); return reservedAgainst(c.ch.name, c.ch.kid, t.id, now) ? 0 : base * ritualMul(c.ch.name, c.ch.kid, t.id, now); }; }
 
   const _w3 = [0, 0, 0];
   const fillWeights = (d) => {
@@ -1116,6 +1137,7 @@ export function buildVictorian(world) {
 
   return {
     id: 'victorian', name: 'Victorian town', group, obstacles, spots, doors, doorFor, gates, walkways, arriveTask, pois, tasks,
+    growthSource: { layout, plateMat, doorList },
     onDayRoll, flushSave, coldByDefault: true,
     micros: [...commonMicros(),
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },

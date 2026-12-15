@@ -47,6 +47,14 @@ export function detectPerfProfile({ search = typeof location !== 'undefined' ? l
   };
 }
 
+/** Silk often reports a 720p CSS surface even on a full-HD display. The scene and the
+ * default framebuffer should share a single budget, including after a fullscreen resize.
+ * Don't apply desktop DPR a second time or allocate a 4K backing store just to downsample. */
+export function renderPixelRatio(profile, width, height, dpr = 1) {
+  if (profile.mode !== 'tv') return Math.min(dpr || 1, profile.dprCap);
+  return Math.min(2, profile.postMaxDim / Math.max(1, width, height));
+}
+
 /** Tracks real smoothed frame time for telemetry and adaptive stepping without touching simulation ticks. */
 export class FrameBudget {
   constructor() {

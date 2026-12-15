@@ -121,7 +121,7 @@ export default function register(R) {
     id: 'snowmanContest', cat: 'sport', maxDur: 195, cooldown: 600, watch: 1.3, dormant: 0.3,
     weight: (c) => (c.night > 0.65 || c.precipI < 0.35 ? 0 : 1) * (c.snowy || c.rainy ? 1 : 0) * (c.free >= 5 ? 1 : 0),
     *run(H, c) {
-      const area = H.streetPt({ z0: -20, z1: 10 });
+      const area = { x: 0, z: 3.4 }; // open stretch of street, in front of the square
       const wantKids = Math.random() < 0.5, nBuilders = Math.round(H.rnd(5, 6));
       const builders = H.actors(nBuilders, { kid: wantKids, near: area, fuzz: 12, min: 4 })
         || H.actors(nBuilders, { near: area, fuzz: 12, min: 4, prefer: wantKids ? (p) => p.kid : undefined });
@@ -131,12 +131,32 @@ export default function register(R) {
       const half = Math.floor(builders.length / 2);
       const site1 = { x: area.x - 2.0, z: area.z }, site2 = { x: area.x + 2.0, z: area.z };
       const team1 = builders.slice(0, half), team2 = builders.slice(half);
-      yield H.walkAll([...team1.map((p) => [p, site1]), ...team2.map((p) => [p, site2])]);
-      for (const p of team1) H.pose(p, 'crouch');
-      for (const p of team2) H.pose(p, 'crouch');
-      // Teams pack snowmen while the judge walks to a real house door and brings out the scoring ledger.
+      const slots = (team, site) => team.map((p, i) => {
+        const angle = (i - (team.length - 1) / 2) * (team.length === 2 ? 1.8 : 1.35);
+        return [p, { x: site.x + Math.sin(angle) * 1.22, z: site.z - Math.cos(angle) * 1.22 }, { tol: .22 }];
+      });
+      yield H.walkAll([...slots(team1, site1), ...slots(team2, site2)]);
+      // Only packed snow: each layer grows under the builders' hands, not a completed prop popping in.
+      const figures = [site1, site2].map((site, idx) => {
+        for (const p of idx ? team2 : team1) { H.face(p, site); H.pose(p, 'crouch'); }
+        const snow = new THREE.Group(); snow.name = 'packedSnow';
+        for (const [radius, height] of [[.55,.43],[.41,1.14],[.30,1.69]]) {
+          const layer = kit.snowball(); layer.position.y = height; layer.scale.setScalar(.001);
+          layer.userData.radius = radius; snow.add(layer);
+        }
+        snow.rotation.z = idx ? .06 : -.06;
+        return H.prop(snow, {at:site, origin:'natural'});
+      });
+      const pack = H.each((dt,t) => {
+        for (const figure of figures) figure.children.forEach((layer,i) => {
+          const progress = Math.min(1,Math.max(.001,t/2-i));
+          layer.scale.setScalar(layer.userData.radius * progress / .11);
+        });
+        if (t >= 3) for (const p of builders) H.pose(p,'reach');
+        return t >= 6;
+      });
       const fetchWait = H.fetchFromDoor(judge[0], () => kit.tool.clipboard(), { house: H.nearestHouse(area), hand: 'A' });
-      yield [fetchWait, 6 + Math.random() * 2.5];
+      yield [fetchWait, pack];
       const clipCarry = fetchWait.value;
       for (const p of builders) H.pose(p, 'idle');
       yield H.walk(judge[0], area, { travelPose: 'carry' });
@@ -154,6 +174,15 @@ export default function register(R) {
       for (const p of judge) H.pose(p, 'idle');
       // Ledger goes back inside the same door.
       yield H.returnToOrigin(judge[0], clipCarry);
+      for (const p of builders) H.pose(p, 'crouch');
+      // Pack the mounds back into the street before the teams disperse.
+      yield H.each((dt,t) => {
+        const k = Math.max(.001, 1 - t/2.5);
+        for (const f of figures) f.scale.set(1 + .3*(1-k), k, 1 + .3*(1-k));
+        return t >= 2.5;
+      });
+      for (const f of figures) H.drop(f);
+      for (const p of builders) H.pose(p, 'idle');
     },
   });
 

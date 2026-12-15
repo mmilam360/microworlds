@@ -3,10 +3,12 @@
 // twenty to eight, the village gathers round the fire on Sunday at six, the children take the sleds out on Friday afternoon.
 // Pure data + one function (unit-tested in tests/rituals.test.js); the world just multiplies task weights by what this says.
 
-/** at: [hour, minute] local time; days: weekday numbers (0 = Sunday) or null for every day; window: minutes the ritual stays open;
+/** reserve: true = nobody else may start the ritual's task while it is open. The bird feeder is one spot; when somebody else was already
+ *  scattering seed at twenty to eight the old woman's appointment simply had nowhere to happen and she missed it (about one morning in twelve).
+ *  at: [hour, minute] local time; days: weekday numbers (0 = Sunday) or null for every day; window: minutes the ritual stays open;
  *  who: names | 'all' | 'kids' | 'adults'; boost: weight multiplier for the ritual's task while it is open (everything else is damped) */
 export const RITUALS = [
-  { id: 'birds',      who: ['Nana'],                      task: 'bird-feeding', at: [7, 40],  days: null,        window: 22, boost: 60 },
+  { id: 'birds',      who: ['Nana'],                      task: 'bird-feeding', at: [7, 40],  days: null,        window: 22, boost: 60, reserve: true },
   { id: 'bell',       who: ['Otto'],                      task: 'readClock',    at: [12, 0],  days: null,        window: 14, boost: 60 },
   { id: 'market',     who: ['Vera', 'Fenn', 'Elsie'],     task: 'browse',       at: [9, 0],   days: [1, 2, 3, 4, 5, 6], window: 120, boost: 7 },
   { id: 'tea',        who: ['Kai', 'Mara'],               task: 'parkSit',      at: [15, 0],  days: null,        window: 40, boost: 14 },
@@ -36,4 +38,15 @@ export function activeRitual(name, kid, date, rituals = RITUALS) {
 export function ritualMul(name, kid, taskId, date, rituals = RITUALS) {
   const r = activeRitual(name, kid, date, rituals); if (!r) return 1;
   return taskId === r.task || (r.alias && r.alias.includes(taskId)) ? r.boost : 0.3;
+}
+
+/** True when this person must NOT start `taskId` right now because it is reserved for somebody else's open appointment. */
+export function reservedAgainst(name, kid, taskId, date, rituals = RITUALS) {
+  const m = date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60, dow = date.getDay();
+  for (const r of rituals) {
+    if (!r.reserve || r.task !== taskId || (r.days && !r.days.includes(dow)) || mine(r, name, kid)) continue;
+    const names = Array.isArray(r.who) ? r.who : [];
+    for (const n of names) { const on = onsetMinute(r, n, date); if (m >= on - 1 && m < on + r.window) return true; }   // a minute early: whoever is already out there when she steps up is finished by then
+  }
+  return false;
 }

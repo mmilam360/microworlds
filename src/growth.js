@@ -1,0 +1,90 @@
+import * as THREE from 'three';
+import { createGrowthState } from './growth-state.js';
+import { makeProp } from './props.js';
+
+// Construction is earned at the plot, not inferred from the calendar on reload.
+export function makeTownGrowth(world, theme) {
+  const { layout, plateMat, doorList } = theme.growthSource;
+  const ids = layout.doors.map(d => d.house);
+  const dir = world.director;
+  const state = dir.state.growth = createGrowthState(dir.state.growth, ids, layout.home);
+  dir.dirty = true;
+  const allObstacles = theme.obstacles.slice();
+  const allPois = theme.pois.slice();
+  const allDestinations = doorList.slice();
+  const allHouses = theme.props.happenings.geo.houses.slice();
+  const originalDoorFor = theme.doorFor;
+  const sites = ids.map(id => {
+    const obstacle = allObstacles.find(o => o.name === id);
+    const door = theme.doors.find(d => d.house === id);
+    const group = new THREE.Group(); group.name = `construction:${id}`; theme.group.add(group);
+    const x = (obstacle.x0 + obstacle.x1) / 2, z = (obstacle.z0 + obstacle.z1) / 2;
+    const w = obstacle.x1 - obstacle.x0, d = obstacle.z1 - obstacle.z0;
+    group.position.set(x, world.groundY(x, z), z);
+    const add = (width, height, depth, px, py, pz, color) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), new THREE.MeshStandardMaterial({ color, roughness: 1 }));
+      mesh.position.set(px, py, pz); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return mesh;
+    };
+    const foundation = add(w, 0.2, d, 0, 0.1, 0, '#b4a28d');
+    const frame = [];
+    for (const px of [-w / 2, w / 2]) for (const pz of [-d / 2, d / 2]) frame.push(add(0.16, 2.7, 0.16, px, 1.5, pz, '#bd8854'));
+    const beams = [add(w + 0.2, 0.18, 0.18, 0, 2.8, -d / 2, '#bd8854'), add(w + 0.2, 0.18, 0.18, 0, 2.8, d / 2, '#bd8854')];
+    return { id, obstacle, door, group, foundation, frame, beams };
+  });
+  const isBuilt = id => !ids.includes(id) || state.work[id] === 4;
+  let active = null, since = 0;
+  const replace = (array, values) => array.splice(0, array.length, ...values);
+  function refresh() {
+    replace(theme.obstacles, allObstacles.filter(o => !ids.includes(o.name) || state.work[o.name] > 0));
+    replace(doorList, allDestinations.filter(d => isBuilt(d.house)));
+    replace(theme.props.happenings.geo.houses, allHouses.filter(d => isBuilt(d.house)));
+    replace(theme.pois, allPois.filter(p => !sites.some(s => !isBuilt(s.id) && Math.hypot(p.x - s.door.porch.x, p.z - s.door.porch.z) < 2)));
+    world._nav = null;
+    const missing = sites.filter(s => !isBuilt(s.id));
+    plateMat.uniforms.uGrowthCount.value = missing.length;
+    missing.forEach((s, i) => plateMat.uniforms.uGrowthRects.value[i].set(s.obstacle.x0 - 0.65, s.obstacle.x1 + 0.65, s.obstacle.z0 - 0.65, s.obstacle.z1 + 0.65));
+    for (const s of sites) {
+      const stage = state.work[s.id];
+      s.group.visible = stage > 0 && stage < 4;
+      s.frame.forEach(m => { m.visible = stage >= 2; });
+      s.beams.forEach(m => { m.visible = stage >= 3; });
+    }
+    dir.dirty = true;
+  }
+  theme.doorFor = ref => { const d = originalDoorFor(ref); return isBuilt(d?.house) ? d : null; };
+  refresh();
+  const current = () => sites.find(s => state.work[s.id] < 4) || null;
+  function update(dt) {
+    state.elapsed += dt; since += dt;
+    if (since < 15) return;
+    since = 0; dir.dirty = true;
+    if (active) return;
+    const site = current(); if (!site) return;
+    const completed = sites.filter(s => state.work[s.id] === 4).length - Math.ceil(ids.length / 2);
+    if (state.elapsed < completed * 1800) return;
+    const ch = world.characters.find(c => !c.kid && !c.hidden && !c.brain.scripted && !c.brain.cmd && !c.skatesOn && !c.brain.task?.hide);
+    if (!ch || !world.free(site.door.porch)) return;
+    const stage = state.work[site.id];
+    active = { house: site.id, stage, villager: ch.name, phase: 'fetch' };
+    const run = theme.props.happenings.routine(ch, 'buildTown', function* (H) {
+      H.onEnd(() => { active = null; });
+      const load = yield H.fetchFromStand(ch, () => makeProp('toolbox', { carry: true }), { stand: H.supplyStand(site.door.porch), hand: 'both' });
+      if (!(yield H.walk(ch, site.door.porch, { tol: 0.15 }))) throw new Error('town builder could not reach plot');
+      active.phase = 'work'; H.face(ch, site.door.interior);
+      H.pose(ch, 'hammer');
+      yield H.wait(18);
+      // Wait until the new foundation is clear; never grow solid walls around a passer-by.
+      let clear = false;
+      for (let i = 0; i < 30; i++) {
+        clear = !world.bodies.some(c => !c.hidden && c.x > site.obstacle.x0 - 0.4 && c.x < site.obstacle.x1 + 0.4 && c.z > site.obstacle.z0 - 0.4 && c.z < site.obstacle.z1 + 0.4);
+        if (clear) break;
+        yield H.wait(1);
+      }
+      if (clear && state.work[site.id] === stage) { state.work[site.id]++; state.completedJobs++; refresh(); dir.save(); }
+      active.phase = 'return';
+      yield H.returnToOrigin(ch, load);
+    }, { maxDur: 600 });
+    if (!run) active = null;
+  }
+  return { state, sites, isBuilt, update, refresh, get active() { return active; }, snapshot: () => ({ release: state.release, total: ids.length, built: sites.filter(s => isBuilt(s.id)).length, elapsed: state.elapsed, jobs: state.completedJobs, active, stages: { ...state.work } }) };
+}

@@ -34,3 +34,14 @@ test('rituals together fill a small part of the day (the surprise layer still do
   for (let m = 0; m < 24 * 60; m += 5) for (const [n, k] of people) if (activeRitual(n, k, at(2026, 11, 4, 0, 0).getTime() + 0 && new Date(2026, 11, 4, Math.floor(m / 60), m % 60))) minutes += 5;
   const share = minutes / (people.length * 24 * 60); assert.ok(share < 0.2, `ritual share of the day ${(share * 100).toFixed(1)}%`);
 });
+
+test('while the old woman has her appointment at the bird feeder nobody else may take the feeder (it is one spot: she would have nowhere to go)', async () => {
+  const { reservedAgainst } = await import('../src/rituals.js');
+  const d = at(2026, 11, 7, 7, 52);
+  for (const [n, kid] of [['Kai', false], ['Pip', true], ['Otto', false], ['Tilly', true]]) assert.equal(reservedAgainst(n, kid, 'bird-feeding', d), true, `${n} must stand aside`);
+  assert.equal(reservedAgainst('Nana', false, 'bird-feeding', d), false, 'and she herself is not held back');
+  assert.equal(reservedAgainst('Kai', false, 'bird-feeding', at(2026, 11, 7, 11, 0)), false, 'outside her window the feeder is anybody\'s');
+  assert.equal(reservedAgainst('Kai', false, 'bird-feeding', at(2026, 11, 7, 7, 20)), false, 'long before it, too');
+  assert.equal(reservedAgainst('Kai', false, 'cocoa', d), false, 'only the reserved task is reserved');
+  assert.equal(reservedAgainst('Kai', false, 'readClock', at(2026, 11, 7, 12, 3)), false, 'other rituals reserve nothing');
+});

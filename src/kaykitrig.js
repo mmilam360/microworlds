@@ -632,7 +632,9 @@ export class KayKitCharacter extends Character {
     const onRaisedSeat = (target === 'Sit_Chair_Idle' || target === 'Sit_Chair_Down' || target === 'Sit_Chair_StandUp') && (seatedOnBench || p.y > groundY + 0.15);
     const rigK = 1 - Math.exp(-10 * Math.max(0.01, dt));
     this.j.rig.position.y += ((onRaisedSeat ? -0.21 : 0) - this.j.rig.position.y) * rigK;
-    this.j.rig.position.z += ((onRaisedSeat ? 0.17 : 0) - this.j.rig.position.z) * rigK;
+    // The chair clip's hips sit behind its origin. Keep the back/cape in front of
+    // the painted backrest; rig-local +Z follows the seat at every bench yaw.
+    this.j.rig.position.z += ((onRaisedSeat ? 0.37 : 0) - this.j.rig.position.z) * rigK;
     const head = this.bones.head;
     for (let i = this._appliedN - 1; i >= 0; i--) { const a = this._applied[i]; a.b.rotateOnAxis(a.v, -a.ang); }
     this._appliedN = 0;

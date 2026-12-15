@@ -45,7 +45,7 @@ export class Brain {
    *  Behind me I see nobody (they steer around me): the walker who is ahead has the right of way over the one catching up. */
   _peers(range, fx, fz, tx, tz) {
     const w = this.w, me = this.ch, p = me.root.position, out = [];
-    for (const c of w.characters) {
+    for (const c of w.bodies) {
       if (c === me || c.hidden || c.dragged) continue;
       const q = c.root.position, rx = q.x - p.x, rz = q.z - p.z, d = Math.hypot(rx, rz);
       if (d > range || d < 1e-3) continue;
@@ -53,6 +53,18 @@ export class Brain {
       if ((rx * fx + rz * fz) / d < -0.25 && d > 1.2) continue;
       const v = c.brain.vel;
       out.push({ c, x: q.x, z: q.z, vx: v.x, vz: v.z, r: c.brain.radius(), moving: Math.hypot(v.x, v.z) > 0.3, pri: c.brain.pri(), d });
+    }
+    return out;
+  }
+
+  /** Standing scenario props (a crate, a ladder, a toolbox, a parked cart) as immovable peers for planAvoid, so a walker steers round them EARLY the way they do
+   *  round a person. Only the explicitly assigned crew may enter its space; a nearby goal is not permission to walk through it. */
+  _keepPeers(range) {
+    const w = this.w, me = this.ch, p = me.root.position, out = [];
+    for (const k of w.keepouts) {
+      if (k.crew?.has(me)) continue;
+      const d = Math.hypot(k.x - p.x, k.z - p.z); if (d > range) continue;
+      out.push({ c: null, x: k.x, z: k.z, vx: 0, vz: 0, r: k.r, moving: false, pri: 1e6, d });
     }
     return out;
   }
@@ -99,6 +111,21 @@ export class Brain {
   }
 
   // ---- decisions ----------------------------------------------------------------------
+  /** Everything this person could start right now with the weight each is rolled against: [[task, weight], ...]. choose() rolls on exactly these numbers. */
+  taskPool(c = this.ctx()) {
+    const w = this.w, pool = [];
+    for (const t of w.theme.tasks) {
+      let wt = t.weight(c, w);
+      if (wt <= 0) continue;
+      if (w.director && !t.sleep && !t.hide) wt *= w.director.weightFactor(this.ch, t);
+      if (w.stage) wt *= w.stage.factor(this.ch, t);
+      if (t.id === this.lastTask) wt *= 0.25;
+      if (t.spot && !w.hasFree(t.spot)) continue;
+      pool.push([t, wt]);
+    }
+    return pool;
+  }
+
   choose() {
     const w = this.w, c = this.ctx(), pool = [];
     const shed = w.theme.props?.setpieces?.state, shedUrgent = !!shed && !shed.standing && w.t - (shed.downAt ?? w.t) > 90;   // a long-fallen shed outranks settling a snowball score
@@ -112,15 +139,7 @@ export class Brain {
     }
     if (this.revenge && this.revenge.until <= w.t) this.revenge = null;
     if (this.forceNext) { const t = w.theme.tasks.find((x) => x.id === this.forceNext); this.forceNext = null; if (t && (!t.spot || w.hasFree(t.spot)) && t.weight(c, w) > -1) return t; }
-    for (const t of w.theme.tasks) {
-      let wt = t.weight(c, w);
-      if (wt <= 0) continue;
-      if (w.director && !t.sleep && !t.hide) wt *= w.director.weightFactor(this.ch, t);
-      if (w.stage) wt *= w.stage.factor(this.ch, t);
-      if (t.id === this.lastTask) wt *= 0.25;
-      if (t.spot && !w.hasFree(t.spot)) continue;
-      pool.push([t, wt]);
-    }
+    for (const e of this.taskPool(c)) pool.push(e);
     if (!pool.length) return null;
     let r = Math.random() * pool.reduce((s, p) => s + p[1], 0);
     for (const [t, wt] of pool) { r -= wt; if (r <= 0) return t; }
@@ -243,9 +262,10 @@ export class Brain {
     if (t?.exit) t.exit(ch, this.w, this);
     const wasRaised = !ch.__hapRide && ch.root.position.y > this.w.groundY(ch.root.position.x, ch.root.position.z) + 0.035;
     // A hap task is only one walking leg. The outer generator still owns the SAME carried object
-    // when a blocked leg aborts and retries. Its fetch/stage/return lifecycle, not path failure,
+    // through blocked-leg retries AND temporary ordinary arrive legs used by separate().
+    // Its fetch/stage/return lifecycle, not movement-task completion,
     // decides when to detach it. releaseActor clears this ownership before final task cleanup.
-    const conservedCarry = this.scripted && t?.hap && ch.item && ch.__hapHeld?.mesh === ch.item;
+    const conservedCarry = this.scripted && ch.item && ch.__hapHeld?.mesh === ch.item;
     if (!conservedCarry) ch.holdItem(null);
     ch.moving = false; ch.pose = conservedCarry ? 'carry' : wasRaised ? 'chairUp' : 'idle'; ch.lookAtYaw(null);
     ch.speed = ch.pace();
@@ -450,7 +470,7 @@ export class Brain {
     const holder = this._doorLockHolder(d);
     if (holder) return { who: holder, active: true };
     const myD = Math.hypot(ch.root.position.x - d.threshold.x, ch.root.position.z - d.threshold.z);
-    for (const c of w.characters) {
+    for (const c of w.bodies) {
       if (c === ch || c.hidden || c.dragged) continue;
       const dt = Math.hypot(c.root.position.x - d.threshold.x, c.root.position.z - d.threshold.z);
       if (dt < 0.85 && dt < myD + 0.15) {
@@ -471,7 +491,7 @@ export class Brain {
         && Math.hypot(holder.root.position.x - d.threshold.x, holder.root.position.z - d.threshold.z) > 1.25;
       if (!aheadOut) return { who: holder, active: true };
     }
-    for (const c of w.characters) {
+    for (const c of w.bodies) {
       if (c === ch || c.hidden || c.dragged) continue;
       if (Math.hypot(c.root.position.x - d.threshold.x, c.root.position.z - d.threshold.z) < 0.95) {
         const active = c.brain?.state === 'doorEnter' || c.brain?.state === 'doorExit';
@@ -487,7 +507,7 @@ export class Brain {
     const cands = [
       [0.85, 0], [0.95, 0.8], [0.95, -0.8], [1.35, 0.55], [1.35, -0.55], [1.6, 0], [1.4, 1.2], [1.4, -1.2], [0.4, 0], [0, 0],
     ];
-    const clear = (q, r) => w.free(q) && !w.characters.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - q.x, c.root.position.z - q.z) < r);
+    const clear = (q, r) => w.free(q) && !w.bodies.some((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - q.x, c.root.position.z - q.z) < r);
     for (const r of [0.85, 0.55]) {
       for (const [fn, ft] of cands) {
         const q = { x: d.porch.x + nx * fn + tx * ft, z: d.porch.z + nz * fn + tz * ft };
@@ -815,13 +835,15 @@ export class Brain {
     let gdx = tx0, gdz = tz0;
     if (!isDoorLeg) {
       const peers = this._peers(7, tx0, tz0, tx, tz), gy0 = Math.atan2(tx0, tz0);
-      if (peers.length) {
-        const res = planAvoid({ x: p.x, z: p.z, speed: ch.speed * speedMul, r: myR, pri: this.pri(), prevOff: this._avoidOff }, gy0, peers);
+      const kp = w.keepouts.length ? this._keepPeers(7) : null;
+      if (peers.length || kp?.length) {
+        const res = planAvoid({ x: p.x, z: p.z, speed: ch.speed * speedMul, r: myR, pri: this.pri(), prevOff: this._avoidOff }, gy0, kp?.length ? peers.concat(kp) : peers);
+        const who = res.conflict ? (kp?.length ? peers.concat(kp) : peers)[res.conflict.i] : null;
         this._avoidOff += clamp(res.off - this._avoidOff, -1.6 * dt, 1.6 * dt);
-        yieldF = res.speedF; this.lastAvoid = { n: peers.length, off: +res.off.toFixed(2), sf: res.speedF, tc: res.conflict ? +res.conflict.tc.toFixed(1) : null, dmin: res.conflict ? +res.conflict.dmin.toFixed(2) : null, sp: +(this.sp || 0).toFixed(2), who: res.conflict ? peers[res.conflict.i].c.name : null };
+        yieldF = res.speedF; this.lastAvoid = { n: peers.length, off: +res.off.toFixed(2), sf: res.speedF, tc: res.conflict ? +res.conflict.tc.toFixed(1) : null, dmin: res.conflict ? +res.conflict.dmin.toFixed(2) : null, sp: +(this.sp || 0).toFixed(2), who: who?.c?.name ?? (who ? 'prop' : null) };
         this._waitT = yieldF < 0.5 ? (this._waitT || 0) + dt : 0;
         if (this._waitT > 3) yieldF = Math.max(yieldF, 0.55);                // nobody waits for ever in a crowded gap: creep on, the hard floor keeps bodies apart
-        const hy = ch.root.rotation.y, gi = pickGaze({ x: p.x, z: p.z, vx: this.vel.x, vz: this.vel.z }, Math.sin(hy), Math.cos(hy), peers, 5);
+        const hy = ch.root.rotation.y, gi = peers.length ? pickGaze({ x: p.x, z: p.z, vx: this.vel.x, vz: this.vel.z }, Math.sin(hy), Math.cos(hy), peers, 5) : -1;
         this._gazeAt(gi >= 0 ? peers[gi].c : null, dt);
       } else { this._avoidOff *= Math.max(0, 1 - 2.5 * dt); this._waitT = 0; this._gazeAt(null, dt); }
       if (Math.abs(this._avoidOff) > 1e-3) { const ga = gy0 + this._avoidOff; gdx = Math.sin(ga); gdz = Math.cos(ga); }
@@ -846,9 +868,14 @@ export class Brain {
     p.x += Math.sin(hd) * step; p.z += Math.cos(hd) * step;
     // hard floor: two bodies never overlap, whatever happened above (a push, a spawn, a crowded spot)
     if (!isDoorLeg && !isEscape) {
-      for (const c of w.characters) {
+      for (const c of w.bodies) {
         if (c === ch || c.hidden || c.dragged) continue;
         const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * 0.82;
+        if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
+      }
+      for (const k of w.keepouts) {
+        if (k.crew?.has(ch)) continue;
+        const ox = p.x - k.x, oz = p.z - k.z, d = Math.hypot(ox, oz), min = k.r + myR * 0.6;
         if (d < min && d > 1e-4) { p.x += (ox / d) * (min - d) * 0.6; p.z += (oz / d) * (min - d) * 0.6; }
       }
       const rx0 = p.x, rz0 = p.z;
@@ -889,7 +916,7 @@ export class Brain {
     const ch = this.ch, w = this.w, p = ch.root.position;
     if (ch.hidden || ch.dragged || (this.state === 'perform' && this.wps.length && this.wps[this.wps.length - 1].y != null)) return; // seated people stay put
     const myR = this.radius(); let px = 0, pz = 0;
-    for (const c of w.characters) {
+    for (const c of w.bodies) {
       if (c === ch || c.hidden || c.dragged) continue;
       const walking = c.moving && c.brain.state === 'travel';
       const ox = p.x - c.root.position.x, oz = p.z - c.root.position.z, d = Math.hypot(ox, oz), min = (myR + c.brain.radius()) * (walking ? 1.5 : 0.95);   // someone walking at me: I make room a little earlier
@@ -917,7 +944,7 @@ export class Brain {
     } else this.overlapT = 0;
     // wedged (a corner, a crowd): after a moment the one with lower priority walks a few steps to open ground
     if (this.overlapT > 2.5 && (this.state === 'idle' || this.state === 'micro' || (this.state === 'perform' && !this.task?.noAbort && !this.task?.keepPlace))) {   // keepPlace: a reserved place in a group (the choir) - they ease apart, they do not walk off
-      const other = w.characters.find((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - p.x, c.root.position.z - p.z) < (myR + c.brain.radius()) * 0.95);
+      const other = w.bodies.find((c) => c !== ch && !c.hidden && Math.hypot(c.root.position.x - p.x, c.root.position.z - p.z) < (myR + c.brain.radius()) * 0.95);
       if (!other || this.pri() <= other.brain.pri()) {
         const q = this.localDetour({ x: p.x + (p.x - (other?.root.position.x ?? p.x - 1)) * 3, z: p.z + (p.z - (other?.root.position.z ?? p.z)) * 3 });
         this.overlapT = 0;

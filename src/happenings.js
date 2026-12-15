@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { rnd, pick, clamp, lerp } from './shapes.js';
 import { workAtPoint, paintStrokeAt, dipBrushAt, hammerAt, sawAt, twoHandShaftAt } from './handwork.js';
 import { buildKit } from './happenings/kit.js';
+import { makeGuestPool } from './guests.js';
 import MODULES from './happenings/index.js';
 
 const BOOT_QUIET = 150;
@@ -24,6 +25,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   const lastRun = {};
   const scenarios = new Map(), damageKinds = new Map(), upgradeKinds = new Map();
   const kit = buildKit({ streetY });
+  const guestPool = makeGuestPool(world);   // visiting strangers: real rigs, hidden off-screen until a scenario takes one (src/guests.js)
   const root = new THREE.Group(); root.name = 'happenings'; group.add(root);
   const errors = [], log = [];
   // Only engine-observed handoffs/returns may discharge an object's lifecycle. Public tags are
@@ -51,6 +53,14 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     payloads.set(obj, tools);
   }
   const naturalScenarios = new Set(['snowballFight', 'ducksAtThePond', 'catOnTheRoof', 'owlWatcher', 'strangeLights', 'wheelbarrowSnow']);
+  // Contests may only introduce the three packed layers, never a manufactured item or its container.
+  function naturalAllowed(id, obj) {
+    if (obj.userData.propName) return false;
+    if (id !== 'snowmanContest') return naturalScenarios.has(id);
+    let manufactured = false;
+    obj.traverse(child => { if (child.userData.propName) manufactured = true; });
+    return !manufactured && obj.name === 'packedSnow' && obj.children.length === 3 && obj.children.every(c => c.userData.radius > 0 && c.userData.radius <= .55);
+  }
   const trace = (m) => { log.push({ t: +world.t.toFixed(1), m }); if (log.length > 120) log.shift(); };
 
   // ---------------------------------------------------------------- geography
@@ -189,7 +199,11 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   function prepare(ch) {
     const b = ch.brain;
     if (ch.hidden && b.state === 'hidden' && b.hiddenKind === 'home') b.exitHome();
-    b.cancelMicro(); if (b.state === 'micro') b.state = 'idle'; if (b.task && !b.task.hap) { try { b.task.exit?.(ch, world, b); } catch { /* replaced */ } }
+    b.cancelMicro(); if (b.state === 'micro') b.state = 'idle';
+    // Frozen suppresses choices, not travel. Finish the previous leg now or arrive() can
+    // equip an old fishing rod while a scripted receiver waits for their parcel.
+    // A door exit owns a lock and must finish before H.walk takes over.
+    if (b.task && !b.task.hap && b.state !== 'doorExit' && b.state !== 'doorEnter') b.endTask();
     if (b.cargo) { ch.holdItem(null, 'both', { instant: true }); b.cargo.done?.(ch, world); b.cargo = null; }
     world.release(ch); b.react = null; b.partner = null; b.cmd = false; b.errand = null; b.frozen = true;
   }
@@ -199,7 +213,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   function startRun(def, why = 'auto', opts = {}) {
     const run = {
       id: ++runSeq, def, why, t: 0, wait: null, gen: null, actors: new Set(), props: [], hooks: [], cleanups: [],
-      weather: null, work: new Map(), done: false, ok: true, result: null, opts, started: world.t, lastAct: null,
+      weather: null, work: new Map(), guests: new Set(), keepouts: new Map(), done: false, ok: true, result: null, opts, started: world.t, lastAct: null,
       conservation: { props: 0, items: 0, violations: [], objects: new Map() },
     };
     const H = makeH(run); run.H = H;
@@ -233,7 +247,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   function checkDropConservation(run, o, atEnd = false) {
     if (!o) return;
     const u = o.userData || {};
-    const validNatural = u._originKind === 'natural' && !u.propName && naturalScenarios.has(run.def.id);
+    const validNatural = u._originKind === 'natural' && naturalAllowed(run.def.id, o);
     if (validNatural || physicallyReturned.has(o) || physicallyTransferred.has(o)) return;
     // Check world position (if attached to scene root)
     const wp = new THREE.Vector3();
@@ -253,13 +267,14 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     if (run.done) return;
     // Cancellation/timeout stops the activity, not the existence of its equipment. Walk it
     // back first. Keep the run's ownership until the inventory has physically left the scene.
-    if (reason !== 'done' && !run.cleaning && (run.props.length || [...run.actors].some((ch) => ch.__onLadder))) {
+    if (reason !== 'done' && !run.cleaning && (run.props.length || run.guests.size || [...run.actors].some((ch) => ch.__onLadder))) {
       run.cleaning = true; run.endingReason = reason; run.cleanupStarted = world.t;
       try { run.gen.return?.(); } catch { /* interrupted generator */ }
       run.wait = null; run.hooks.length = 0; run.work.clear();
       const H = run.H;
       run.gen = (function* () {
         for (const ch of run.actors) {
+          if (ch.guest) { yield H.leave(ch, { farewell: false }); continue; }       // a visitor walks out of frame with their gear before anything else is put away
           ch.reachClear?.();
           if (ch.brain.state === 'doorEnter' || ch.brain.state === 'doorExit') yield H.until(() => !['doorEnter', 'doorExit'].includes(ch.brain.state), 50);
           if (ch.__onLadder) yield H.descendLadder(ch, { x: ch.x, z: ch.z }, { dur: 0.8 });
@@ -303,6 +318,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     for (const ch of run.actors) releaseActor(run, ch);
     if (!run.cleanupFailed) for (const o of run.props) if (!o.userData.keep) dispose(o);
     run.props.length = 0; run.hooks.length = 0;
+    for (const k of run.keepouts.values()) { const i = world.keepouts.indexOf(k); if (i >= 0) world.keepouts.splice(i, 1); } run.keepouts.clear();
     if (run.weather) world.setWeather(run.weather);
     const i = runs.indexOf(run); if (i >= 0) runs.splice(i, 1);
     run.endedAt = world.t; trace(`end ${run.def.id} (${reason}) after ${(world.t - run.started).toFixed(0)}s`);
@@ -316,6 +332,16 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   }
   function releaseActor(run, ch) {
     const b = ch.brain; owner.delete(ch); run.actors.delete(ch); run.work.delete(ch);
+    if (ch.guest) {
+      // a guest only goes back to the pool once they are out of frame; anything else is a visitor who vanished in the street
+      if (!isOffscreenPt(ch.root.position)) run.conservation.violations.push(`guestStillInFrame:${ch.guestLook}@(${ch.x.toFixed(1)},${ch.z.toFixed(1)})`);
+      run.guests.delete(ch);
+      ch.reachClear?.(); ch.lookAtYaw(null); ch.moving = false; ch.__hapHeld = null; ch.__hapRide = null; b.scripted = null;
+      if (b.task?.hap) { b.task.exit?.(ch, world, b); b.endTask('complete'); }
+      ch.holdItem(null, 'A', { instant: true }); ch.pose = 'idle'; b.state = 'idle'; b.frozen = true; b.timer = 1e9; world.release(ch);
+      world.removeBody(ch); ch.hidden = true; ch.root.visible = false; ch.root.position.set(0, -50, 0); guestPool.give(ch);
+      return;
+    }
     ch.reachClear?.(); ch.lookAtYaw(null); ch.moving = false;
     ch.__hapRide = null;
     ch.__onLadder = false;
@@ -575,6 +601,74 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       until(fn, timeout = 60) { let t = 0; return { tick: (dt) => { t += dt; return !!fn() || t > timeout; } }; },
       each(fn) { const h = { fn, t: 0, done: false, tick() { return h.done; } }; run.hooks.push(h); return h; },
       onEnd(fn) { run.cleanups.push(fn); },
+      // ---------------------------------------------------------------- visiting guests (src/guests.js)
+      /** Take a visitor from the pool: a real rig that appears at an OFF-SCREEN side gate (never mid-street), owned by this run. Null when every guest is out. */
+      guest(prefer = [], o = {}) {
+        const g = guestPool.take(prefer); if (!g) return null;
+        const side = o.side || (Math.random() < 0.5 ? 'left' : 'right'), pt = H.offscreenPt(side), b = g.brain;
+        g.baseScale = 1.5 * (world.theme?.charScale ?? 1); g.root.scale.setScalar(g.baseScale);
+        g.root.position.set(pt.x, world.groundY(pt.x, pt.z), pt.z); g.root.rotation.y = side === 'left' ? Math.PI / 2 : -Math.PI / 2;
+        g.hidden = false; g.root.visible = true; g.pose = 'idle'; g.moving = false; g.__entrySide = side;
+        b.cancelMicro?.(); world.release(g); b.task = null; b.state = 'idle'; b.frozen = true; b.scripted = run.def.id; b.timer = 1e9; b.vel.x = b.vel.z = 0; b._lp = null;
+        owner.set(g, run); run.actors.add(g); run.guests.add(g); world.addBody(g);
+        return g;
+      },
+      /** The visitor walks out of frame through the OTHER gate (never back the way they came), takes their gear with them, and goes back to the pool. */
+      leave(g, { side = null, farewell = true, speed = 1.15 } = {}) {
+        return toSubWait(function* () {
+          // A cancelled bow, camera duck or statue freeze must not persist into the exit walk.
+          guestPool.resetPose(g);
+          if (farewell) { H.pose(g, 'wave'); yield H.wait(1.3); H.pose(g, 'idle'); }
+          const exitSide = side || (g.__entrySide === 'left' ? 'right' : 'left');
+          yield H.walk(g, H.offscreenPt(exitSide), { tol: 0.6, speed, timeout: 220, travelPose: g.item ? 'carry' : 'idle' });
+          if (!isOffscreenPt(g.root.position)) throw new Error('guest never left the frame');
+          const it = g.item;
+          if (it && run.props.includes(it)) { physicallyReturned.add(it); H.item(g, null, g.__hapHeld?.hand || 'A', { instant: true }); H.drop(it); }
+          H.release(g);
+        });
+      },
+      /** A prop that rides with a body (a pulled cart, a pushed booth): trails the body's heading and position with a short lag. Stop it with h.stop = true. */
+      follow(obj, g, { back = 1.4, side = 0, yawOff = 0, lag = 6 } = {}) {
+        const h = { back, side, yawOff, lag, stop: false };     // all live: change h.back to swing a table round to the front of its owner
+        H.each((dt) => {
+          const yaw = g.root.rotation.y, sx = Math.sin(yaw), sz = Math.cos(yaw), k = Math.min(1, dt * h.lag);
+          obj.position.x += (g.root.position.x - sx * h.back + sz * h.side - obj.position.x) * k; obj.position.z += (g.root.position.z - sz * h.back - sx * h.side - obj.position.z) * k;
+          let d = yaw + h.yawOff - obj.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); obj.rotation.y += d * Math.min(1, dt * 5);
+          return h.stop === true;
+        });
+        return h;
+      },
+      /** Hand a carried prop from one body to another: the SAME Object3D leaves the giver's hand and lands in the receiver's, and custody passes -
+       *  from then on the prop is the receiver's to put away (their `house` door), so the conservation chain never breaks mid-street. */
+      handOver(from, to, prop, { hand = 'A', house = null, dur = 0.4 } = {}) {
+        return toSubWait(function* () {
+          // An approach is fallible, and ownership can change during either wait.
+          function checkCustody() {
+            if (from === to || !run.actors.has(from) || !run.actors.has(to) || to.item || to.__hapHeld) throw new Error('handOver: invalid or occupied receiver');
+            if (!prop || !observedOrigins.has(prop) || !run.props.includes(prop) || from.item !== prop || from.__hapHeld?.mesh !== prop) throw new Error('handOver: unowned prop');
+            let parent = prop.parent;
+            while (parent && parent !== from.root) parent = parent.parent;
+            if (!parent) throw new Error('handOver: detached prop');
+          }
+          checkCustody();
+          const a = from.root.position, b = to.root.position, gap = dist(a, b);
+          if (gap > 1.7) {
+            const arrived = yield H.walk(to, { x: a.x + (b.x-a.x)/gap, z: a.z + (b.z-a.z)/gap }, { tol: 0.35, timeout: 25 });
+            if (!arrived || !(dist(a,b) <= 1.7)) throw new Error('handOver: approach failed');
+          }
+          H.face(to, a); H.face(from, b); H.pose(from, 'reach'); H.pose(to, 'reach');
+          yield H.wait(0.45);
+          checkCustody();
+          const wp = prop.getWorldPosition(new THREE.Vector3());
+          if (!(dist(a,b) <= 1.7 && dist(a,wp) <= 1.7 && Number.isFinite(wp.y))) throw new Error('handOver: out of reach');
+          root.attach(prop); from.item = null; from.carryMode = false; from.__hapHeld = null;
+          H.item(to, prop, hand, { fromWorld: wp, dur, origin: 'carried' });
+          const h = house || H.nearestHouse(to.root.position, { visible: true }) || H.randomHouse();
+          if (h) { const origin = { kind: 'door', house: h }; observedOrigins.set(prop, origin); prop.userData._origin = origin; }
+          record(run, prop, 'handover', to);
+          yield H.wait(0.5); H.pose(from, 'idle'); H.pose(to, 'carry');
+        });
+      },
       depositParcel(ch, prop, index) {
         const parcels = world.theme.props.parcels;
         if (!observedOrigins.has(prop) || !prop.parent || dist(ch.root.position, prop.getWorldPosition(new THREE.Vector3())) > 1.5) throw new Error('parcel deposit lacks actual custody');
@@ -592,7 +686,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
       },
       prop(obj, { at = null, yaw = null, keep = false, y = null, origin = null, carrier = null } = {}) {
         obj.userData._carryBaseScale ||= obj.scale.clone();
-        if (origin === 'natural' && (obj.userData.propName || !naturalScenarios.has(run.def.id))) {
+        if (origin === 'natural' && !naturalAllowed(run.def.id, obj)) {
           run.conservation.violations.push(`manufacturedAsNatural:${obj.name || 'prop'}`);
         }
         if (origin === 'staged' && !observedOrigins.has(obj)) {
@@ -896,7 +990,19 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
           if (!item || !container?.parent || !run.props.includes(container)) throw new Error('packInto requires held item and staged container');
           const p = container.localToWorld(new THREE.Vector3().fromArray(offset));
           if (dist(ch.root.position, p) > 0.9) yield H.walk(ch, p, { tol: 0.6, travelPose: 'carry' });
-          if (dist(ch.root.position, p) > 1.0) throw new Error('packInto never reached container');
+          // A second builder can occupy the centre of the box. Approach its near edge
+          // instead of packing from a failed or deflected waypoint. Never relax reach.
+          if (dist(ch.root.position, p) > 1.0) {
+            const bearing = Math.atan2(ch.z - p.z, ch.x - p.x);
+            for (const side of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+              const a = bearing + side;
+              const edge = { x: p.x + 0.72 * Math.cos(a), z: p.z + 0.72 * Math.sin(a) };
+              if (!geo.free(edge) || world.bodies.some(b => b !== ch && !b.hidden && dist(b, edge) < 0.6)) continue;
+              yield H.walk(ch, edge, { tol: 0.14, snapR: 0, travelPose: 'carry', timeout: 8 });
+              if (dist(ch.root.position, p) <= 1.0) break;
+            }
+          }
+          if (ch.item !== item || !container.parent || dist(ch.root.position, p) > 1.0) throw new Error('packInto never reached container');
           H.pose(ch, 'crouch');
           const start = item.getWorldPosition(new THREE.Vector3()); root.attach(item);
           ch.item = null; ch.carryMode = false; ch.__hapHeld = null;
@@ -991,6 +1097,14 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
   function chooseAndStart(c, why) {
     const rec = { ...c, recentCats: sched.recentCats };
     let pool = eligible(rec, c.watched); if (!pool.length) return null;
+    // A damaged town should not lose every draw to the full events catalogue.
+    // Use an ordinary eligible slot, with the same cooldown, crew and physical repairs.
+    const repair = c.damageCount && pool.find(([def]) => def.id === 'recover');
+    if (repair) {
+      const run = startRun(repair[0], why);
+      if (run && !run.skipped) return run;
+      pool = pool.filter(entry => entry !== repair);
+    }
     for (let tries = 0; tries < 4 && pool.length; tries++) {
       let r = Math.random() * pool.reduce((s, p) => s + p[1], 0), sel = pool[0][0]; for (const [d, w] of pool) { r -= w; if (r <= 0) { sel = d; break; } }
       const run = startRun(sel, why); if (run && !run.skipped) return run;
@@ -1065,6 +1179,25 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
     },
   });
 
+  // ---------------------------------------------------------------- standing props are things people walk round
+  const _kbox = new THREE.Box3();
+  function trackKeepouts(run) {
+    const live = new Set();
+    for (const o of run.props) {
+      if (!o.parent || o.parent.name !== 'happenings' || !o.visible) continue;          // held in a hand, packed into a cart, or gone: not an obstacle
+      let k = run.keepouts.get(o);
+      if (!k) {
+        _kbox.setFromObject(o); if (_kbox.isEmpty()) continue;
+        const sx = _kbox.max.x - _kbox.min.x, sz = _kbox.max.z - _kbox.min.z, hgt = _kbox.max.y - _kbox.min.y;
+        if (hgt < 0.25 || Math.max(sx, sz) > 6) continue;                                  // flat markings and set-wide groups are not something to walk round
+        k = { x: 0, z: 0, r: clamp(0.5 * Math.max(sx, sz) + 0.08, 0.3, 1.6), dx: (_kbox.min.x + _kbox.max.x) / 2 - o.position.x, dz: (_kbox.min.z + _kbox.max.z) / 2 - o.position.z, crew: run.actors, obj: o };
+        run.keepouts.set(o, k); world.keepouts.push(k);
+      }
+      k.x = o.position.x + k.dx; k.z = o.position.z + k.dz; live.add(o);
+    }
+    for (const [o, k] of run.keepouts) if (!live.has(o)) { run.keepouts.delete(o); const i = world.keepouts.indexOf(k); if (i >= 0) world.keepouts.splice(i, 1); }
+  }
+
   // ---------------------------------------------------------------- per-frame update
   function dispatchWork(ch, w) {
     const o = w.o || {};
@@ -1079,11 +1212,13 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
 
   function update(dt) {
     tickPops(dt);
+    for (const g of world.extraBodies) { g.brain.trackMotion(dt); g.brain.update(dt); g.update(dt, world.camYaw); }
     for (let i = runs.length - 1; i >= 0; i--) {
       const run = runs[i]; if (run.done) continue; run.t += dt;
       if (run.cleaning && world.t - run.cleanupStarted > 600) { fail(run, new Error('physical cleanup exceeded its 600s budget')); continue; }
       if (!run.cleaning && run.t > (run.def.maxDur || 180)) { trace(`${run.def.id}: maxDur`); endRun(run, 'timeout'); continue; }
       for (const [ch, w] of run.work) { if (ch.hidden) continue; dispatchWork(ch, w); }
+      if (run.props.length || run.keepouts.size) trackKeepouts(run);
       for (const h of run.hooks.slice()) { h.t += dt; let stop = false; try { stop = h.fn(dt, h.t) === true; } catch (e) { fail(run, e); break; } if (stop) { h.done = true; const hi = run.hooks.indexOf(h); if (hi >= 0) run.hooks.splice(hi, 1); } }
       if (run.done) continue;
       try {
@@ -1101,6 +1236,7 @@ export function makeHappenings({ world, group, updaters, geo: geo0, streetY = 0.
 
   const api = {
     ledger, kit, geo, scenarios, damageKinds, upgradeKinds, runs, errors, history, log, sched, town, startRun, get supplyPoints() { return getSupplyPoints(); },
+    guestsBusy: () => guestPool.busyCount(),
     list: () => [...scenarios.values()].map((d) => ({ id: d.id, cat: d.cat, major: !!d.major, maxDur: d.maxDur })),
     ids: () => [...scenarios.keys()],
     collectParcel(index) {

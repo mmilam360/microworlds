@@ -39,7 +39,9 @@ await Promise.all([
   RIG === 'kaykit'
     ? import('./kaykitrig.js').then(({ preloadKaykit }) => preloadKaykit()).then(() => { world.rigMode = 'kaykit'; }).catch((e) => console.warn('[microworlds] kaykit rig unavailable:', e))
     : Promise.resolve(),
-  preloadVictorian('./assets/victorian/', { prefer1080: perf.prefer1080Plates }),
+  // Sample the existing 1440p masters at 1080p on capable TVs. Retain the smaller plates on constrained devices.
+  preloadVictorian('./assets/victorian/', { prefer1080: perf.prefer1080Plates &&
+    !(perf.mode === 'tv' && world.renderer.capabilities.maxTextureSize >= 2560 && (navigator.deviceMemory || 0) >= 4) }),
   preloadProps('./assets/props/town-props.glb'),
 ]);
 world.setTheme('victorian');
@@ -325,6 +327,7 @@ window.__mw = {
   THREE, world, sensors, ambient, events, live, kiosk, perf, relay, keepAwake,
   props: { makeProp, propLibraryStats, PROP_META, propsLoaded },
   snapshot: () => world.snapshot(), get happenings() { return world.theme?.props?.happenings; },
+  growth: () => world.theme?.props?.growth?.snapshot(),
   telemetry: () => world.getTelemetry(), resetTelemetry: () => world.resetTelemetry(),
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.05); i++) world.update(0.05); },
   extent() {

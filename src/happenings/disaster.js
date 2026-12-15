@@ -510,7 +510,12 @@ export default function register(R) {
       const mid1 = { x: H.geo.plazaPt.x, z: H.geo.plazaPt.z };
       const mid2 = { x: H.geo.plazaPt.x + 15, z: H.geo.plazaPt.z };
       const exit = { x: 26, z: H.geo.plazaPt.z };
-      yield H.walkAll(marchers.map((ch) => [ch, entry, { tol: 0.8, speed: 1.15 }]));
+      // Keep the column two abreast rather than stacking seven actors on one waypoint.
+      const rank = (dest, i) => ({
+        x: dest.x + (dest === entry || dest === exit ? 0 : -1.35 * Math.floor(i / 2)),
+        z: dest.z + (dest === entry || dest === exit ? (i - (marchers.length - 1) / 2) * 1.15 : (i % 2 ? 0.72 : -0.72)),
+      });
+      yield H.walkAll(marchers.map((ch, i) => [ch, rank(entry, i), { tol: .28, speed: 1.15 }]));
 
       // The flag only comes into being once marcher 0 is beyond the frame at the entry gate.
       yield H.until(() => marchers[0].x <= -24, 10);
@@ -533,7 +538,7 @@ export default function register(R) {
       yield H.wait(2);
       const pts = [mid1, mid2, exit];
       for (const dest of pts) {
-        yield H.walkAll(marchers.map((ch) => [ch, dest, { tol: 0.8 }]));
+        yield H.walkAll(marchers.map((ch, i) => [ch, rank(dest, i), { tol: .28, speed: 1.15, travelPose: ch.item ? 'carry' : 'march' }]));
         yield H.wait(0.5);
       }
       for (let i = 0; i < 3; i++) {

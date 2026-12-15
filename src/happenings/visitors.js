@@ -1,101 +1,22 @@
 // VISITORS & MYSTERIES - strangers passing through the village, bringing curiosity and small events.
 //
+// Visitors are real people (src/guests.js): the same KayKit rig, walk cycle and Brain as the villagers, so they path round houses,
+// benches and the fire and villagers steer round them. Each one comes in through a side gate at the edge of town (H.guest), carries
+// their gear in their hands or pulls it behind them, stops in the open foreground, DOES something for long enough to read it, shows a
+// result, waves, and walks out of the OTHER gate (H.leave). qa/guests.mjs holds every scenario here to that.
+//
 // Physical conservation of objects (every scenario in this file):
-//   * Every visiting stranger and every real Blender prop they bring enters from strictly off-screen
-//     (streetEntry -> the front gate at z = 25, or the far tree-line) tagged origin: 'offscreen', so the
-//     conservation ledger can prove nothing was manufactured in view.
-//   * Anything they carry travels WITH them: parented straight into the stranger/cart group (strangers are
-//     plain THREE.Groups with no rig bones, so H.item / H.pickupProp are villager-only), or driven in
-//     lockstep beside them (cart, crystal table, puppet booth, mail coach, toolbox, camera tripod).
-//   * Teardown always travels all the way back out past the gate (z >= 24) or the frame edge (|x| >= 26)
-//     before H.drop(obj, { returned: true }). Anything handed to a villager is physically carried inside a
-//     real house door with H.returnToOrigin(..., { kind: 'door', house }).
+//   * Every real Blender prop a visitor brings enters strictly off-screen (tagged origin: 'offscreen') in their hands or on a cart
+//     that trails them, so the conservation ledger can prove nothing was manufactured in view.
+//   * Teardown always travels all the way back out past the frame edge (|x| >= 24) before H.drop(obj, { returned: true }).
+//     Anything handed to a villager changes custody with H.handOver and is physically carried inside a real house door
+//     (H.returnToOrigin / carryInside).
 //   * Night-sky lights are natural phenomena: origin: 'natural'.
 import * as THREE from 'three';
-import { rbox, cyl, ball, cone } from '../shapes.js';
+import { rbox, cyl, ball } from '../shapes.js';
 
 export default function register(R) {
   const { kit, geo } = R;
-  const OFF_Z = 25;                                    // front gate: past the camera (viewZ.near = 13), beyond z >= 19
-  const FAR_Z = (geo.viewZ && geo.viewZ.far) ?? -52;   // far tree-line plane
-
-  // ---- Shared stranger figure builder ----
-  // A simple low-poly humanoid from shapes: coat, hat, arms, legs. Plain THREE.Group (not a rigged villager),
-  // so carried gear is parented into it and the whole figure is moved with H.drive.
-  function makeStranger({ coat = '#4a5a8a', hat = '#3a4a7a', skin = '#e9b48c' } = {}) {
-    const g = new THREE.Group();
-
-    // Body (coat) - about 0.6 tall
-    const body = rbox(0.3, 0.6, 0.2, coat, { r: 0.04 });
-    body.position.y = 0.3;
-    g.add(body);
-
-    // Head - small ball
-    const head = ball(0.15, skin, { ws: 10, hs: 8 });
-    head.position.y = 0.75;
-    g.add(head);
-
-    // Hat - cone on top
-    const hatPart = cone(0.12, 0.2, hat, 8);
-    hatPart.position.y = 0.92;
-    g.add(hatPart);
-
-    // Arms - cylinders that swing
-    const armL = cyl(0.04, 0.04, 0.3, coat, 6);
-    armL.rotation.z = Math.PI / 2;
-    armL.position.set(-0.2, 0.5, 0);
-    armL.userData.isArmL = true;
-    g.add(armL);
-
-    const armR = cyl(0.04, 0.04, 0.3, coat, 6);
-    armR.rotation.z = Math.PI / 2;
-    armR.position.set(0.2, 0.5, 0);
-    armR.userData.isArmR = true;
-    g.add(armR);
-
-    // Legs - simple boxes
-    const legL = rbox(0.08, 0.35, 0.08, '#3a3a3a', { r: 0.02 });
-    legL.position.set(-0.1, 0.17, 0);
-    legL.userData.isLegL = true;
-    g.add(legL);
-
-    const legR = rbox(0.08, 0.35, 0.08, '#3a3a3a', { r: 0.02 });
-    legR.position.set(0.1, 0.17, 0);
-    legR.userData.isLegR = true;
-    g.add(legR);
-
-    g.scale.setScalar(1.4); // Roughly villager size ~1.5 tall
-    return g;
-  }
-
-  // ---- Off-screen travel gates ----
-  // Entry and exit are the same physical gate past the camera at z = 25, comfortably beyond the conservation
-  // line (isOffscreenPt: z >= 19), so visitors and their gear are provably out of frame at both ends.
-  function streetEntry(H, g) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.4, z: OFF_Z }; }
-  function streetExit(H, g) { return { x: (Math.random() < 0.5 ? -1 : 1) * 1.4, z: OFF_Z }; }
-
-  // ---- Carried-gear helpers (strangers have no rig: H.item / H.pickupProp only work on villagers) ----
-  // Parent a Blender prop into a stranger figure at hand/chest height, compensating the figure's 1.4x body
-  // scale so the prop keeps its authored world size while it travels with them.
-  function holdOn(H, host, prop, pos = {}, rot = {}, scaleMul = 1) {
-    H.enrollCargo(host, prop);
-    prop.userData._hostScale = prop.scale.clone();
-    prop.position.set(pos.x ?? 0, pos.y ?? 0.46, pos.z ?? 0.2);
-    prop.rotation.set(rot.x ?? 0, rot.y ?? 0, rot.z ?? 0);
-    prop.scale.multiplyScalar((1 / (host.scale?.x || 1)) * scaleMul);
-    host.add(prop);
-    return prop;
-  }
-
-  // Set a carried prop down as a real staged ground prop (origin: 'staged'), restoring its native transform.
-  function setDown(H, host, prop, at, yaw = 0) {
-    host.remove(prop);
-    prop.position.set(0, 0, 0);
-    prop.rotation.set(0, yaw, 0);
-    if (prop.userData._hostScale) prop.scale.copy(prop.userData._hostScale);
-    return H.prop(prop, { at, yaw, origin: 'staged' });
-  }
-
   // Yaw a plain Object3D toward a point (H.face only drives rigged villagers).
   function faceTo(obj, pt) {
     if (!obj || !pt) return;
@@ -111,176 +32,175 @@ export default function register(R) {
     return H.returnToOrigin(ch, carried, origin);
   }
 
+  // ---- Visitors are real people now (src/guests.js): they walk in through a side gate with a real walk cycle, carry their gear in their
+  // hands (or pull it behind them), stop somewhere that explains itself, DO something there for long enough to read it, show a result,
+  // wave, and leave through the OTHER gate. Nothing here glides, snaps round, or retraces its steps.
+  const DWELL = 3.0;                                     // seconds a visitor's main action stays on screen, standing still, at the very least
+  /** Walk a guest to `spot` and settle there: stop, turn (smoothly) to `face`, take a breath. */
+  function* arrive(H, g, spot, { face = null, speed = 1.15 } = {}) {
+    const yaw = face ? Math.atan2(face.x - spot.x, face.z - spot.z) : undefined;
+    yield H.walk(g, spot, { tol: 0.35, speed, timeout: 240, yaw, travelPose: g.item ? 'carry' : 'idle' });
+    yield H.wait(0.7);
+  }
+  /** Look left, look right, look at the street: a stranger who does not know where they are. */
+  function* lookAround(H, g, base = 0) {
+    for (const d of [-0.9, 0.9, 0]) { H.look(g, base + d); yield H.wait(0.9); }
+    H.look(g, null);
+  }
+  /** Gear that comes in WITH the visitor: put in their hand while they are still off-screen at the gate, so nothing is ever conjured in the street. */
+  function carryIn(H, g, prop, hand = 'A', scale = 1) { if (scale !== 1) prop.scale.multiplyScalar(scale); return H.item(g, prop, hand, { instant: true, origin: 'offscreen' }); }
+  /** A wheeled prop comes in off-screen next to the visitor's gate and follows them from then on. */
+  function wheeled(H, g, obj, { back = 1.5, side = 0, yawOff = 0 } = {}) {
+    const e = H.offscreenPt(g.__entrySide), sgn = g.__entrySide === 'left' ? -1 : 1;
+    H.prop(obj, { at: { x: e.x + sgn * back, z: e.z + side }, yaw: g.root.rotation.y + yawOff, origin: 'offscreen' });
+    obj.userData.follow = H.follow(obj, g, { back, side, yawOff });
+    return obj;
+  }
+
   // ---- SCENARIO 89: peddlerCart ----
   R.scenario({
     id: 'peddlerCart', cat: 'visitor', maxDur: 265, cooldown: 600, watch: 1.0, dormant: 0.3,
     weight: (c) => (c.night > 0.7 || c.precipI > 0.5 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -20, z1: 6 });
-      const buyers = H.actors(2, { near: street, within: 6, fuzz: 3 }) || [];
+      const spot = { x: 0, z: 3.2 };
+      const buyers = H.actors(2, { near: spot, within: 18, fuzz: 2, min: 2 }) || [];
+      if (buyers.length < 2) return;
+      const peddler = H.guest(['pedlar']); if (!peddler) return;
+      for (const b of buyers) if (b.item) H.item(b, null);
 
-      // The cart arrives already loaded: the real Blender market basket and wrapped parcel ride in the bed
-      // from the off-screen gate, so no merchandise is ever manufactured once the peddler is in view.
-      const entry = streetEntry(H, geo);
-      const cart = H.prop(kit.cart(), { at: entry, yaw: Math.PI, origin: 'offscreen' });
-      const basket = kit.marketBasket();
-      basket.position.set(0.16, 0.56, -0.52);
-      basket.rotation.y = 0.35;
-      basket.scale.setScalar(0.86);
-      H.enrollCargo(cart, basket);
-      cart.add(basket);
-      const parcel = kit.wrappedParcel();
-      parcel.position.set(-0.2, 0.58, 0.08);
-      parcel.rotation.y = -0.35;
-      parcel.scale.setScalar(0.8);
-      H.enrollCargo(cart, parcel);
-      cart.add(parcel);
-
-      // The peddler walks in beside the shafts from the same off-screen gate.
-      const peddler = H.prop(makeStranger({ coat: '#8a6440', hat: '#c19a68' }), {
-        at: { x: entry.x - 0.8, z: entry.z + 0.5 }, yaw: Math.PI, origin: 'offscreen',
-      });
-
-      const spot = { x: street.x + 0.6, z: street.z - 1.6 };
-      yield [
-        H.drive(cart, [entry, spot], { speed: 2.0, turn: 3 }),
-        H.drive(peddler, [{ x: entry.x - 0.8, z: entry.z + 0.5 }, { x: spot.x - 1.0, z: spot.z + 1.25 }], { speed: 2.0, turn: 4 }),
-      ];
-      faceTo(peddler, { x: spot.x - 2.4, z: spot.z + 2.6 });
-
-      // Villagers browse the bed, pick over the basket and barter with the peddler.
-      for (const b of buyers) {
-        yield H.walk(b, { x: spot.x + (Math.random() - 0.5) * 1.6, z: spot.z + 1.5 });
-        H.face(b, cart.position);
-        H.pose(b, 'chat');
+      // Both wares board the cart at the side gate, before the rig walks into town.
+      const cart = wheeled(H, peddler, kit.cart(), { back: 1.4 });
+      const basket = kit.marketBasket(), parcel = kit.wrappedParcel();
+      for (const [prop, x, z] of [[basket, 0.18, -0.45], [parcel, -0.2, 0.15]]) {
+        prop.userData.authoredScale = (prop.userData.authoredScale ?? 1) * 2;
+        prop.scale.setScalar(prop.userData.authoredScale);
+        prop.position.set(x, 0.58, z);
+        H.enrollCargo(cart, prop); cart.add(prop);
       }
-      H.notice(spot, { radius: 10, prob: 0.7 });
-      yield H.wait(7 + Math.random() * 5);
+      yield* arrive(H, peddler, spot, { face: { x: 0, z: 7 } });
+      yield H.wait(0.5);
+      cart.userData.follow.stop = true;                       // park: turning to customers must not spin the cart
 
-      for (let i = 0; i < buyers.length; i++) {
-        H.pose(buyers[i], i === 0 ? 'lift' : 'cheer'); // haggling over a parcel from the bed
-        yield H.wait(0.9);
+      // Lift each real ware off the bed and visibly lay it on the cobbles.
+      for (const [prop, at] of [[basket, { x: -0.65, z: 4.05 }], [parcel, { x: 0.65, z: 4.05 }]]) {
+        H.face(peddler, cart.position); H.pose(peddler, 'lift');
+        H.item(peddler, prop, 'both', { origin: 'carried' });
+        yield H.wait(0.8);
+        yield H.stageProp(peddler, { prop }, at);
       }
-      H.puff(spot.x + 0.1, 0.78, spot.z + 0.9, { color: '#e8d9b0', size: 0.08, grow: 1.0, life: 0.5, opacity: 0.5 });
-      yield H.wait(3.2);
+      yield H.walk(peddler, spot, { tol: 0.3 });
+      H.pose(peddler, 'wave'); H.notice(spot, { radius: 12, prob: 0.7 });
+      yield H.walkAll(buyers.map((b, i) => [b, { x: i ? -1.2 : 1.2, z: 4.95 }]));
+      for (const b of buyers) { H.face(b, { x: 0, z: 4 }); H.pose(b, 'look'); }
+      H.face(peddler, buyers[0].root.position); H.pose(peddler, 'chat');
+      yield H.wait(DWELL + 2);                               // the basket and parcel are an unmistakable street display
+      H.pose(buyers[0], 'point'); yield H.wait(1.3);
 
-      // Peddler and loaded cart drive all the way back off-screen (z = 25) before anything is dropped.
-      for (const b of buyers) H.pose(b, 'idle');
-      const exitPt = streetExit(H, geo);
-      yield [
-        H.drive(cart, [{ x: cart.position.x, z: cart.position.z }, exitPt], { speed: 2.1, turn: 3 }),
-        H.drive(peddler, [{ x: peddler.position.x, z: peddler.position.z }, { x: exitPt.x - 0.8, z: OFF_Z + 0.5 }], { speed: 2.1 }),
-      ];
-      H.drop(peddler, { returned: true });
-      H.drop(cart, { returned: true });
+      // A sale changes custody: pedlar lifts the chosen parcel and gives it to the buyer.
+      yield H.pickupProp(peddler, parcel, { hand: 'both' });
+      yield H.handOver(peddler, buyers[0], parcel, { hand: 'both', house: H.nearestHouse(spot, { visible: true }) });
+      H.pose(buyers[1], 'wave'); yield H.wait(DWELL);
+      H.pose(buyers[1], 'idle');
+      yield [H.returnToOrigin(buyers[0], parcel), H.pickupProp(peddler, basket, { hand: 'both' })];
+      yield H.packInto(peddler, cart, { offset: [0.18, 0.58, -0.45], visible: true });
+      H.pose(buyers[0], 'idle');
+      cart.userData.follow = H.follow(cart, peddler, { back: 1.4 });
+      yield H.leave(peddler);
+      cart.userData.follow.stop = true; H.drop(cart, { returned: true });
     },
   });
 
   // ---- SCENARIO 90: travelingMusician ----
   R.scenario({
-    id: 'travelingMusician', cat: 'visitor', maxDur: 185, cooldown: 700, watch: 1.2, dormant: 0.25,
+    id: 'travelingMusician', cat: 'visitor', maxDur: 300, cooldown: 700, watch: 1.2, dormant: 0.25,
     weight: (c) => (c.night > 0.5 || c.precipI > 0.6 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -20, z1: 0 });
-      const crowd = H.actors(3, { near: street, within: 9, fuzz: 4, min: 1 }) || [];
-
-      // Walks in from the off-screen gate ALREADY holding the real Blender lute: the instrument is parented
-      // into the figure, so it enters, performs and leaves with them and is never spawned at the busking spot.
-      const entry = streetEntry(H, geo);
-      const musician = H.prop(makeStranger({ coat: '#d9a070', hat: '#b8860b' }), { at: entry, origin: 'offscreen' });
-      holdOn(H, musician, kit.tool.lute(), { x: 0.26, y: 0.5, z: 0.24 }, { x: -0.5, y: 0.45, z: 0.35 });
-
-      yield H.drive(musician, [entry, street], { speed: 1.8 });
-      faceTo(musician, { x: street.x, z: street.z + 5 });
-
-      // Crowd arcs around the busker.
-      const positions = crowd.map((_, i) => ({
-        x: street.x + Math.cos((i / Math.max(1, crowd.length)) * Math.PI * 2) * 2.6,
-        z: street.z + Math.sin((i / Math.max(1, crowd.length)) * Math.PI * 2) * 2.6,
-      }));
-      yield H.walkAll(crowd.map((v, i) => [v, positions[i]]));
-      for (const v of crowd) { H.face(v, musician.position); H.pose(v, 'listen'); }
-
-      // Music time - warm little puffs off the strings as each phrase lands.
-      H.notice(street, { radius: 15, prob: 0.85 });
-      yield H.wait(4 + Math.random() * 3);
-      for (let i = 0; i < 4; i++) {
-        H.puff(musician.position.x + 0.25, 0.85, musician.position.z + 0.35, {
-          color: '#f2d79a', size: 0.07, grow: 1.3, life: 0.55, vy: 0.45, opacity: 0.55,
-        });
-        yield H.wait(1.4 + Math.random() * 0.8);
+      const musician = H.guest(['minstrel']); if (!musician) return;
+      const spot = { x: -0.4, z: 2.0 };
+      const crowd = H.actors(3, { near: spot, within: 40, fuzz: 2, min: 2 }) || [];
+      for (const v of crowd) if (v.item) H.item(v, null);
+      const luteProp = kit.tool.lute();
+      // The authored neck points along +Z; turn it across the chest, not into the camera.
+      luteProp.rotation.set(-0.15, Math.PI / 2, -0.2);
+      luteProp.position.set(-0.25, 0.05, 0.12);
+      const lute = carryIn(H, musician, luteProp, 'both', 1.6);
+      yield* arrive(H, musician, spot, { face: { x: spot.x, z: 6 } });
+      H.pose(musician, 'chat');
+      // A shallow semicircle leaves the instrument unobscured from the fixed camera.
+      const seats = [{ x: -2.4, z: 3.6 }, { x: 0, z: 4.7 }, { x: 2.1, z: 3.5 }];
+      yield H.walkAll(crowd.map((v, i) => [v, seats[i]]));
+      for (const v of crowd) { H.face(v, musician.root.position); H.pose(v, 'listen'); }
+      let playing = true;
+      const sway = H.each((dt, t) => {
+        if (!playing) return true;
+        musician.brain.faceTo = Math.sin(t * 2.4) * 0.18;
+        return false;
+      });
+      const note = new THREE.Vector3();
+      // Six long, visibly articulated phrases: ten seconds of actual playing, not a silent wait.
+      for (let phrase = 0; phrase < 6; phrase++) {
+        H.pose(musician, ['chat', 'warm', 'cast'][phrase % 3]);
+        for (let beat = 0; beat < 2; beat++) {
+          lute.getWorldPosition(note);
+          H.puff(note.x, note.y + 0.25, note.z, { color: phrase % 2 ? '#b9e8ee' : '#f9dc7a', size: 0.17, grow: 1.8, life: 1.1, vy: 0.8, opacity: 0.85 });
+          yield H.wait(0.85);
+        }
       }
-      yield H.wait(3 + Math.random() * 3);
-
-      // Crowd reacts.
-      for (const v of crowd) { H.pose(v, 'cheer'); yield H.wait(0.25); }
-      yield H.wait(1.8);
-
-      // Musician walks all the way to the gate at z = 25 still carrying the lute, then is released.
+      playing = false; sway.done = true; musician.brain.faceTo = 0;
+      H.pose(musician, 'idle');
+      for (const v of crowd) H.pose(v, 'cheer');
+      yield H.wait(2);
+      H.pose(musician, 'bow');
+      let travelingMusicianBow = 0;
+      yield { tick(dt) {
+        travelingMusicianBow += dt;
+        const t = travelingMusicianBow;
+        musician.root.rotation.x = 0.65 * Math.min(1, t / 0.65, Math.max(0, (DWELL - t) / 0.65));
+        return t >= DWELL;
+      } };
+      musician.root.rotation.x = 0;
       for (const v of crowd) H.pose(v, 'idle');
-      const exitPt = streetExit(H, geo);
-      yield H.drive(musician, [{ x: musician.position.x, z: musician.position.z }, exitPt], { speed: 1.8 });
-      H.drop(musician, { returned: true });
+      yield H.leave(musician);
     },
   });
 
   // ---- SCENARIO 91: mysteryParcel ----
   R.scenario({
-    id: 'mysteryParcel', cat: 'visitor', maxDur: 170, cooldown: 500, watch: 1.1, dormant: 0.4,
+    id: 'mysteryParcel', cat: 'visitor', maxDur: 300, cooldown: 500, watch: 1.1, dormant: 0.4,
     weight: (c) => (c.free >= 2 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const discoverers = H.actors(3, { near: street, fuzz: 10, min: 2 }) || [];
+      const courier = H.guest(['wayfarer']); if (!courier) return;
+      const stop = { x: -0.8, z: 3.0 }, parcelPt = { x: 0, z: 3.8 };
+      const discoverers = H.actors(3, { near: stop, fuzz: 10, min: 1 }) || [];
+      for (const v of discoverers) if (v.item) H.item(v, null);
+      const parcel = carryIn(H, courier, kit.wrappedParcel(), 'both', 1.8);
+      // Keep its enlarged silhouette on the ground and on pickup too: stageProp uses authoredScale.
+      parcel.userData.authoredScale = parcel.scale.x;
+      yield* arrive(H, courier, stop, { face: { x: stop.x, z: 8 } });
+      yield* lookAround(H, courier);
+      H.pose(courier, 'carry'); yield H.wait(DWELL);
+      if (!discoverers.length) { yield H.leave(courier); return; }
 
-      // A hooded courier walks in from the gate carrying the real Blender parcel against their chest.
-      const entry = streetEntry(H, geo);
-      const courier = H.prop(makeStranger({ coat: '#3b4250', hat: '#232a34' }), { at: entry, origin: 'offscreen' });
-      const parcel = holdOn(H, courier, kit.wrappedParcel(), { x: 0, y: 0.5, z: 0.26 }, { y: 0.18 });
+      // The exact chest-held parcel lands in the open foreground, never a replacement mesh.
+      const staged = yield H.stageProp(courier, { prop: parcel }, parcelPt, { yaw: 0.3 });
+      H.face(courier, staged.position); H.pose(courier, 'look'); yield H.wait(DWELL);
+      yield H.walk(courier, { x: -1.8, z: 2.5 }, { tol: 0.3 });
+      H.face(courier, staged.position); yield* lookAround(H, courier);
+      yield H.leave(courier, { farewell: false });
 
-      const stop = { x: street.x + 0.9, z: street.z + 1.3 };
-      yield H.drive(courier, [entry, stop], { speed: 1.8 });
-      faceTo(courier, { x: stop.x, z: stop.z + 3 });
-
-      if (!discoverers.length) {
-        // Nobody about: rather than stage a parcel the village can't deal with, the courier simply carries it
-        // back out past the gate with them.
-        yield H.wait(1.2);
-        const exitPt = streetExit(H, geo);
-        yield H.drive(courier, [{ x: courier.position.x, z: courier.position.z }, exitPt], { speed: 1.9 });
-        H.drop(courier, { returned: true });
-        return;
-      }
-
-      // Sets the parcel down physically on the cobbles (origin: 'staged'), then leaves the way they came.
-      yield H.wait(0.9);
-      const parcelPt = { x: street.x + 0.2, z: street.z + 0.6 };
-      const staged = setDown(H, courier, parcel, parcelPt, 0.3);
-      H.puff(parcelPt.x, 0.32, parcelPt.z, { color: '#cbbfa8', size: 0.1, grow: 1.2, life: 0.5, opacity: 0.5 });
-      yield H.wait(0.5);
-
-      const exitPt = streetExit(H, geo);
-      yield H.drive(courier, [{ x: courier.position.x, z: courier.position.z }, exitPt], { speed: 1.9 });
-      H.drop(courier, { returned: true });
-
-      // Villagers discover the parcel and gather round.
-      const positions = discoverers.map((_, i) => ({ x: parcelPt.x + (i - 1) * 1.15, z: parcelPt.z + 1.05 }));
+      H.notice(parcelPt, { radius: 12, prob: 0.8 });
+      // An open arc leaves the parcel visible to the camera rather than burying it behind bodies.
+      const positions = [{ x: -1.0, z: 3.6 }, { x: 0, z: 2.6 }, { x: 1.0, z: 3.6 }];
       yield H.walkAll(discoverers.map((v, i) => [v, positions[i]]));
       for (const v of discoverers) { H.face(v, staged.position); H.pose(v, 'crouch'); }
-      H.notice(parcelPt, { radius: 12, prob: 0.8 });
-      yield H.wait(5 + Math.random() * 4);
-
-      // One opens it: lift, then the whole knot of neighbours cheers.
+      yield H.wait(Math.max(5, DWELL));
       const opener = discoverers[0];
-      H.pose(opener, 'lift');
-      yield H.wait(0.9);
-      H.pose(opener, 'cheer');
-      for (const v of discoverers) { if (v !== opener) H.pose(v, 'cheer'); yield H.wait(0.25); }
-      yield H.wait(2.4);
-
-      // Opener physically picks the parcel up and carries it inside the nearest real house door.
-      for (const v of discoverers) if (v !== opener) H.pose(v, 'idle');
-      H.face(opener, staged.position);
+      H.pose(opener, 'lift'); yield H.wait(2);
+      for (const v of discoverers) H.pose(v, 'cheer');
+      yield H.wait(DWELL);
+      for (const v of discoverers) H.pose(v, 'idle');
       const carried = yield H.pickupProp(opener, staged, { hand: 'both' });
+      H.pose(opener, 'lift'); yield H.wait(DWELL);
       yield carryInside(H, opener, carried, parcelPt);
       H.pose(opener, 'idle');
     },
@@ -288,209 +208,211 @@ export default function register(R) {
 
   // ---- SCENARIO 92: lostTraveler ----
   R.scenario({
-    id: 'lostTraveler', cat: 'visitor', maxDur: 180, cooldown: 650, watch: 1.0, dormant: 0.35,
+    id: 'lostTraveler', cat: 'visitor', maxDur: 320, cooldown: 650, watch: 1.0, dormant: 0.35,
     weight: (c) => (c.free >= 2 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const locals = H.actors(1, { near: street, within: 8 }) || [];
-
-      // Traveler enters with the map and real travel trunk already attached to the figure.
-      const entry = streetEntry(H, geo);
-      const traveler = H.prop(makeStranger({ coat: '#7a8a9a', hat: '#5a6a7a' }), { at: entry, origin: 'offscreen' });
-      holdOn(H, traveler, kit.tool.clipboard(), { x: 0.26, y: 0.54, z: 0.3 }, { x: -0.55, y: 0.15, z: 0.12 });
-      holdOn(H, traveler, kit.travelTrunk(), { x: -0.32, y: 0.12, z: 0.02 }, { y: Math.PI / 2 }, 0.7);
-
-      const spot = { x: street.x, z: street.z };
-      yield H.drive(traveler, [entry, spot], { speed: 1.8 });
-      faceTo(traveler, { x: spot.x, z: spot.z + 5 });
-
-      const helper = locals[0] || null;
-      if (helper) {
-        // A local stops to help, points at the map and the road, then escorts them a little way.
-        yield H.walk(helper, { x: spot.x + 1.25, z: spot.z + 1.0 });
-        H.face(helper, traveler.position);
-        H.pose(helper, 'chat');
-        yield H.wait(1.0);
-        H.pose(helper, 'point');
-        yield H.wait(2.6 + Math.random() * 2.0);
-        H.pose(helper, 'wave');
-        yield H.wait(1.2);
-
-        // Short escort toward the front gate, then the local waves them on.
-        const escort = { x: spot.x + 1.6, z: Math.min(9, spot.z + 5) };
-        yield [
-          H.drive(traveler, [{ x: traveler.position.x, z: traveler.position.z }, escort], { speed: 1.2 }),
-          H.walk(helper, { x: escort.x + 1.15, z: escort.z + 0.6 }, { tol: 0.8 }),
-        ];
-        H.pose(helper, 'wave');
-        yield H.wait(1.0);
+      const traveler = H.guest(['wayfarer']); if (!traveler) return;
+      const spot = { x: -1.2, z: 3.2 };
+      const house = geo.houses.filter((h) => {
+        const d = Math.hypot(h.door.x - spot.x, h.door.z - spot.z);
+        return d >= 8 && d <= 16 && h.door.z >= geo.viewZ.far && h.door.z <= geo.viewZ.near
+          && Math.abs(h.door.z + 16) > 2;
+      }).sort((a, b) => Math.abs(a.door.z - spot.z) - Math.abs(b.door.z - spot.z))[0];
+      const helper = (H.actors(1, { near: spot, within: 14 }) || [])[0];
+      if (helper?.item) H.item(helper, null);
+      // The rig has two grips but the engine tracks one active item. Park the map in grip B
+      // while the trunk is the active item, then restore map custody after the trunk hand-over.
+      const map = carryIn(H, traveler, kit.tool.clipboard(), 'B', 2.35);
+      map.rotation.set(-0.65, 0.15, 0.12); map.position.set(0, 0.12, 0.16);
+      traveler.item = null; traveler.__hapHeld = null;
+      const trunk = carryIn(H, traveler, kit.travelTrunk(), 'A', 1.0);
+      yield* arrive(H, traveler, spot, { face: { x: spot.x, z: 8 } });
+      yield* lookAround(H, traveler);
+      H.pose(traveler, 'lift'); yield H.wait(Math.max(5, DWELL));
+      if (helper && house) {
+        yield H.walk(helper, { x: spot.x + 1.3, z: spot.z + 0.2 }, { tol: 0.35 });
+        H.face(helper, traveler.root.position); H.face(traveler, helper.root.position);
+        H.pose(helper, 'chat'); H.pose(traveler, 'listen'); yield H.wait(DWELL);
+        H.face(helper, house.door); H.face(traveler, house.door);
+        H.pose(helper, 'point'); yield H.wait(Math.max(5, DWELL));
+        H.pose(helper, 'idle');
+        // Both bodies use the guest/villager navigation, never a straight drive through plaza furniture.
+        const yaw = house.door.yaw ?? 0, dx = Math.sin(yaw), dz = Math.cos(yaw);
+        const porch = { x: house.door.x + dx * 1.3, z: house.door.z + dz * 1.3 };
+        const beside = { x: porch.x + dz * 1.1, z: porch.z - dx * 1.1 };
+        yield [H.walk(traveler, porch, { tol: 0.35, timeout: 120, travelPose: 'carry' }),
+          H.walk(helper, beside, { tol: 0.35, timeout: 120 })];
+        H.face(traveler, helper.root.position); H.face(helper, traveler.root.position);
+        yield H.wait(DWELL);
+        yield H.handOver(traveler, helper, trunk, { house, hand: 'both' });
+        traveler.item = map; traveler.__hapHeld = { hand: 'B' };
+        H.pose(traveler, 'wave'); yield H.wait(DWELL);
+        yield H.returnToOrigin(helper, trunk);
         H.pose(helper, 'idle');
       } else {
-        // Nobody free: the traveler studies the map alone for a moment.
-        yield H.wait(3.5);
+        // No destination/helper: both physical pieces of luggage must still leave with the guest.
+        // Nest the map into the carried trunk off the hand without replacing either mesh.
+        trunk.attach(map);
       }
-
-      // Traveler walks all the way off-screen to the gate at z = 25, still carrying map and pack.
-      const exitPt = streetExit(H, geo);
-      yield H.drive(traveler, [{ x: traveler.position.x, z: traveler.position.z }, exitPt], { speed: 1.8 });
-      H.drop(traveler, { returned: true });
+      yield H.leave(traveler);
     },
   });
 
   // ---- SCENARIO 93: theStatue ----
   R.scenario({
-    id: 'theStatue', cat: 'visitor', maxDur: 200, cooldown: 800, watch: 1.3, dormant: 0.1,
+    id: 'theStatue', cat: 'visitor', maxDur: 240, cooldown: 800, watch: 1.3, dormant: 0.1,
     weight: (c) => (c.free >= 2 ? 1 : 0) * (c.snowy ? 1 : 0.4),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const observers = H.actors(3, { near: street, within: 8, fuzz: 2, min: 2 }) || [];
+      const spot = { x: 0, z: 3.5 };
+      const observers = H.actors(3, { near: spot, fuzz: 3, min: 2 }) || [];
+      if (observers.length < 2) return;
+      const statue = H.guest(['wayfarer']); if (!statue) return;
+      for (const v of observers) if (v.item) H.item(v, null);
+      yield* arrive(H, statue, spot, { face: { x: 0, z: 9 } });
 
-      // The living statue walks in from the gate like anyone else: a silver figure that only later goes still.
-      const entry = streetEntry(H, geo);
-      const statue = makeStranger({ coat: '#d6d8dc', hat: '#b9bcc2', skin: '#cfd2d6' });
-      statue.scale.setScalar(1.25);
-      H.prop(statue, { at: entry, origin: 'offscreen' });
+      // Lock the actual guard clip, not merely the feet: absolutely no idle sway gives the prank away.
+      H.pose(statue, 'guard');
+      yield H.wait(0.7);
+      // Rig.update resets mixer.timeScale and adds breathing every frame, so suspend this guest's
+      // visual update only during the hold. Restore it on reveal AND cleanup; the Brain stays owned by H.
+      const animateStatue = statue.update;
+      statue.update = () => {};
+      H.onEnd(() => { statue.update = animateStatue; });
+      H.puff(spot.x, geo.streetY + 0.35, spot.z, { color: '#dfe4ea', size: 0.3, grow: 1.7, life: 1.0, vy: 0.3, opacity: 0.65 });
+      const positions = [{ x: -1.8, z: 4.2 }, { x: 1.8, z: 4.2 }, { x: 0, z: 5.8 }];
+      yield H.walkAll(observers.map((v, i) => [v, positions[i]]), { tol: 0.35 });
+      for (const v of observers) { H.face(v, spot); H.pose(v, 'chat'); }
+      yield H.wait(Math.max(6.5, DWELL));
 
-      const spot = { x: street.x, z: street.z - 0.4 };
-      yield H.drive(statue, [entry, spot], { speed: 1.5 });
+      // An inquisitive neighbour leans in and points right at the rigid stranger. Still no movement.
+      const closer = observers[0];
+      yield H.walk(closer, { x: -0.85, z: 4.15 }, { tol: 0.25 });
+      H.face(closer, spot); H.pose(closer, 'point');
+      for (const v of observers.slice(1)) H.pose(v, 'listen');
+      yield H.wait(2.4);
 
-      // Freezes stone-still while villagers gather, puzzle and point.
-      H.puff(spot.x, 0.9, spot.z, { color: '#dfe4ea', size: 0.12, grow: 1.6, life: 0.8, vy: 0.3, opacity: 0.55 });
-      const positions = observers.map((_, i) => ({
-        x: spot.x + Math.cos((i / Math.max(1, observers.length)) * Math.PI * 2) * 2.2,
-        z: spot.z + Math.sin((i / Math.max(1, observers.length)) * Math.PI * 2) * 2.2,
-      }));
-      yield H.walkAll(observers.map((v, i) => [v, positions[i]]));
-      for (const v of observers) { H.face(v, statue.position); H.pose(v, 'chat'); }
-      H.notice(spot, { radius: 14, prob: 0.9 });
-      yield H.wait(7 + Math.random() * 4);
-
-      // One comes closer, squints and points - still nothing. The statue holds the pose.
-      const closer = observers[0] || null;
-      if (closer) {
-        yield H.walk(closer, { x: spot.x + 0.9, z: spot.z + 1.0 });
-        H.face(closer, statue.position);
-        H.pose(closer, 'point');
-        yield H.wait(2.4);
-        H.pose(closer, 'cheer');
-      }
-      yield H.wait(1.6);
-
-      // Show over: the statue calmly walks back out past the gate at z = 25, then is released.
+      // A big two-arm reveal, followed by a clear recoil, then shared laughter.
+      statue.update = animateStatue;
+      H.pose(statue, 'cheer');
+      for (const v of observers) H.react(v, 'startle', { strength: 1 });
+      yield H.wait(1.5);
+      yield H.walkAll(observers.map((v, i) => [v, { x: positions[i].x * 1.25, z: positions[i].z + 0.7 }]), { speed: 1.6, tol: 0.25 });
+      yield H.wait(1.0);
+      for (const v of observers) { H.face(v, spot); H.pose(v, 'cheer'); }
+      yield H.wait(3.2);
+      H.pose(statue, 'bow');
+      yield H.wait(3.2);
+      H.pose(statue, 'idle');
       for (const v of observers) H.pose(v, 'idle');
-      const exitPt = streetExit(H, geo);
-      yield H.drive(statue, [{ x: statue.position.x, z: statue.position.z }, exitPt], { speed: 1.6 });
-      H.drop(statue, { returned: true });
+      yield H.leave(statue);
     },
   });
 
   // ---- SCENARIO 94: fortuneTeller ----
+  // A woman in a plum shawl wheels a crystal table in from the edge of town, sets up in the open street, beckons, and gives readings:
+  // she raises her hands over the crystal, it flares, the customer reacts. Then she wheels the table out the other side.
   R.scenario({
-    id: 'fortuneTeller', cat: 'visitor', maxDur: 195, cooldown: 750, watch: 1.4, dormant: 0,
+    id: 'fortuneTeller', cat: 'visitor', maxDur: 260, cooldown: 750, watch: 1.4, dormant: 0,
     weight: (c) => (c.watched ? 1 : 0) * (c.free >= 1 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const curious = H.actors(2, { near: street, within: 9, fuzz: 3, min: 1 }) || [];
-
-      // Teller walks in from the off-screen gate with the real Blender crystal table driven in lockstep beside
-      // them: the table enters out of frame and is never conjured at the reading spot.
-      const entry = streetEntry(H, geo);
-      const teller = H.prop(makeStranger({ coat: '#8a3a6a', hat: '#6a1a4a' }), { at: entry, origin: 'offscreen' });
-      const table = H.prop(kit.crystalTable(), { at: { x: entry.x + 0.95, z: entry.z + 0.3 }, origin: 'offscreen' });
-
-      const spot = { x: street.x, z: street.z - 0.9 };
-      yield [
-        H.drive(teller, [entry, { x: spot.x + 0.15, z: spot.z + 1.05 }], { speed: 1.7 }),
-        H.drive(table, [{ x: entry.x + 0.95, z: entry.z + 0.3 }, { x: spot.x + 1.15, z: spot.z - 0.35 }], { speed: 1.7 }),
-      ];
-      faceTo(teller, { x: spot.x + 0.2, z: spot.z + 4 });
-
-      // Curious villagers come for a reading, palms out, one at a time.
+      const street = H.streetPt({ z0: 1, z1: 6 });             // the open foreground: big on the screen, clear of the fire crowd and the string lights
+      const curious = H.actors(2, { near: street, within: 14, fuzz: 3, min: 1 }) || [];
+      const teller = H.guest(['madame']); if (!teller) return;
+      const crystal = kit.crystalTable(); crystal.scale.multiplyScalar(1.3);
+      const table = wheeled(H, teller, crystal, { back: 1.2 });
+      const spot = { x: street.x, z: street.z };
+      yield* arrive(H, teller, spot, { face: { x: spot.x, z: spot.z + 6 } });
+      table.userData.follow.back = -1.05;                      // she stands behind her table: it swings round to the front
+      // beckoning: arms up, a look to each side, a glint over the crystal so the street can see what she is selling
+      H.pose(teller, 'wave'); H.notice(spot, { radius: 14, prob: 0.8 });
+      H.puff(spot.x, 1.0, spot.z + 1.0, { color: '#c9a6e8', size: 0.1, grow: 1.5, life: 0.8, vy: 0.4, opacity: 0.55 });
+      yield H.wait(1.6); H.pose(teller, 'idle');
       for (const v of curious) {
-        yield H.walk(v, { x: spot.x + 0.85, z: spot.z + 1.85 });
-        H.face(v, teller.position);
-        H.pose(v, 'reach');
-        yield H.wait(0.8);
-        H.pose(v, 'listen');
-        H.puff(spot.x + 1.05, 0.95, spot.z + 0.35, {
-          color: '#c9a6e8', size: 0.08, grow: 1.5, life: 0.7, vy: 0.35, opacity: 0.5,
-        });
-        yield H.wait(2.4 + Math.random() * 2.2);
-        H.pose(v, 'cheer');
-        yield H.wait(0.8);
+        yield H.walk(v, { x: spot.x + 0.9, z: spot.z + 1.7 }, { tol: 0.4 });
+        H.face(v, spot); H.pose(v, 'reach');                    // palms out
+        H.face(teller, v.root.position); H.pose(teller, 'cast'); // her hands over the crystal
+        yield H.wait(1.2);
+        for (let i = 0; i < 3; i++) { H.puff(spot.x + 0.1, 1.05, spot.z + 0.5, { color: '#d9b8ff', size: 0.16, grow: 1.7, life: 0.9, vy: 0.5, opacity: 0.7 }); yield H.wait(0.9); }
+        yield H.wait(Math.max(0, DWELL - 3.9));
+        H.pose(teller, 'idle'); H.pose(v, curious.indexOf(v) % 2 ? 'cheer' : 'shrug');
+        yield H.wait(1.6);
+        H.pose(v, 'idle');
       }
-
-      H.notice(spot, { radius: 12, prob: 0.65 });
-      yield H.wait(6 + Math.random() * 5);
-
+      table.userData.follow.back = 1.3;                        // packed up: the table trails her again
+      yield H.leave(teller);
+      table.userData.follow.stop = true; H.drop(table, { returned: true });
       for (const v of curious) H.pose(v, 'idle');
-
-      // Teller and table drive all the way back off-screen to the gate (z = 25) before either is dropped.
-      const exitPt = streetExit(H, geo);
-      yield [
-        H.drive(teller, [{ x: teller.position.x, z: teller.position.z }, { x: exitPt.x + 0.15, z: OFF_Z }], { speed: 1.8 }),
-        H.drive(table, [{ x: table.position.x, z: table.position.z }, { x: exitPt.x + 1.15, z: OFF_Z + 0.3 }], { speed: 1.8 }),
-      ];
-      H.drop(teller, { returned: true });
-      H.drop(table, { returned: true });
     },
   });
 
   // ---- SCENARIO 95: puppetShow ----
   R.scenario({
-    id: 'puppetShow', cat: 'visitor', maxDur: 185, cooldown: 700, watch: 1.2, dormant: 0.25,
+    id: 'puppetShow', cat: 'visitor', maxDur: 300, cooldown: 700, watch: 1.2, dormant: 0.25,
     weight: (c) => (c.free >= 2 ? 1 : 0) * (c.kids ? 1.5 : 0.8),
     *run(H) {
-      const street = H.streetPt({ z0: -20, z1: 0 });
-      const kids = H.actors(2, { kid: true, near: street, within: 8, fuzz: 3, min: 1 })
-        || H.actors(2, { near: street, within: 8 })
-        || [];
-
-      // Showman AND the real Blender puppet booth both enter from the off-screen gate and drive together to
-      // the pitch - nothing is built on the street once children are watching.
-      const entry = streetEntry(H, geo);
-      const showman = H.prop(makeStranger({ coat: '#a0602a', hat: '#805a2a' }), { at: entry, origin: 'offscreen' });
-      const booth = H.prop(kit.puppetBooth(), { at: { x: entry.x + 0.85, z: entry.z + 0.2 }, origin: 'offscreen' });
-
-      const spot = { x: street.x, z: street.z - 1.2 };
-      yield [
-        H.drive(showman, [entry, { x: spot.x, z: spot.z + 1.05 }], { speed: 1.7 }),
-        H.drive(booth, [{ x: entry.x + 0.85, z: entry.z + 0.2 }, spot], { speed: 1.7 }),
-      ];
-      faceTo(showman, { x: spot.x, z: spot.z + 4 });
-
-      // Kids gather in front of the booth and sit down.
-      const positions = kids.map((_, i) => ({ x: spot.x + (i - 0.5) * 1.45, z: spot.z + 2.1 }));
-      yield H.walkAll(kids.map((v, i) => [v, positions[i]]));
+      const showman = H.guest(['pedlar']); if (!showman) return;
+      const spot = { x: 0, z: 1.5 };
+      const kids = H.actors(3, { kid: true, near: spot, within: 45, fuzz: 2, min: 2 }) || [];
+      for (const v of kids) if (v.item) H.item(v, null);
+      const theatre = kit.puppetBooth(); theatre.scale.multiplyScalar(1.35);
+      const booth = wheeled(H, showman, theatre, { back: -1.4 });
+      // The little glove puppets ride inside the incoming booth, then rise into its window.
+      const puppetShowPuppets = ['#ef7059', '#65b7d7'].map((color, i) => {
+        const puppet = new THREE.Group();
+        puppet.add(rbox(0.22, 0.28, 0.16, color, { r: 0.05 }));
+        const head = ball(0.13, '#f5d7b0'); head.position.y = 0.23; puppet.add(head);
+        puppet.position.set(i ? 0.25 : -0.25, 0.45, 0.34);
+        booth.add(puppet); return puppet;
+      });
+      yield* arrive(H, showman, spot, { face: { x: 0, z: 6 } });
+      booth.userData.follow.back = -1.25;
+      H.pose(showman, 'wave'); yield H.wait(1.5);
+      const seats = [{ x: -1.6, z: 4.4 }, { x: 0, z: 5.2 }, { x: 1.6, z: 4.4 }];
+      yield H.walkAll(kids.map((v, i) => [v, seats[i]]));
       for (const v of kids) { H.face(v, booth.position); H.pose(v, 'sit'); }
-
-      // Show time: little puppet beats pop above the booth.
-      H.notice(spot, { radius: 12, prob: 0.8 });
-      yield H.wait(3 + Math.random() * 2);
-      for (let i = 0; i < 5; i++) {
-        H.puff(spot.x + (i % 2 ? 0.28 : -0.28), 1.55, spot.z + 0.1, {
-          color: '#e8c46a', size: 0.09, grow: 1.4, life: 0.55, vy: 0.5, opacity: 0.6,
+      H.pose(showman, 'cast');
+      let performing = true;
+      const puppetShowMotion = H.each((dt, t) => {
+        if (!performing) return true;
+        booth.rotation.z = Math.sin(t * 5) * 0.065;
+        booth.position.y = geo.streetY + Math.abs(Math.sin(t * 4)) * 0.065;
+        puppetShowPuppets.forEach((p, i) => {
+          p.position.y = 1.08 + Math.sin(t * 5 + i * Math.PI) * 0.12;
+          p.rotation.z = Math.sin(t * 6 + i * Math.PI) * 0.3;
         });
-        yield H.wait(1.6 + Math.random() * 0.9);
+        return false;
+      });
+      // Six distinct exchanges lasting almost eleven seconds, with colour rising from the puppets.
+      for (let beat = 0; beat < 6; beat++) {
+        H.pose(showman, beat % 2 ? 'chat' : 'cast');
+        H.puff(booth.position.x + (beat % 2 ? 0.3 : -0.3), 1.75, booth.position.z, { color: beat % 2 ? '#70d0f0' : '#ff9275', size: 0.2, grow: 1.8, life: 1.1, vy: 0.65, opacity: 0.85 });
+        yield H.wait(1.8);
       }
-      yield H.wait(2.5);
-
-      // Big finish: the kids cheer, then drift off.
-      for (const v of kids) { H.pose(v, 'cheer'); yield H.wait(0.25); }
-      yield H.wait(1.8);
-      for (const v of kids) {
-        H.pose(v, 'idle');
-        yield H.walk(v, H.streetPt({ z0: -24, z1: 6 }));
-      }
-
-      // Showman and booth drive all the way back off-screen (z = 25) before both are dropped.
-      const exitPt = streetExit(H, geo);
-      yield [
-        H.drive(showman, [{ x: showman.position.x, z: showman.position.z }, { x: exitPt.x, z: OFF_Z }], { speed: 1.8 }),
-        H.drive(booth, [{ x: booth.position.x, z: booth.position.z }, { x: exitPt.x + 0.85, z: OFF_Z + 0.2 }], { speed: 1.8 }),
-      ];
-      H.drop(showman, { returned: true });
-      H.drop(booth, { returned: true });
+      performing = false; puppetShowMotion.done = true;
+      booth.rotation.z = 0; booth.position.y = geo.streetY;
+      // Puppets sink back inside: the show is physically packed, not deleted in view.
+      let packT = 0;
+      yield { tick(dt) {
+        packT += dt; const k = Math.min(1, packT / 1.1);
+        for (const p of puppetShowPuppets) p.position.y = 1.08 - k * 0.63;
+        return k >= 1;
+      } };
+      for (const v of kids) H.pose(v, 'cheer');
+      booth.userData.follow.back = 0; booth.userData.follow.side = 1.5;
+      yield H.wait(1.3);
+      H.pose(showman, 'bow');
+      let puppetShowBow = 0;
+      yield { tick(dt) {
+        puppetShowBow += dt;
+        showman.root.rotation.x = 0.65 * Math.min(1, puppetShowBow / 0.65, Math.max(0, (DWELL - puppetShowBow) / 0.65));
+        return puppetShowBow >= DWELL;
+      } };
+      showman.root.rotation.x = 0;
+      for (const v of kids) H.pose(v, 'idle');
+      booth.userData.follow.back = 1.4; booth.userData.follow.side = 0;
+      yield H.wait(1.2);
+      yield H.leave(showman);
+      booth.userData.follow.stop = true; H.drop(booth, { returned: true });
     },
   });
 
@@ -499,102 +421,146 @@ export default function register(R) {
     id: 'mailCoach', cat: 'visitor', maxDur: 195, cooldown: 600, watch: 1.0, dormant: 0.3,
     weight: (c) => (c.night > 0.7 ? 0 : 1) * (c.free >= 1 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const collectors = H.actors(2, { near: street, within: 7, fuzz: 2 }) || [];
+      const stop = { x: 0, z: 3.2 };
+      const collectors = H.actors(2, { near: stop, within: 18, fuzz: 2, min: 2 }) || [];
+      if (collectors.length < 2) return;
+      const driver = H.guest(['pedlar']); if (!driver) return;
+      for (const v of collectors) if (v.item) H.item(v, null);
 
-      // The coach rolls in from the off-screen gate ALREADY loaded: two real Blender mail sacks and a parcel
-      // ride on the bed as children of the coach, so no mail is manufactured in the street.
-      const entry = streetEntry(H, geo);
-      const coach = H.prop(kit.cart(), { at: entry, yaw: Math.PI, origin: 'offscreen' });
+      // There is a person pulling this coach. Its whole manifest rides in from the gate.
+      const coach = wheeled(H, driver, kit.cart(), { back: 1.4 });
       const sacks = [kit.tool.mailSack(), kit.tool.mailSack()];
-      sacks[0].position.set(0.18, 0.56, -0.5);
-      sacks[0].rotation.y = 0.4;
-      sacks[1].position.set(-0.18, 0.56, -0.08);
-      sacks[1].rotation.y = -0.3;
-      for (const s of sacks) {
-        H.enrollCargo(coach, s);
-        coach.add(s);
+      for (let i = 0; i < sacks.length; i++) {
+        const sack = sacks[i];
+        sack.userData.authoredScale = (sack.userData.authoredScale ?? 1) * 2;
+        sack.scale.setScalar(sack.userData.authoredScale);
+        sack.position.set(i ? -0.2 : 0.2, 0.56, i ? 0.05 : -0.5);
+        H.enrollCargo(coach, sack); coach.add(sack);
       }
       const parcel = kit.wrappedParcel();
-      parcel.position.set(0.02, 0.58, 0.38);
-      parcel.rotation.y = 0.2;
-      parcel.scale.setScalar(0.85);
-      H.enrollCargo(coach, parcel);
-      coach.add(parcel);
+      parcel.position.set(0.02, 0.58, 0.5);
+      H.enrollCargo(coach, parcel); coach.add(parcel);
+      yield* arrive(H, driver, stop, { face: { x: 0, z: 7 } });
+      yield H.wait(0.5); coach.userData.follow.stop = true;
+      H.pose(driver, 'wave'); H.notice(stop, { radius: 12, prob: 0.7 });
+      yield H.wait(1.5);
+      yield H.walkAll(collectors.map((v, i) => [v, { x: i ? -1.15 : 1.15, z: 4.15 }]));
+      for (const v of collectors) { H.face(v, stop); H.pose(v, 'listen'); }
 
-      const stop = { x: street.x + 0.4, z: street.z - 1.4 };
-      yield H.drive(coach, [entry, stop], { speed: 2.0 });
-      faceTo(coach, { x: stop.x, z: stop.z - 3 });
-
-      // Villagers walk up to the coach and lift real mail sacks off the bed into their hands.
-      const held = [];
+      // The driver lifts each incoming sack from the bed and gives it to its collector.
       for (let i = 0; i < collectors.length; i++) {
-        const v = collectors[i];
-        yield H.walk(v, { x: stop.x + 1.05 + i * 0.55, z: stop.z + 1.15 });
-        H.face(v, coach.position);
-        H.pose(v, 'lift');
-        yield H.wait(0.5);
-        // Hand over the exact sack that rode in on the bed, from its current world position.
-        const cargo = sacks[i];
-        const fromWorld = cargo.getWorldPosition(new THREE.Vector3());
-        cargo.position.set(0, 0, 0);
-        cargo.rotation.set(0, 0, 0);
-        const sack = H.item(v, cargo, 'A', { fromWorld, dur: 0.3, origin: 'carried' });
-        H.pose(v, 'carry');
-        held.push([v, sack]);
-        yield H.wait(0.4);
+        H.face(driver, coach.position); H.pose(driver, 'lift');
+        H.item(driver, sacks[i], 'both', { origin: 'carried' });
+        yield H.wait(1.0);
+        yield H.handOver(driver, collectors[i], sacks[i], { hand: 'both', house: H.nearestHouse(collectors[i].root.position, { visible: true }) });
+        yield H.wait(DWELL);
       }
-      yield H.wait(1.2);
-
-      // Each collector carries their sack inside the nearest real house door, in parallel.
-      if (held.length) yield held.map(([v, sack]) => carryInside(H, v, sack, stop));
-      else yield H.wait(2.0);
-
-      // Coach rolls all the way back off-screen to the gate (z = 25) before it is dropped.
-      const exitPt = streetExit(H, geo);
-      yield H.drive(coach, [{ x: coach.position.x, z: coach.position.z }, exitPt], { speed: 2.1 });
-      H.drop(coach, { returned: true });
+      yield H.wait(DWELL + 1);                               // two collectors, two full sacks; parcel stays aboard
+      yield collectors.map((v, i) => carryInside(H, v, sacks[i], v.root.position));
+      for (const v of collectors) H.pose(v, 'idle');
+      H.face(driver, coach.position); H.pose(driver, 'look');
+      yield H.wait(DWELL);                                  // check the now-lighter bed before continuing the round
+      coach.userData.follow = H.follow(coach, driver, { back: 1.4 });
+      yield H.leave(driver);
+      coach.userData.follow.stop = true; H.drop(coach, { returned: true });
     },
   });
 
   // ---- SCENARIO 97: bearAtTheEdge ----
+  // Wildlife, NOT a visiting person: a heavy four-footed silhouette, round ears and a pale muzzle.
+  // Authored facing +Z; hip pivots let the feet actually stride instead of sliding a rigid toy.
+  function bearAtTheEdgeAnimal() {
+    const root = new THREE.Group(), torso = new THREE.Group();
+    root.name = 'brownBear'; root.add(torso);
+    const fur = '#493024', dark = '#302018';
+    const body = rbox(0.62, 0.56, 0.95, fur, { r: 0.22 });
+    body.position.set(0, 0.67, -0.12); torso.add(body);
+    const shoulders = ball(0.36, fur, { ws: 12, hs: 10 });
+    shoulders.scale.set(1, 1.12, 0.9); shoulders.position.set(0, 0.77, 0.2); torso.add(shoulders);
+    const head = new THREE.Group(); head.position.set(0, 0.88, 0.43); torso.add(head);
+    const skull = ball(0.24, fur, { ws: 12, hs: 10 }); skull.scale.set(1, 0.9, 1.1); head.add(skull);
+    const muzzle = rbox(0.26, 0.18, 0.25, '#aa8261', { r: 0.075 });
+    muzzle.position.set(0, -0.07, 0.24); head.add(muzzle);
+    const nose = ball(0.065, '#201a18', { ws: 8, hs: 6 }); nose.position.set(0, -0.035, 0.36); head.add(nose);
+    for (const side of [-1, 1]) {
+      const ear = ball(0.09, fur, { ws: 10, hs: 8 }); ear.position.set(side * 0.18, 0.2, -0.03); head.add(ear);
+      const eye = ball(0.022, '#130f0d', { ws: 6, hs: 6 }); eye.position.set(side * 0.18, 0.035, 0.17); head.add(eye);
+    }
+    const legs = [];
+    for (const [side, end] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+      const hip = new THREE.Group(); hip.position.set(side * 0.23, 0.52, end * 0.34 - 0.08);
+      const leg = cyl(0.105, 0.09, 0.4, dark, 8); leg.position.y = -0.19; hip.add(leg);
+      const paw = rbox(0.19, 0.13, 0.25, dark, { r: 0.05 }); paw.position.set(0, -0.43, 0.055); hip.add(paw);
+      root.add(hip); legs.push({ hip, phase: side * end > 0 ? 0 : Math.PI });
+    }
+    const tail = ball(0.075, fur, { ws: 8, hs: 6 }); tail.position.set(0, 0.72, -0.61); torso.add(tail);
+    return { root, torso, head, legs };
+  }
   R.scenario({
-    id: 'bearAtTheEdge', cat: 'visitor', maxDur: 175, cooldown: 800, watch: 1.0, dormant: 0.1,
+    id: 'bearAtTheEdge', cat: 'visitor', maxDur: 240, cooldown: 800, watch: 1.0, dormant: 0.1,
     weight: (c) => (c.free >= 2 ? 1 : 0) * (c.snowy ? 1 : 0.5),
     *run(H) {
-      const street = H.streetPt({ z0: -20, z1: 4 });
-      const watchers = H.actors(2, { near: street, within: 11, fuzz: 3, min: 1 }) || [];
-
-      // A large, distant bear figure spawns beyond the left frame edge (|x| = 28) and ambles across the far
-      // tree-line to beyond the right frame edge (x = 28), so it is off-screen at both ends.
-      const start = { x: -28, z: FAR_Z + 3 };
-      const bear = H.prop(makeStranger({ coat: '#3a2a1a', hat: '#1a1a1a', skin: '#4a3a2a' }), { at: start, origin: 'offscreen' });
-      bear.scale.setScalar(1.9); // Larger, distant
-
-      // Villagers nearby notice and react calmly.
-      for (const v of watchers) {
-        H.face(v, bear.position);
-        H.pose(v, 'notice');
-        yield H.wait(0.6);
-      }
-      for (const v of watchers) H.pose(v, 'point');
-      yield H.wait(2.4);
-
-      // They back away slowly while the bear ambles along the tree-line.
-      for (const v of watchers) {
-        H.pose(v, 'idle');
-        yield H.walk(v, { x: v.x + (Math.random() - 0.5) * 3, z: v.z + 2 }, { speed: 0.8 });
-      }
-
-      // Bear wanders all the way off the right edge of the frame.
-      yield H.drive(bear, [
-        start,
-        { x: -8, z: FAR_Z + 1.4 },
-        { x: 28, z: FAR_Z - 2 },
-      ], { speed: 0.65 });
-
-      for (const v of watchers) H.pose(v, 'idle');
+      const street = { x: 0, z: 0.5 };
+      // Two adults: no child is cast, so nobody can be left unprotected at the edge of town.
+      const watchers = H.actors(2, { kid: false, near: street, within: 14, fuzz: 2, min: 2 });
+      if (!watchers) return;
+      for (const v of watchers) if (v.item) H.item(v, null);
+      const animal = bearAtTheEdgeAnimal();
+      const start = { x: -32, z: -47 }, exit = { x: 32, z: -46.5 };
+      const bear = H.prop(animal.root, { at: start, yaw: Math.PI / 2, origin: 'offscreen' });
+      let ambling = true, sniffing = false, watching = false, settled = false, alive = true, phase = 0, lift = 0;
+      H.each((dt, t) => {
+        if (!alive) return true;
+        if (ambling) phase += dt * 4.7;
+        lift += ((sniffing ? 1 : 0) - lift) * Math.min(1, dt * 3);
+        for (const leg of animal.legs) leg.hip.rotation.x = ambling ? Math.sin(phase + leg.phase) * 0.43 : 0;
+        animal.torso.position.y = ambling ? Math.cos(phase * 2) * 0.026 : Math.sin(t * 2) * 0.009;
+        animal.torso.rotation.z = ambling ? Math.sin(phase) * 0.035 : 0;
+        animal.head.rotation.x = -lift * 0.55;
+        animal.head.rotation.y = sniffing ? Math.sin(t * 1.7) * 0.2 : Math.sin(phase) * 0.09;
+        if (watching) for (const v of watchers) { H.look(v, bear.position); if (settled) H.face(v, bear.position); }
+        return false;
+      });
+      const reaction = H.sub(function* () {
+        // Walk to the open street while the bear is still approaching from the far left.
+        yield H.walkAll(watchers.map((v, i) => [v, { x: -1.1 + i * 2.2, z: 0.5 + i * 0.7 }]), { speed: 1, timeout: 65 });
+        yield H.wait(14); // wait for the bear to reach the first open sightline, not an alarm at an empty gate
+        watching = true; settled = true;
+        for (const v of watchers) { H.face(v, bear.position); H.pose(v, 'look'); }
+        yield H.wait(1.5); // the pair freezes, not a charge or a chase
+        H.pose(watchers[0], 'point');
+        yield H.wait(6);
+        H.pose(watchers[0], 'guard'); H.pose(watchers[1], 'point');
+        yield H.wait(1.4);
+        // Slow retreat toward the plaza/houses, increasing the distance from the tree line.
+        // Walk rather than teleport: the glances over their shoulders remain trained on the animal.
+        settled = false;
+        yield H.walkAll(watchers.map((v, i) => [v, { x: -1.5 + i * 3, z: 5 + i * 0.8 }]), { speed: 0.55, timeout: 55 });
+        settled = true;
+        for (const v of watchers) { H.face(v, bear.position); H.pose(v, 'look'); }
+      });
+      const crossing = H.sub(function* () {
+        yield H.drive(bear, [start, { x: -14, z: -46.5 }], { speed: 0.8, raw: true });
+        ambling = false; sniffing = true;
+        yield H.wait(5); // all four feet planted; head lifts and scents the air for a readable dwell
+        sniffing = false; ambling = true;
+        yield H.drive(bear, [bear.position.clone(), { x: 0, z: -46 }], { speed: 0.8, raw: true });
+        ambling = false; sniffing = true;
+        yield H.wait(4);
+        sniffing = false; ambling = true;
+        yield H.drive(bear, [bear.position.clone(), exit], { speed: 0.8, raw: true });
+        ambling = false;
+      });
+      yield [crossing, reaction];
+      // Do not relax until the animal has left the frame; nothing vanishes on the tree line.
+      watching = false; alive = false;
       H.drop(bear, { returned: true });
+      for (const v of watchers) {
+        H.look(v, null); H.pose(v, 'shrug');
+        H.puff(v.x, v.root.position.y + 1.1, v.z + 0.25, { color: '#e8edf0', size: 0.12, grow: 1.5, life: 1.2, vy: 0.25, opacity: 0.55 });
+      }
+      yield H.wait(3.5);
+      for (const v of watchers) H.pose(v, 'idle');
     },
   });
 
@@ -641,117 +607,65 @@ export default function register(R) {
 
   // ---- SCENARIO 99: tinkerAndKettle ----
   R.scenario({
-    id: 'tinkerAndKettle', cat: 'visitor', maxDur: 205, cooldown: 700, watch: 1.1, dormant: 0.3,
+    id: 'tinkerAndKettle', cat: 'visitor', maxDur: 360, cooldown: 700, watch: 1.1, dormant: 0.3,
     weight: (c) => (c.free >= 2 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -20, z1: -4 });
-      const waiters = H.actors(2, { near: street, within: 9, fuzz: 3, min: 1 }) || [];
-
-      // Tinker and the real Blender toolbox enter together from the off-screen gate and set up in the street.
-      const entry = streetEntry(H, geo);
-      const tinker = H.prop(makeStranger({ coat: '#7a6a4a', hat: '#6a5a3a' }), { at: entry, origin: 'offscreen' });
-      const toolbox = H.prop(kit.toolbox(), { at: { x: entry.x + 0.8, z: entry.z + 0.25 }, origin: 'offscreen' });
-      // Use the actual hammer stocked by the engine, never a replacement made at the repair spot.
+      const spot = { x: 0, z: 3.3 };
+      const waiters = H.actors(2, { near: spot, fuzz: 3, min: 2 }) || [];
+      if (waiters.length < 2) return;
+      const tinker = H.guest(['pedlar']); if (!tinker) return;
+      for (const v of waiters) if (v.item) H.item(v, null);
+      const toolbox = wheeled(H, tinker, kit.toolbox(), { back: 1.2, side: -0.8 });
+      // The stocked hammer is the only hammer: it rides in the box, then goes into a real rigged hand.
       const hammer = toolbox.children.find((child) => child.userData.propName === 'hammer');
-      hammer.position.set(0.08, 0.24, 0);
-      hammer.rotation.z = -0.4;
       hammer.visible = true;
+      hammer.userData.authoredScale = (hammer.userData.authoredScale ?? 1) * 1.8;
+      hammer.scale.multiplyScalar(1.8);
       H.enrollCargo(toolbox, hammer);
+      yield* arrive(H, tinker, spot, { face: { x: spot.x, z: spot.z + 5 } });
+      toolbox.userData.follow.stop = true;
+      H.pose(tinker, 'wave'); yield H.wait(1.3); H.pose(tinker, 'idle');
 
-      const spot = { x: street.x, z: street.z };
-      yield [
-        H.drive(tinker, [entry, { x: spot.x - 0.25, z: spot.z + 1.0 }], { speed: 1.8 }),
-        H.drive(toolbox, [{ x: entry.x + 0.8, z: entry.z + 0.25 }, { x: spot.x + 0.75, z: spot.z + 0.85 }], { speed: 1.8 }),
-      ];
-      faceTo(tinker, { x: spot.x - 0.25, z: spot.z + 4 });
+      const kettles = yield waiters.map((v) => H.fetchFromDoor(v, () => {
+        const kettle = kit.tool.kettle();
+        kettle.userData.authoredScale = (kettle.userData.authoredScale ?? 1) * 2;
+        kettle.scale.multiplyScalar(2);
+        return kettle;
+      }, { hand: 'A', house: H.nearestHouse(v.root.position, { visible: true }) }));
+      const queue = [{ x: -1.8, z: 4.5 }, { x: 1.8, z: 4.5 }];
+      yield H.walkAll(waiters.map((v, i) => [v, queue[i]]), { travelPose: 'carry', tol: 0.4 });
+      H.face(tinker, toolbox.position); H.pose(tinker, 'reach');
+      yield H.wait(0.4);
+      const hammerWorld = hammer.getWorldPosition(new THREE.Vector3());
+      H.item(tinker, hammer, 'A', { fromWorld: hammerWorld, origin: 'carried', dur: 0.35 });
+      yield H.wait(0.5);
+      yield H.walk(tinker, spot, { tol: 0.2 });
 
-      // Meanwhile the waiting villagers fetch their real kettles from their nearest house doors in parallel.
-      const kettles = waiters.length
-        ? yield waiters.map((v) => H.fetchFromDoor(v, () => kit.tool.kettle(), { hand: 'A' }))
-        : [];
-
-      // Queue up beside the toolbox to have kettles mended.
-      const queue = waiters.map((_, i) => ({ x: spot.x - 0.9 - i * 1.2, z: spot.z + 0.9 }));
-      if (waiters.length) yield H.walkAll(waiters.map((v, i) => [v, queue[i]]), { travelPose: 'carry' });
-
-      // Put each real kettle on the work spot and swing the same incoming hammer over it.
-      for (let i = 0; i < waiters.length; i++) {
+      for (let i = 0; i < 2; i++) {
         const v = waiters[i];
-        yield H.walk(v, { x: spot.x - 0.35, z: spot.z + 0.95 }, { travelPose: 'carry' });
-        const kettle = yield H.stageProp(v, kettles[i], { x: spot.x + 0.12, z: spot.z + 0.85 });
+        const workPt = { x: 0.65, z: 3.9 };
+        yield H.walk(v, { x: i ? 1.8 : -1.2, z: 4.5 }, { tol: 0.25, travelPose: 'carry' });
+        const kettle = yield H.stageProp(v, kettles[i], workPt);
+        yield H.walk(v, { x: i ? 2 : -1.8, z: 4.6 }, { tol: 0.25 });
+        H.face(v, spot); H.pose(v, 'listen');
+        H.face(tinker, workPt); H.pose(tinker, 'hammer');
         const target = new THREE.Box3().setFromObject(kettle).getCenter(new THREE.Vector3());
-        faceTo(tinker, target);
-        H.face(v, target);
-        H.pose(v, 'listen');
-        tinker.attach(hammer);
-        const from = hammer.position.clone();
-        const hand = tinker.worldToLocal(target.clone().add(new THREE.Vector3(0, 0.22, 0)));
-        const arm = tinker.children.find((child) => child.userData.isArmR);
-        const shoulder = new THREE.Vector3(0.2, 0.5, 0), armAxis = new THREE.Vector3(0, 1, 0);
-        const reachHammer = () => {
-          const reach = hammer.position.clone().sub(shoulder);
-          arm.position.copy(shoulder).add(hammer.position).multiplyScalar(0.5);
-          arm.scale.y = reach.length() / 0.3;
-          arm.quaternion.setFromUnitVectors(armAxis, reach.normalize());
-        };
-        let liftT = 0;
-        yield { tick(dt) {
-          liftT += dt;
-          const k = Math.min(1, liftT / 0.4);
-          hammer.position.lerpVectors(from, hand, k * k * (3 - 2 * k));
-          reachHammer();
-          return k >= 1;
-        } };
-        for (let beat = 0; beat < 3; beat++) {
-          let swingT = 0;
-          yield { tick(dt) {
-            swingT += dt;
-            const k = Math.min(1, swingT / 0.65), swing = Math.sin(k * Math.PI);
-            hammer.position.copy(hand);
-            hammer.position.y += swing * 0.16;
-            hammer.rotation.set(-0.8 + swing * 1.2, 0, -0.25);
-            reachHammer();
-            return k >= 1;
-          } };
-          H.puff(target.x, target.y, target.z, {
-            color: '#ffd27a', size: 0.09, grow: 1.4, life: 0.4, vy: 0.55, opacity: 0.85,
-          });
-          yield H.wait(0.15);
-        }
-        arm.position.copy(shoulder);
-        arm.scale.y = 1;
-        arm.rotation.set(0, 0, Math.PI / 2);
-        // Return the hammer to its incoming toolbox without changing mesh identity or size.
-        toolbox.attach(hammer);
-        const handFrom = hammer.position.clone();
-        const packed = new THREE.Vector3(0.08, 0.24, 0);
-        let packT = 0;
-        yield { tick(dt) {
-          packT += dt;
-          const k = Math.min(1, packT / 0.4);
-          hammer.position.lerpVectors(handFrom, packed, k * k * (3 - 2 * k));
-          return k >= 1;
-        } };
-        hammer.rotation.set(0, 0, -0.4);
+        H.work(tinker, { x: target.x, y: target.y, z: target.z }, {
+          kind: 'hammer', rate: 4.8, amp: 0.65, lean: 0.38,
+          onStrike: (p) => H.puff(p.x, p.y, p.z, { color: '#ffd27a', size: 0.16, grow: 1.6, life: 0.5, vy: 0.65, opacity: 0.9 }),
+        });
+        yield H.wait(Math.max(5.2, DWELL));
+        H.stopWork(tinker); H.pose(tinker, 'idle');
         kettles[i] = yield H.pickupProp(v, kettle, { hand: 'A' });
-        H.pose(v, 'cheer');
-        yield H.wait(0.7);
-        if (i < waiters.length - 1) yield H.walk(v, queue[i + 1]);
+        H.pose(v, 'cheer'); yield H.wait(1.8);
+        // The same kettle is carried home to its recorded source door, never swapped or discarded.
+        yield H.returnToOrigin(v, kettles[i]);
+        H.pose(v, 'idle');
       }
-      yield H.wait(1.0);
-
-      // Mended kettles are carried back inside their own house doors, in parallel.
-      if (kettles.length) yield kettles.map((k) => H.returnToOrigin(k.ch, k));
-      else yield H.wait(1.2);
-      for (const v of waiters) H.pose(v, 'idle');
-
-      // Tinker and toolbox leave together, all the way off-screen to the gate (z = 25).
-      const exitPt = streetExit(H, geo);
-      yield [
-        H.drive(tinker, [{ x: tinker.position.x, z: tinker.position.z }, { x: exitPt.x - 0.25, z: OFF_Z }], { speed: 1.8 }),
-        H.drive(toolbox, [{ x: toolbox.position.x, z: toolbox.position.z }, { x: exitPt.x + 0.8, z: OFF_Z + 0.25 }], { speed: 1.8 }),
-      ];
-      H.drop(tinker, { returned: true });
+      yield H.packInto(tinker, toolbox, { offset: [0.08, 0.24, 0], visible: true });
+      toolbox.userData.follow = H.follow(toolbox, tinker, { back: 1.3, side: -0.8 });
+      yield H.leave(tinker);
+      toolbox.userData.follow.stop = true;
       H.drop(toolbox, { returned: true });
     },
   });
@@ -761,58 +675,49 @@ export default function register(R) {
     id: 'wanderingPhotographer', cat: 'visitor', maxDur: 265, cooldown: 750, watch: 1.2, dormant: 0.2,
     weight: (c) => (c.free >= 2 ? 1 : 0),
     *run(H) {
-      const street = H.streetPt({ z0: -24, z1: 6 });
-      const group = H.actors(2, { near: street, within: 8, fuzz: 3, min: 1 }) || [];
-
-      // Photographer and the real Blender camera tripod enter together from the off-screen gate.
-      const entry = streetEntry(H, geo);
-      const photographer = H.prop(makeStranger({ coat: '#8a7a6a', hat: '#6a5a4a' }), { at: entry, origin: 'offscreen' });
-      const tripod = H.prop(kit.cameraTripod(), { at: { x: entry.x + 0.9, z: entry.z + 0.3 }, origin: 'offscreen' });
-
-      const stage = { x: street.x, z: street.z + 1.4 };
-      yield [
-        H.drive(photographer, [entry, { x: stage.x + 0.35, z: stage.z + 1.45 }], { speed: 1.8 }),
-        H.drive(tripod, [{ x: entry.x + 0.9, z: entry.z + 0.3 }, { x: stage.x + 1.0, z: stage.z + 0.9 }], { speed: 1.8 }),
-      ];
-      faceTo(photographer, { x: stage.x, z: stage.z - 5 });
-      faceTo(tripod, { x: stage.x, z: stage.z - 5 });
-
-      // Villagers are lined up in front of the tripod.
-      const positions = group.map((_, i) => ({ x: stage.x + (i - 0.5) * 1.35, z: stage.z - 0.4 }));
-      yield H.walkAll(group.map((v, i) => [v, positions[i]]));
-      for (const v of group) { H.face(v, tripod.position); H.pose(v, 'wave'); }
-      H.notice(stage, { radius: 12, prob: 0.75 });
-      yield H.wait(2.2);
-
-      // Two exposures: flash puff, then the group cheers for the second one.
+      const photographer = H.guest(['madame']); if (!photographer) return;
+      const stage = { x: 0, z: 4.8 };
+      const group = H.actors(3, { near: stage, within: 45, fuzz: 2, min: 2 }) || [];
+      for (const v of group) if (v.item) H.item(v, null);
+      const camera = kit.cameraTripod(); camera.scale.multiplyScalar(1.4);
+      const tripod = wheeled(H, photographer, camera, { back: 0.4, side: 1.0 });
+      yield* arrive(H, photographer, stage, { face: { x: 0, z: 0 } });
+      // Camera in front, photographer behind it; subjects remain visible beyond the lens.
+      tripod.userData.follow.back = -0.9; tripod.userData.follow.side = 0;
+      H.pose(photographer, 'reach'); yield H.wait(1.5);
+      const marks = [{ x: -1.3, z: 1.4 }, { x: 0, z: 1.2 }, { x: 1.3, z: 1.4 }];
+      yield H.walkAll(group.map((v, i) => [v, marks[i]]));
+      for (const v of group) { H.face(v, stage); H.pose(v, 'wave'); }
+      H.pose(photographer, 'wave'); yield H.wait(1.6);
+      // PickUp is a shallow repeating clip on this rig: add an unmistakable held forward duck.
+      let wanderingPhotographerDuck = false;
+      const duck = H.each(() => {
+        if (duck.done) return true;
+        photographer.j.rig.rotation.x += ((wanderingPhotographerDuck ? 1.0 : 0) - photographer.j.rig.rotation.x) * 0.22;
+        return false;
+      });
+      // Two held crouches, each followed by a broad white burst at the actual camera.
       for (let shot = 0; shot < 2; shot++) {
-        H.puff(stage.x + 1.0, 1.15, stage.z + 0.9, {
-          color: '#ffffff', size: 0.6, grow: 1.5, life: 0.3, opacity: 0.85,
-        });
-        H.kick(stage.x + 0.9, stage.z + 0.8, 2);
-        yield H.wait(0.6);
-        if (shot === 0) {
-          for (const v of group) H.pose(v, 'cheer');
-          yield H.wait(1.4);
-          for (const v of group) H.pose(v, 'wave');
-        }
-        yield H.wait(1.2);
+        wanderingPhotographerDuck = true;
+        H.pose(photographer, 'crouch');
+        yield H.wait(DWELL);
+        H.puff(tripod.position.x, 1.65, tripod.position.z - 0.2, { color: '#ffffff', size: 1.3, grow: 2.0, life: 0.85, vy: 0.15, opacity: 1 });
+        yield H.wait(0.9);
+        wanderingPhotographerDuck = false;
+        H.pose(photographer, 'idle');
+        for (const v of group) H.pose(v, 'cheer');
+        yield H.wait(1.6);
+        if (!shot) { for (const v of group) H.pose(v, 'wave'); yield H.wait(1.2); }
       }
-
-      // Everyone disperses.
-      for (const v of group) {
-        H.pose(v, 'idle');
-        yield H.walk(v, H.streetPt({ z0: -24, z1: 6 }));
-      }
-
-      // Photographer and tripod depart together, all the way off-screen to the gate (z = 25).
-      const exitPt = streetExit(H, geo);
-      yield [
-        H.drive(photographer, [{ x: photographer.position.x, z: photographer.position.z }, { x: exitPt.x + 0.35, z: OFF_Z }], { speed: 2.0 }),
-        H.drive(tripod, [{ x: tripod.position.x, z: tripod.position.z }, { x: exitPt.x + 1.0, z: OFF_Z + 0.3 }], { speed: 2.0 }),
-      ];
-      H.drop(photographer, { returned: true });
-      H.drop(tripod, { returned: true });
+      duck.done = true; photographer.j.rig.rotation.x = 0;
+      H.pose(photographer, 'wave'); yield H.wait(1.8);
+      for (const v of group) H.pose(v, 'idle');
+      H.pose(photographer, 'reach'); yield H.wait(1.3);
+      tripod.userData.follow.back = 1.3; tripod.userData.follow.side = 0.8;
+      yield H.wait(1.2);
+      yield H.leave(photographer);
+      tripod.userData.follow.stop = true; H.drop(tripod, { returned: true });
     },
   });
+
 }

@@ -16,11 +16,12 @@ export class AmbientMapper {
   constructor(opts = {}) {
     this.o = {
       windowMs: 650,          // how far back we measure net travel of the moving mass
-      minTravel: 0.38,        // fraction of the frame width crossed within the window
+      minTravel: 0.5,         // at least half the frame, not a nearby head/shoulder shift
+      minSpeed: 1,            // frame-widths per second: ordinary walk-bys stay a breeze
       minEnergy: 0.035,       // fraction of pixels changing (a body, not sensor noise)
       egoCover: 0.7,          // when this much of the picture changes at once the CAMERA moved (a phone in a hand, a bumped frame), not a person
       breezeDead: 0.02,       // below this much motion the air is still
-      breezeGain: 1.3, breezeMax: 0.3,
+      breezeGain: 0.7, breezeMax: 0.15,
       gustCooldownMs: 2400,
       noiseCooldownMs: 3200,
       thumpCooldownMs: 120000,
@@ -60,9 +61,9 @@ export class AmbientMapper {
     let same = 0, steps = 0;
     for (let i = 1; i < this.hist.length; i++) { const d = this.hist[i].cx - this.hist[i - 1].cx; if (Math.abs(d) > 0.004) { steps++; if (Math.sign(d) === Math.sign(travel)) same++; } }
     const consistent = steps >= 3 && same / steps >= 0.75;
-    if (Math.abs(travel) >= o.minTravel && consistent) {
+    const speed = Math.abs(travel) / ((last.t - first.t) / 1000 || 1); // frame-widths per second
+    if (Math.abs(travel) >= o.minTravel && speed >= o.minSpeed && consistent) {
       const peakE = Math.max(...this.hist.map((h) => h.e));
-      const speed = Math.abs(travel) / ((last.t - first.t) / 1000 || 1);            // frame-widths per second
       const level = clamp(0.35 + (speed - 0.45) * 0.9 + peakE * 1.6, 0.3, 1.45);
       this.lastGust = t; this.hist.length = 0;
       out.push({ type: 'gust', level, dir: Math.sign(travel) });

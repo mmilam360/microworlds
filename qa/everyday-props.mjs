@@ -20,7 +20,7 @@ const steps = await page.evaluate(() => {
   const mw = window.__mw, w = mw.world, th = w.theme, H = th.props.happenings;
   w.director.nextEventIn = 1e9; w.setTimeMode('day');
   w.setWeather({ precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.1, wind: 0.05 });
-  const setNow = (h) => { try { window.__setNow?.(2026, 11, 2, h, 0); } catch {} };
+  const setNow = (h) => { w.director.nowFn = () => new Date(2026, 11, 2, h, 0); };
   setNow(11);
   const iso = (keep) => {
     for (const o of w.characters) {
@@ -56,7 +56,9 @@ const steps = await page.evaluate(() => {
 
   // 1) post round: one real sack from a door, carried over the whole route, returned through the door.
   setNow(11);
-  for (const c of w.characters) { c.brain.endTask?.(); c.holdItem(null); }
+  if (H.runs.length) throw new Error('Cannot reset a fixture with inventory in flight');
+  // No autonomous errand may claim the fixture's owner during warm-up. iso() releases the chosen actor.
+  for (const c of w.characters) { c.brain.endTask?.(); c.holdItem(null); c.brain.frozen = true; }
   const P = th.props.parcels;
   P.stats().parcels.forEach((n, i) => { if (n) P.collectAt(i); });
   for (let i = 0; i < 40 * 20; i++) mw.advance(0.05);

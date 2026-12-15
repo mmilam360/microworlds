@@ -13,7 +13,12 @@ export default function register(R) {
       const people = H.actors(4 + Math.floor(Math.random() * 2), { near: geo.plazaPt, fuzz: 8 });
       if (!people) return;
       const [speaker, ...listeners] = people;
-      const gather = { x: geo.plazaPt.x + (Math.random() - 0.5) * 2, z: geo.plazaPt.z - 1.5 };
+      const gather = { x: 0, z: 2.7 };
+      const audience = listeners.slice(1);
+      const seats = audience.map((person, i) => {
+        const angle = (i - (audience.length - 1) / 2) * .68;
+        return [person, { x: gather.x + Math.sin(angle) * 2.6, z: gather.z + Math.cos(angle) * 2.6 }, { tol: .25 }];
+      });
       const house = H.nearestHouse(speaker.root.position) || H.randomHouse();
 
       // A clerk brings a reading light so the speaker can consult the ledger.
@@ -21,11 +26,11 @@ export default function register(R) {
       const [ledger, lantern] = yield [
         H.fetchFromDoor(speaker, () => kit.tool.clipboard(), { house, hand: 'A' }),
         H.fetchFromDoor(lanternBearer, () => kit.tool.lantern(), { house, hand: 'A' }),
-        H.walkAll(listeners.slice(1).map((l) => [l, { x: gather.x + (Math.random() - 0.5) * 2.5, z: gather.z + (Math.random() - 0.5) * 2 }])),
+        H.walkAll(seats),
       ];
       yield H.walkAll([
-        [speaker, gather, { tol: 0.45, travelPose: 'carry' }],
-        [lanternBearer, { x: gather.x + 0.7, z: gather.z + 0.2 }, { tol: 0.35, travelPose: 'carry' }],
+        [speaker, gather, { tol: 0.25, travelPose: 'carry' }],
+        [lanternBearer, { x: gather.x + 1.45, z: gather.z + 0.2 }, { tol: 0.25, travelPose: 'carry' }],
       ]);
       const readingLight = new H.THREE.PointLight('#ffce83', 1.2, 4);
       readingLight.position.set(0, 0.15, 0);
@@ -35,7 +40,7 @@ export default function register(R) {
       H.pose(speaker, 'reach');
       yield H.wait(1.2);
 
-      H.face(speaker, { x: gather.x, z: gather.z - 3 });
+      H.face(speaker, { x: gather.x, z: gather.z + 3 });
       H.pose(speaker, 'point');
       for (const l of listeners) { H.face(l, speaker); if (Math.random() < 0.5) H.pose(l, 'watch'); }
       yield H.wait(1.6);
@@ -294,9 +299,16 @@ export default function register(R) {
         house: H.nearestHouse(p.root.position) || H.randomHouse(), hand: 'A',
       }));
 
-      // gather and form procession
-      const start = { x: geo.plazaPt.x - 3, z: geo.plazaPt.z + 2 };
-      yield H.walkAll(people.map((p, i) => [p, { x: start.x + i * 0.6, z: start.z }]));
+      // Attach light to the actual lantern, not the actor. One small additive halo per lamp, no extra point lights.
+      for (const {prop} of carries) {
+        const halo = new H.THREE.Mesh(new H.THREE.SphereGeometry(.32, 12, 8), new H.THREE.MeshBasicMaterial({
+          color: '#ffb34e', transparent: true, opacity: .29, depthWrite: false, blending: H.THREE.AdditiveBlending,
+        }));
+        halo.name = 'lampGlow'; halo.position.y = .14; prop.add(halo);
+      }
+      const line = at => people.map((p,i) => [p, { x: at.x + (i - (people.length - 1) / 2) * 1.3, z: at.z }, { tol: .24, travelPose: 'carry' }]);
+      const start = { x: -3, z: 3.5 };
+      yield H.walkAll(line(start));
 
       // process around plaza
       const path = [
@@ -304,13 +316,13 @@ export default function register(R) {
         { x: geo.plazaPt.x + 2, z: geo.plazaPt.z - 4 },
       ];
       for (const p of path) {
-        yield H.walkAll(people.map((per, i) => [per, { x: p.x + i * 0.6, z: p.z }]));
+        yield H.walkAll(line(p));
         yield H.wait(0.5);
       }
 
       // gather at the plaza with lanterns held high
-      const gather = { x: geo.plazaPt.x, z: geo.plazaPt.z };
-      yield H.walkAll(people.map((p, i) => [p, { x: gather.x + (i - (people.length - 1) / 2) * 0.55, z: gather.z }]));
+      const gather = { x: 0, z: 3.5 };
+      yield H.walkAll(line(gather));
       for (const p of people) H.pose(p, 'wave');
       yield H.wait(1.2);
       for (const p of people) H.pose(p, 'idle');
@@ -492,17 +504,22 @@ export default function register(R) {
     *run(H, c) {
       const people = H.actors(3 + Math.floor(Math.random() * 2), { near: geo.plazaPt, fuzz: 6 });
       if (!people) return;
-      const gather = { x: geo.plazaPt.x, z: geo.plazaPt.z };
+      const gather = { x: 0, z: 4.5 };
 
       // Every villager fetches their own parcel from their nearest door, all at once.
-      const parcels = yield people.map((p) => H.fetchFromDoor(p, () => kit.tool.wrappedParcel(), {
+      const parcels = yield people.map((p) => H.fetchFromDoor(p, () => {
+        const gift = kit.tool.wrappedParcel();
+        gift.userData.authoredScale = (gift.userData.authoredScale ?? 1) * 1.65;
+        gift.scale.setScalar(gift.userData.authoredScale);
+        return gift;
+      }, {
         house: H.nearestHouse(p.root.position) || H.randomHouse(), hand: 'both',
       }));
 
       yield H.walkAll(people.map((p, i) => [p, {
-        x: gather.x + (i % 2 ? 1 : -1) * (0.6 + i * 0.45),
-        z: gather.z + (Math.random() - 0.5) * 1.6,
-      }]));
+        x: (i - (people.length - 1) / 2) * 1.65,
+        z: 3.3 + (i % 2) * .45,
+      }, {tol:.22}]));
       for (const p of people) H.face(p, gather);
 
       // Reveal gifts

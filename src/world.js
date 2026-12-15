@@ -3,8 +3,9 @@
 // runs from a webcam, from a paired iPhone sensor companion, or from real device sensors.
 import { MiniaturePost } from './post.js';
 import { Stage } from './stage.js';
-import { detectPerfProfile, FrameBudget } from './perf.js';
+import { detectPerfProfile, FrameBudget, renderPixelRatio } from './perf.js';
 import * as THREE from 'three';
+import { makeTownGrowth } from './growth.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildVictorian } from './victorian.js';
 import { buildGrid, planRoute, clampToWalkable } from './nav.js';
@@ -62,8 +63,9 @@ export class World {
     this.perf = opts.perf || detectPerfProfile();
     this.frameBudget = new FrameBudget();
 
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: !this.perf.isTV, alpha: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.perf.dprCap));
+    // Post can step down to direct rendering. Keep edge AA on the default surface then, too.
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: this.perf.mode !== 'tvlite', alpha: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(renderPixelRatio(this.perf, container.clientWidth || 800, container.clientHeight || 600, window.devicePixelRatio));
     // Victorian's town shadows are path-traced in the plate + grounded by instanced blobShadows;
     // on Fire TV / Mali GPUs, skipping the extra shadow-map render pass cuts an entire GPU pass + ~30 shadow calls.
     r.shadowMap.enabled = !this.perf.isTV; r.shadowMap.type = THREE.PCFShadowMap;
@@ -116,6 +118,14 @@ export class World {
 
     this.diorama = new THREE.Group(); this.scene.add(this.diorama);
     this.charGroup = new THREE.Group(); this.diorama.add(this.charGroup);
+    // Visiting strangers (src/guests.js) are bodies too, but not part of the 18-villager cast: they live in their own group and list.
+    // THREE UUID creation advances the simulation RNG. Do not perturb town initialization for unused visitors.
+    Object.defineProperty(this, 'guestGroup', { get: () => {
+      if (!this._guestGroup) { this._guestGroup = new THREE.Group(); this.diorama.add(this._guestGroup); }
+      return this._guestGroup;
+    } });
+    this.extraBodies = [];
+    this.keepouts = [];                   // standing scenario props people walk round ({x,z,r,crew}): registered and kept in step by src/happenings.js
     // Single InstancedMesh for all KayKit villagers' ground contact shadows (18 draws -> 1 draw; lives in diorama, not charGroup, to preserve charGroup child count checks)
     this._charShadowMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: 0.6, depthWrite: false });
     this._charShadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.95, 0.95), this._charShadowMat, 32);
@@ -129,7 +139,7 @@ export class World {
     this.boltFx = new LightningBoltFX(this.diorama);
     if (opts.rainSeed != null) this.fx.setSeed(opts.rainSeed);
 
-    this.characters = []; this.obstacles = []; this.theme = null; this.sky = null; this.cloudDay = '#fffdf8'; this.projectiles = [];
+    this.characters = []; this._bodies = this.characters; this.obstacles = []; this.theme = null; this.sky = null; this.cloudDay = '#fffdf8'; this.projectiles = [];
     this.time = { mode: 'auto', roomDark: false, sun: null };
     this.daylight = 1;
     this.weather = { precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.2, wind: 0.15 };
@@ -201,19 +211,28 @@ export class World {
     this.director?.save?.();
   }
 
+  /** Everybody who takes up room in the street: the cast plus any visiting guests. Same array as `characters` when nobody is visiting. */
+  get bodies() { return this._bodies; }
+  _rebuildBodies() { this._bodies = this.extraBodies.length ? this.characters.concat(this.extraBodies) : this.characters; }
+  addBody(b) { if (!this.extraBodies.includes(b)) { this.extraBodies.push(b); this._rebuildBodies(); } }
+  removeBody(b) { const i = this.extraBodies.indexOf(b); if (i >= 0) { this.extraBodies.splice(i, 1); this._rebuildBodies(); } }
+
   // ---------------------------------------------------------------- theme / cast
   setTheme() {
     const resolvedId = 'victorian';
     this.onResizeTheme = null;
     if (this.theme) { this.diorama.remove(this.theme.group); }
     for (const c of this.characters) this.charGroup.remove(c.root);
-    this.characters = []; this.obstacles = [];
+    this._guestGroup?.clear(); this.extraBodies.length = 0;
+    this.characters = []; this._bodies = this.characters; this.obstacles = [];
     this._later = [];
     this.theme = buildVictorian(this);
     this.diorama.add(this.theme.group);
     this.diorama.remove(this.charGroup); this.diorama.add(this.charGroup);
+    if (this._guestGroup) this.diorama.add(this._guestGroup);
     this.diorama.remove(this._charShadows); this.diorama.add(this._charShadows);
     this.obstacles = this.theme.obstacles;
+    this.theme.props.growth = makeTownGrowth(this, this.theme);
     this.themeId = resolvedId;
     this.sky = { ...this.theme.sky };
     this._skyPal = {
@@ -587,6 +606,8 @@ export class World {
   // ---------------------------------------------------------------- frame
   resize() {
     const w = this.container.clientWidth || 800, h = this.container.clientHeight || 600;
+    const ratio = renderPixelRatio(this.perf, w, h, window.devicePixelRatio);
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, true); this.post?.resize();
     const aspect = w / h;
     if (!this.theme?.view) return;
@@ -611,8 +632,9 @@ export class World {
     let count = 0;
     const op = Math.min(1, 0.6 * (this.theme?.blobMul ?? 1));
     this._charShadowMat.opacity = op;
-    for (let i = 0; i < this.characters.length; i++) {
-      const c = this.characters[i];
+    const list = this._bodies;
+    for (let i = 0; i < list.length && count < 32; i++) {
+      const c = list[i];
       if (!c.shadowBlob?.isInstancedProxy || c.hidden || !c.root.visible || !c.shadowBlob.visible) continue;
       const p = c.root.position;
       setFlatShadowMatrix(arr, count, p.x, p.y + 0.012 * c.baseScale, p.z, c.baseScale);
@@ -709,6 +731,7 @@ export class World {
     }
 
     this.theme.update(dt, env);
+    this.theme.props.growth?.update(dt);
     this._projectiles(dt);
     env.bounds = this.theme.bounds;
     env.splashZones = this.theme.splashZones;
@@ -742,8 +765,11 @@ export class World {
     const oc = clamp(env.clouds * 0.5 + env.precipI * 0.6 + env.fog * 0.25 + (env.thunder ? 0.15 : 0), 0, 1);
     const gl = env.glare || 0, dm = env.dim || 0;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = (L.hemiI * (1 - oc * 0.38) + env.flash * 1.4 + gl * 1.3) * (1 - dm * 0.55);
-    this.sun.color.copy(L.sun); this.sun.intensity = L.sunI * (1 - oc * 0.9);
-    this.fill.intensity = L.fillI * (1 - oc * 0.4);
+    // Keep the figures separated from the painted background without another shadow pass.
+    const tv = this.perf.mode === 'tv';
+    this.sun.color.copy(L.sun);
+    this.sun.intensity = L.sunI * (1 - oc * 0.9) * (tv ? 1.10 : 1);
+    this.fill.intensity = L.fillI * (1 - oc * 0.4) * (tv ? .86 : 1);
     this.sun.shadow.intensity = 1 - oc * 0.8;
     this.scene.environmentIntensity = L.env * (1 - oc * 0.3);
     this.flashLight.intensity = env.flash * 1.6 + gl * 0.6;

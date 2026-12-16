@@ -84,15 +84,13 @@ assert.equal(typeof wild.a.seedHours, 'number');
 assert.equal(wild.clockOnly, 0, `fixed 07:40 clock alone must not top up seed without bird-feeding (${wild.clockOnly})`);
 assert.ok(wild.beganFeed && wild.afterFeed >= 3.5, `bird-feeding must call wildlife.addSeed() (began=${wild.beganFeed}, seed=${wild.afterFeed})`);
 assert.ok(wild.b.seedHours >= 3, `addSeed(3) must top the feeder up (seedHours ${wild.b.seedHours})`);
-// the cat is not a villager sitting down: five minutes of the real town and its body never enters a wall, a fence or a bench (soft ones included)
+// the cat is not a villager sitting down: ten minutes of the real town and its body never enters a wall, a fence or a bench (soft ones included)
+// Its rests last 60-180 s, so a five-minute sample can catch one short stroll and little else; ten minutes always spans several walks.
 const catRun = await p.evaluate(() => {
   const w = window.__mw.world, W = w.theme.props.wildlife, R = 0.12; w.setTimeMode('day');
-  // the cat's sits last 60-180 s and its perches are drawn from Math.random: unseeded, a 5-minute window occasionally holds under 200 moving frames
-  // (measured over 34 seeds: min 325, one unseeded outlier at 159). Seeded, the same code scores the same on every run.
-  let rs = 7 * 2654435761 >>> 0 || 1; Math.random = () => { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return ((rs >>> 0) % 1e9) / 1e9; };
   const inside = (x, z) => w.obstacles.some((o) => (o.type === 'circle' ? Math.hypot(x - o.x, z - o.z) < o.r + R : x > o.x0 - R && x < o.x1 + R && z > o.z0 - R && z < o.z1 + R));
   let framesIn = 0, moved = 0, maxStep = 0, px = null, pz = null;
-  for (let i = 0; i < 20 * 300; i++) {
+  for (let i = 0; i < 20 * 600; i++) {
     w.update(0.05); const s = W.stats;
     if (inside(s.catX, s.catZ)) framesIn++;
     if (px != null) { const d = Math.hypot(s.catX - px, s.catZ - pz); if (d > 0.001) moved++; if (d > maxStep) maxStep = d; }
@@ -103,7 +101,7 @@ const catRun = await p.evaluate(() => {
 console.log('cat', JSON.stringify(catRun));
 assert.equal(catRun.framesIn, 0, 'the cat never stands inside a bench, a fence or a house: ' + JSON.stringify(catRun));
 assert.ok(catRun.maxStep < 0.2, `the cat walks and trots, it never jumps (max step ${catRun.maxStep} m in 50 ms)`);
-assert.ok(catRun.moved > 200, `the cat moves about in five minutes (${catRun.moved} moving frames)`);
+assert.ok(catRun.moved > 200, `the cat moves about over ten minutes (${catRun.moved} moving frames)`);
 
 // ---- b. the sky is wired: geese can be called across, a star can be made to fall
 const sky = await p.evaluate(() => {

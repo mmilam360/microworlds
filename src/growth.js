@@ -31,6 +31,14 @@ export function makeTownGrowth(world, theme) {
     const beams = [add(w + 0.2, 0.18, 0.18, 0, 2.8, -d / 2, '#bd8854'), add(w + 0.2, 0.18, 0.18, 0, 2.8, d / 2, '#bd8854')];
     return { id, obstacle, door, group, foundation, frame, beams };
   });
+  // Outer streets extend past the area used for ambient spawns and framing.
+  const b = theme.bounds, porches = sites.map(s => s.door.porch);
+  theme.movementBounds = {
+    minX: Math.min(b.minX, ...porches.map(p => Math.floor(p.x) - 2)),
+    maxX: Math.max(b.maxX, ...porches.map(p => Math.ceil(p.x) + 2)),
+    minZ: Math.min(b.minZ, ...porches.map(p => Math.floor(p.z) - 2)),
+    maxZ: Math.max(b.maxZ, ...porches.map(p => Math.ceil(p.z) + 2)),
+  };
   const isBuilt = id => !ids.includes(id) || state.work[id] === 4;
   let active = null;
   const replace = (array, values) => array.splice(0, array.length, ...values);
@@ -65,18 +73,30 @@ export function makeTownGrowth(world, theme) {
     waypoints(c, w, ch, br) {
       if (!due()) return null;
       const site = current();
-      if (!w.free(site.door.porch)) return null;
+      // Some painted porches intersect scenery. Keep the builder clear of the new foundation too.
+      const p = site.door.porch, o = site.obstacle;
+      let workPoint;
+      for (let r = 0; r <= 1.25 && !workPoint; r += 0.125) {
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8;
+          const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a);
+          if (x > o.x0 - 0.6 && x < o.x1 + 0.6 && z > o.z0 - 0.6 && z < o.z1 + 0.6) continue;
+          if (w.free({ x, z })) { workPoint = { x, z }; break; }
+        }
+      }
+      if (!workPoint) return null;
+      br.st.workPoint = workPoint;
       br.st.site = site;
       active = { house: site.id, stage: state.work[site.id], villager: ch.name, phase: 'travel' };
-      return [{ ...site.door.porch, tol: 0.15 }];
+      return [{ ...workPoint, tol: 0.15 }];
     },
     enter(ch, w, br) {
-      const site = br.st.site, stage = active.stage;
+      const { site, workPoint } = br.st, stage = active.stage;
       active.phase = 'fetch'; br.st.handoff = true;
       const run = theme.props.happenings.routine(ch, 'buildTown', function* (H) {
         H.onEnd(() => { active = null; });
         const load = yield H.fetchFromStand(ch, () => makeProp('hammer'), { stand: H.supplyStand(site.door.porch), hand: 'A' });
-        if (!(yield H.walk(ch, site.door.porch, { tol: 0.15 }))) throw new Error('town builder could not reach plot');
+        if (!(yield H.walk(ch, workPoint, { tol: 0.15 }))) throw new Error('town builder could not reach plot');
         active.phase = 'work'; H.face(ch, site.door.interior);
         H.pose(ch, 'hammer');
         yield H.wait(18);

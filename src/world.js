@@ -272,7 +272,7 @@ export class World {
   // ---------------------------------------------------------------- world queries used by Brain
   groundY(x, z) { return this.theme.groundY(x, z); }
   resolve(p, rad = 0.16, to = null, solidSoft = false, opts = null) {
-    if (!opts?.skipBounds) clampToWalkable(p, rad, this.theme.bounds, this.theme.walkways);
+    if (!opts?.skipBounds) clampToWalkable(p, rad, this.theme.movementBounds ?? this.theme.bounds, this.theme.walkways);
     const ignoreRect = opts?.ignoreRect || ((p.z < -88 && p.x > -3.9 && p.x < 0.5) ? 'church' : null);
     const skipSoft = !!opts?.skipSoft;
     for (const o of this.obstacles) {
@@ -365,7 +365,7 @@ export class World {
   route(from, wps) {
     const th = this.theme; if (!th.pathfind) return wps;
     const sig = th.obstacles.length;
-    if (!this._nav || this._nav.sig !== sig || this._nav.theme !== th) { this._nav = { sig, theme: th, grid: buildGrid(th.bounds, th.obstacles) }; }
+    if (!this._nav || this._nav.sig !== sig || this._nav.theme !== th) { this._nav = { sig, theme: th, grid: buildGrid(th.movementBounds ?? th.bounds, th.obstacles) }; }
     try { return planRoute(this._nav.grid, from, wps, th.trampleAt ? { trample: th.trampleAt } : undefined); } catch (e) { console.warn('[nav]', e.message); return wps; }
   }
   randomPoint(front = false) {

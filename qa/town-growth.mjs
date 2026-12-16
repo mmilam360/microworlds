@@ -8,11 +8,14 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(`${process.env.MW_URL || 'http://127.0.0.1:5189'}/?sensors=0&live=0&post=0&happen=0`);
   await page.waitForFunction(() => window.__mw?.growth(), null, { timeout: 120000 });
+  // Pause real-time frames: the manual step below is the simulation clock (no render-speed luck in the evidence).
+  await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
   const initial = await page.evaluate(() => { window.__mw.world.setTimeMode('day'); return window.__mw.growth(); });
   assert.equal(initial.built, Math.ceil(initial.total / 2));
   console.log('initial', JSON.stringify(initial));
   const stages = new Set();
-  for (let i = 0; i < 40; i++) {
+  // The first four construction jobs are paced from t=120 s; allow a full first hour for them to finish.
+  for (let i = 0; i < 180; i++) {
     const result = await page.evaluate(() => { window.__mw.advance(20); return window.__mw.growth(); });
     for (const v of Object.values(result.stages)) stages.add(v);
     if (i % 5 === 0) console.log('progress', JSON.stringify(result));

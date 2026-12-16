@@ -38,7 +38,7 @@ const BULB_SETS = [
   ['#ffd166', '#ffd166', '#fff0b0', '#ffe08a', '#ffffff'],
 ];
 const DEFAULT_TRAITS = { Mara: [0.65, 0.8, 0.5, 0.6], Kai: [0.55, 0.5, 0.75, 0.5], Nana: [0.35, 0.7, 0.4, 0.8], Pip: [0.9, 0.85, 0.6, 0.3], Juno: [0.8, 0.45, 0.9, 0.4], Suki: [0.85, 0.75, 0.45, 0.35], Rudi: [0.5, 0.6, 0.6, 0.7], Bram: [0.45, 0.4, 0.55, 0.85], Otto: [0.7, 0.55, 0.65, 0.75], Vera: [0.6, 0.8, 0.5, 0.55], Milo: [0.95, 0.7, 0.4, 0.3], Ivy: [0.8, 0.6, 0.55, 0.5] };
-const KEY = 'mw-world-v1';
+const KEY = globalThis.location?.pathname?.startsWith('/preview16/') ? 'mw-preview16-v1' : 'mw-world-v1';
 
 // What each person wants, and which activities satisfy it. Needs drift down over time (faster in the cold, in the dark,
 // while walking), and doing the right thing fills them back up, so what someone does next has a reason.

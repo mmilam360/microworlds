@@ -11,6 +11,23 @@ MSG="${1:-update}"
 HOST=ontonite-vps; DEST=/opt/microworlds-demo; LIVE=https://microworlds.159.195.14.37.sslip.io/
 export HOME=/home/mm TMPDIR=/home/mm/.cache/tmp; unset MW_URL
 
+# Isolated, first-time preview for viewing before promotion. Never overwrite the root.
+if [ "$MSG" = --preview16 ]; then
+  set -e
+  test -z "$(git status --porcelain)"
+  base="http://127.0.0.1:${MW_VERIFY_PORT:?}/"
+  node qa/live-check.mjs "$base"
+  MW_URL="${base%/}" node qa/town-growth.mjs
+  tmp=$(ssh "$HOST" "mktemp -d '$DEST/preview16.XXXXXXXX'")
+  rsync -az assets companion models vendor src index.html styles.css tv.html sensor.html "$HOST:$tmp/"
+  ssh "$HOST" "chmod 755 '$tmp' && test ! -e '$DEST/current/preview16' && mv -T '$tmp' '$DEST/current/preview16'"
+  if ! node qa/live-check.mjs "${LIVE}preview16/" || ! MW_URL="${LIVE}preview16" node qa/town-growth.mjs; then
+    ssh "$HOST" "mv -T '$DEST/current/preview16' '$tmp'"
+    exit 1
+  fi
+  echo "PREVIEW_OK ${LIVE}preview16/"
+  exit 0
+fi
 if [ -z "${SKIP_VERIFY:-}" ]; then
   node scripts/verify.mjs || { echo "SHIP_ABORTED: verify is red, nothing was committed or deployed"; exit 1; }
 fi
@@ -21,7 +38,7 @@ fi
 git push -q origin master || echo "warning: push failed (mirror only; continuing)"
 SNAP=$(date +%s)
 ssh $HOST "mkdir -p $DEST/backups && cp -al $DEST/current $DEST/backups/$SNAP && ls -1dt $DEST/backups/* | tail -n +7 | xargs -r rm -rf" || { echo "SHIP_ABORTED: could not snapshot the live release"; exit 1; }
-rsync -az --delete --exclude .git --exclude node_modules --exclude qa/out -e ssh ./ $HOST:$DEST/current/ || { echo "SHIP_FAILED: rsync error - restoring"; ssh $HOST "rsync -ac --delete $DEST/backups/$SNAP/ $DEST/current/"; exit 1; }
+rsync -az --delete --exclude /preview16/ --exclude .git --exclude node_modules --exclude qa/out -e ssh ./ $HOST:$DEST/current/ || { echo "SHIP_FAILED: rsync error - restoring"; ssh $HOST "rsync -ac --delete $DEST/backups/$SNAP/ $DEST/current/"; exit 1; }
 code=$(curl -s -o /dev/null -w "%{http_code}" "$LIVE")
 if [ "$code" != "200" ] || ! node qa/live-check.mjs "$LIVE" > /tmp/live-check.out 2>&1; then
   echo "SHIP_ROLLBACK: the live check failed ($code) - restoring snapshot $SNAP"; tail -5 /tmp/live-check.out

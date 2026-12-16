@@ -73,6 +73,10 @@ export class Stage {
     // Social / partner tasks naturally create a 2-person scene wherever two villagers meet: encourage when scenes are scarce.
     if (task.partner || task.partnerPick || task.id === 'chat') return deficit > 0 ? 1 + Math.min(2, deficit) * 0.9 : 1;
     const d = this.destOf(task);
+    // A villager cannot start a second scene by joining their own spot.
+    const loners = this.w.env?.night > 0.5 && ch?.root?.position
+      ? this.loners.filter(l => Math.hypot(l.x - ch.root.position.x, l.z - ch.root.position.z) > 0.4)
+      : this.loners;
     if (!d) {
       const l = this.learned.get(task.id);
       if (deficit > 0 && ((l && l.n >= 4 && l.spread > 6) || task.id === 'stargaze' || task.id === 'wander')) return 0.55;
@@ -85,7 +89,7 @@ export class Stage {
         let near = null, nd = 1e9;
         for (const s of this.scenes) { const dd = Math.hypot(s.x - p.x, s.z - p.z); if (dd < nd) { nd = dd; near = s; } }
         if (!near || nd >= LINK + 1.5) {
-          if (this.loners.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < LINK + 1.5)) pairLoner++;
+          if (loners.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < LINK + 1.5)) pairLoner++;
           else free++;
         } else if (near.n < 3) smallJoin++;
       }
@@ -102,7 +106,7 @@ export class Stage {
     const joins = near && nd < LINK + d.r;
     if (deficit > 0) {
       if (!joins) {
-        const pairsLoner = this.loners.some((l) => Math.hypot(l.x - d.x, l.z - d.z) < LINK + d.r);
+        const pairsLoner = loners.some((l) => Math.hypot(l.x - d.x, l.z - d.z) < LINK + d.r);
         return 1 + Math.min(2, deficit) * (pairsLoner ? 1.6 : 0.65);                // strongly pair up a loner; seed empty in-zone anchors
       }
       if (near.n >= 3) return 0.3;                                                  // yet another body in a scene that already reads adds nothing

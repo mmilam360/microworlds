@@ -145,7 +145,10 @@ const report = await page.evaluate(async () => {
   }
 
   // ---- PART 1: Frame-by-frame occlusion curve check on diverse visible doors + both offstage gates ----
-  const curveDoors = ['sq_w1', 'sq_w2', 'sq_e1', 'sq_e2', 'ca_n1', 'ca_n2', 'ca_n5', 'ml1', 'ml2', 'mr1', 'mr2', 'mx2'];
+  // The town starts half-built (growth); curve doors must be doors that exist at the start.
+  const curveDoors = ['sq_w1', 'sq_w2', 'sq_e1', 'sq_e2', 'ca_n1', 'ca_n2', 'ca_n5', 'ml1', 'ml2', 'mr1', 'mr2', 'mx2']
+    .map((h) => th.doorFor(h) ? h : ({ sq_e2: 'sq_e3', ca_n2: 'ca_n3', ml2: 'ml3', mr2: 'mr3', mx2: 'ca_s3' }[h]))
+    .filter((h) => th.doorFor(h));
   const curves = [];
   const curveViolations = [];
   for (let di = 0; di < curveDoors.length; di++) {
@@ -325,8 +328,8 @@ const report = await page.evaluate(async () => {
   }
 
   // ---- PART 2: Forced cycle through EVERY in-bounds door (sleep/stepInside/convalesce/inside/greeting/API) + queueing ----
-  const B = th.bounds;
-  const inBoundsDoors = th.doors.filter((d) => d.porch.x > B.minX + 0.5 && d.porch.x < B.maxX - 0.5 && d.porch.z > B.minZ + 0.5 && d.porch.z < B.maxZ - 0.5);
+  const B = th.movementBounds ?? th.bounds;
+  const inBoundsDoors = th.doors.filter((d) => th.doorFor(d.house) && d.porch.x > B.minX + 0.5 && d.porch.x < B.maxX - 0.5 && d.porch.z > B.minZ + 0.5 && d.porch.z < B.maxZ - 0.5);
   const allDoorViolations = [];
   let allDoorsTested = 0;
   for (let i = 0; i < inBoundsDoors.length; i++) {

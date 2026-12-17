@@ -125,7 +125,8 @@ export default function register(R) {
       };
       // Safe onlooker spots: distinct, reachable open cobbles, spaced apart, facing the patient, and clear
       // of the patient/carrier work area, cart lane (in, transfer and exit) and the away-house doorway.
-      let spots = [];
+      const MIN_EXTRAS = 3, MAX_EXTRAS = 12;
+      const spots = [];
       if (bigRoll < 0.35) {
         const reserved = [pt, besidePt, treatmentPt, c0Spot, c1Spot, destPt];
         const raw = [];
@@ -137,13 +138,13 @@ export default function register(R) {
             const q = { x: pt.x + Math.sin(a) * r, z: pt.z + Math.cos(a) * r };
             if (!spotOpen(q)) continue;
             if (H.dist(q, pt) < 1.55 || H.dist(q, besidePt) < 1.5) continue;
-            if (reserved.some((rs) => H.dist(q, rs) < 1.45)) continue;
+            if (reserved.some((rs) => H.dist(q, rs) < 2.2)) continue;
             if (laneDist(q) < 1.5) continue;
             raw.push({ x: q.x, z: q.z, r });
           }
         }
         const SPOT_SEP = 1.15;
-        while (raw.length && spots.length < 9) {
+        while (raw.length && spots.length < MAX_EXTRAS + 1) {
           let best = null, bestScore = -Infinity;
           for (const q of raw) {
             let md = Infinity;
@@ -158,7 +159,6 @@ export default function register(R) {
         }
       }
       // Most available bystanders, only when there are enough distinct places for a genuinely large crowd.
-      const MIN_EXTRAS = 3, MAX_EXTRAS = 8;
       const extras = spots.length >= MIN_EXTRAS + 1
         ? H.actors(Math.min(MAX_EXTRAS, spots.length - 1), {
             exclude: [...victim, ...crowd, ...carriers], near: pt, fuzz: 2, min: MIN_EXTRAS,

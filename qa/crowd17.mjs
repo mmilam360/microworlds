@@ -228,7 +228,7 @@ const result = await (async () => {
         const t0 = w.t; let watched = 0, stoppedAt = null;
         for (let i = 0; i < 4000 && H.runs.some((x) => x.id === r.id); i++) {
           w.update(0.05);
-          watched = extras.filter((n) => w.characters.find((c) => c.name === n).pose === 'watch').length;
+          if (stoppedAt == null) watched = extras.filter((n) => w.characters.find((c) => c.name === n).pose === 'watch').length;
           if (!stoppedAt && watched >= Math.min(2, extras.length)) {
             stoppedAt = +(w.t - t0).toFixed(2);
             H.stop('slipAmbulance');

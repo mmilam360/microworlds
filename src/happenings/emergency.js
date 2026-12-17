@@ -175,11 +175,16 @@ export default function register(R) {
       if (onlookers.length) {
         H.each((dt) => {
           if (!crowdGo) return false;
-          for (const o of onlookers) {
+          if (K.pose === 'watch' || K.pose === 'point') H.face(K, V);
+          for (const [i, o] of onlookers.entries()) {
             if (o.state === 'failed') continue;
             o.t += dt;
             if (o.state === 'wait') {
               if (o.t < o.delay) continue;
+              const prev = onlookers[i - 1];
+              if (prev?.state === 'wait' || (prev?.state === 'walk' && prev.t - prev.started < 1.5 && H.dist(prev.ch.root.position, prev.origin) < 0.25)) continue;
+              o.started = o.t;
+              o.origin = o.ch.root.position.clone();
               const yaw = Math.atan2(V.root.position.x - o.spot.x, V.root.position.z - o.spot.z);
               o.waiter = H.walk(o.ch, o.spot, { tol: 0.35, speed: o.speed, yaw, timeout: 120 });
               o.state = 'walk';
@@ -191,13 +196,7 @@ export default function register(R) {
               H.face(o.ch, V);
               H.pose(o.ch, 'watch');
             }
-            if (o.state === 'watch') {
-              o.watchT += dt;
-              if (o.watchT >= 0.5) {
-                o.watchT = 0;
-                if (H.dist(V.root.position, pt) < 3.0) H.face(o.ch, V);
-              }
-            }
+            if (o.state === 'watch' && !V.hidden) H.face(o.ch, V);
           }
           return false;
         });

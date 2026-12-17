@@ -89,15 +89,17 @@ const heldPiece = (stage) => {
 
 export function makeSnowBuilding({ world, group, obstacles, updaters, sites, streetY, saved, save, nearestOf }) {
   const folk = sites.map((s, i) => {
-    const sm = makeBuildableSnowman(); sm.rate = meltRateFor(world.tempC); sm.group.position.set(s.x, streetY, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(SCALE); group.add(sm.group);
+    const gy = typeof streetY === 'function' ? streetY(s.x, s.z) : streetY;
+    const sm = makeBuildableSnowman(); sm.rate = meltRateFor(world.tempC); sm.group.position.set(s.x, gy, s.z); sm.group.rotation.y = -0.45; sm.group.scale.setScalar(SCALE); group.add(sm.group);
     updaters.push((dt) => { sm.rate = meltRateFor(world.tempC); sm.update(dt); });
-    const f = { sm, x: s.x, z: s.z, by: null, ob: null, doneAt: 0 };
-    const sv = saved?.[i]; if (sv && sv.s > 0 && Date.now() - sv.t < 36 * 3600 * 1000) { sm.setStage(sv.s); f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); if (sv.s >= STAGE_COUNT) f.doneAt = world.t; }
+    const f = { sm, x: s.x, z: s.z, y: gy, by: null, ob: null, doneAt: 0, melting: false };
+    const sv = saved?.[i]; if (sv && sv.s > 0 && Date.now() - sv.t < 36 * 3600 * 1000) { sm.setStage(sv.s); f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); world.invalidateNav?.(); if (sv.s >= STAGE_COUNT) f.doneAt = world.t; }
     return f;
   });
   const persist = () => save?.(folk.map((f) => ({ s: f.sm.stage, t: Date.now() })));
-  const addObstacle = (f) => { if (!f.ob) { f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); } };
-  const dropObstacle = (f) => { if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; } };
+  const addObstacle = (f) => { if (!f.ob) { f.ob = { type: 'circle', x: f.x, z: f.z, r: 0.34 }; obstacles.push(f.ob); world.invalidateNav?.(); } };
+  const dropObstacle = (f) => { if (f.ob) { const i = obstacles.indexOf(f.ob); if (i >= 0) obstacles.splice(i, 1); f.ob = null; world.invalidateNav?.(); } };
+  const meltSite = (f) => { f.sm.melt(); f.melting = true; persist(); };
   // snow that will not pack: too warm, or a cold rain that soaks it through
   const tooWarm = () => world.tempC != null && world.tempC > 6;
   const dayOk = (c) => c.daylight > 0.4 && c.pI < 0.85 && !c.ch.skatesOn && !tooWarm() && !(c.pI > 0.5 && c.precip === 'rain');
@@ -168,10 +170,12 @@ export function makeSnowBuilding({ world, group, obstacles, updaters, sites, str
   updaters.push(() => {
     const hot = meltRateFor(world.tempC);
     for (const f of folk) {
-      if (f.sm.stage >= STAGE_COUNT && world.t - f.doneAt > 480 / hot && !f.by) { f.sm.melt(); dropObstacle(f); persist(); }
+      if (f.sm.stage >= STAGE_COUNT && world.t - f.doneAt > 480 / hot && !f.by) meltSite(f);
       else if (f.sm.stage > 0 && f.sm.stage < STAGE_COUNT && !f.by && !f.idleSince) f.idleSince = world.t;
       else if (f.by) f.idleSince = 0;
-      if (f.idleSince && world.t - f.idleSince > 900 / hot && !f.by) { f.sm.melt(); dropObstacle(f); f.idleSince = 0; persist(); }
+      if (f.idleSince && world.t - f.idleSince > 900 / hot && !f.by) { meltSite(f); f.idleSince = 0; }
+      // A melting snow-person stays solid until its body has actually faded out; then the hard circle is removed.
+      if (f.ob && f.sm.stage === 0 && !f.sm.visible) { dropObstacle(f); f.melting = false; }
     }
   });
   return { folk, tasks: [scoop, place], persist };

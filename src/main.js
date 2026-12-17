@@ -14,6 +14,7 @@ import { clamp } from './shapes.js';
 import { AmbientMapper } from './ambient.js';
 import { WorldSound } from './sound.js';
 import { detectPerfProfile } from './perf.js';
+import { FrameClock, substeps } from './clock.js';
 import { createKeepAwake } from './keepawake.js';
 import { RelayClient, normalizeRoomCode } from './relay-client.js';
 
@@ -262,7 +263,8 @@ if (DEV) {
 
 // ------------------------------------------------------------------ main loop
 const MAX_RETURN_CATCHUP_S = 0.5;
-let last = performance.now(), sensorTimer = null, rafId = 0, hiddenAt = null;
+const clock = new FrameClock();
+let sensorTimer = null, rafId = 0, hiddenAt = null;
 function startSensorLoop() {
   if (sensorTimer || document.hidden) return;
   sensorTimer = setInterval(() => {
@@ -278,8 +280,7 @@ function stopSensorLoop() {
 function frame(now) {
   rafId = 0;
   if (document.hidden) { kiosk.rafRunning = false; return; }
-  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
-  for (let left = dt; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));
+  const { dt } = clock.frame(now, (step) => world.update(step));
   sound?.update(dt);
   world.render(); dev?.tick(now);
   rafId = requestAnimationFrame(frame);
@@ -287,7 +288,7 @@ function frame(now) {
 }
 function startRenderLoop() {
   if (rafId || document.hidden) return;
-  last = performance.now();
+  clock.reset(performance.now());
   rafId = requestAnimationFrame(frame);
   kiosk.rafRunning = true;
 }
@@ -307,7 +308,7 @@ document.addEventListener('visibilitychange', () => {
     hiddenAt = null;
     const catchup = Math.min(MAX_RETURN_CATCHUP_S, awaySec);
     if (catchup > 1e-4) {
-      for (let left = catchup; left > 1e-4; left -= 0.05) world.update(Math.min(0.05, left));
+      for (const step of substeps(catchup)) world.update(step);
       kiosk.catchups++; kiosk.lastCatchupSec = +catchup.toFixed(3);
     }
     keepAwake.resume();

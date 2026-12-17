@@ -43,7 +43,9 @@ export function makeTownGrowth(world, theme) {
   let active = null;
   const replace = (array, values) => array.splice(0, array.length, ...values);
   function refresh() {
-    replace(theme.obstacles, allObstacles.filter(o => !ids.includes(o.name) || state.work[o.name] > 0));
+    // Keep live snow, debris and project blockers; only the house footprints belong to growth.
+    replace(theme.obstacles, [...theme.obstacles.filter(o => !ids.includes(o.name)),
+      ...allObstacles.filter(o => ids.includes(o.name) && state.work[o.name] > 0)]);
     replace(theme.props.happenings.geo.houses, allHouses.filter(d => isBuilt(d.house)));
     replace(theme.pois, allPois.filter(p => !sites.some(s => !isBuilt(s.id) && Math.hypot(p.x - s.door.porch.x, p.z - s.door.porch.z) < 2)));
     world._nav = null;

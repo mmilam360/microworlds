@@ -15,6 +15,7 @@ import { faceYaw } from './brain.js';
 import { makeSetPieces } from './setpieces.js';
 import { makeProjects } from './projects.js';
 import { makeHappenings } from './happenings.js';
+import { makeTerrainSurface, makeTerrainObstacles } from './terrain.js';
 import { makeSnowBuilding, meltRateFor } from './snowbuild.js';
 import { makeTownLife } from './townlife.js';
 import { makeParcels } from './parcels.js';
@@ -699,17 +700,10 @@ export function buildVictorian(world) {
   });
 
   const P = layout.pond, pondAt = { x: P.x, z: -P.y };
-  // Foot contact per painted surface: the frozen pond is an ice slab ~7.5 cm proud of the snow plane, so a
-  // walker's soles have to ride on its top face. Eased over the last 0.7 m of the rim: stepping on never pops.
-  const ICE_LIFT = 0.075, ICE_RAMP = 0.7;
-  const surfaceY = (x, z) => {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return STREET_Y;
-    const q = ((x - pondAt.x) / P.rx) ** 2 + ((z - pondAt.z) / P.ry) ** 2;
-    if (!(q < 1)) return STREET_Y;
-    const dRim = (1 - Math.sqrt(q)) * Math.min(P.rx, P.ry);
-    const u = Math.min(1, Math.max(0, dRim / ICE_RAMP)), k = u * u * (3 - 2 * u);
-    return STREET_Y + ICE_LIFT * k;
-  };
+  // Foot contact on the real painted terrain: cobbled slabs stand 5 cm above the flat snow, and the frozen pond
+  // ice slab is proud of the street plane (+7.5 cm). Curb/rim edges ease over a short ramp so feet never pop.
+  const terrain = makeTerrainSurface({ slabs: layout.slabs || [], pond: layout.pond });
+  const surfaceY = (x, z) => terrain.height(x, z);
   const W = layout.walk, BOUNDS = { minX: W[0], maxX: W[1], minZ: -W[3], maxZ: -W[2] };
   const inWalk = (q) => q && q.x > BOUNDS.minX + 0.4 && q.x < BOUNDS.maxX - 0.4 && q.z > BOUNDS.minZ + 0.4 && q.z < BOUNDS.maxZ - 0.4;
   const clearSolid = (q) => obstacles.every((o) => o.soft || (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) >= o.r + 0.22 : q.x <= o.x0 - 0.22 || q.x >= o.x1 + 0.22 || q.z <= o.z0 - 0.22 || q.z >= o.z1 + 0.22));
@@ -733,7 +727,7 @@ export function buildVictorian(world) {
   };
   const setpieces = makeSetPieces({ world, group, obstacles, pond: { x: pondAt.x, z: pondAt.z, rx: P.rx, rz: P.ry }, benchAt: null, fireAt: { x: FP.x, z: FP.z }, shed, trail: () => {}, fireCrowd });
 
-  const snow = makeSnowBuilding({ world, group, obstacles, updaters, sites: spots.snowman, streetY: STREET_Y, saved: VIC.folk, save: (arr) => { VIC.folk = arr; dir.dirty = true; } });
+  const snow = makeSnowBuilding({ world, group, obstacles, updaters, sites: spots.snowman, streetY: surfaceY, saved: VIC.folk, save: (arr) => { VIC.folk = arr; dir.dirty = true; } });
   const folk = snow.folk;
 
   const liveSledSpots = [{ x: -19.4, z: 11.0, yaw: 0.55 }, { x: -18.8, z: 9.2, yaw: 0.72 }];
@@ -1120,6 +1114,9 @@ export function buildVictorian(world) {
       slabs: layout.slabs.map(([x0, y0, x1, y1]) => ({ x0, x1, z0: -y1, z1: -y0 })), spots, obstacles,
     },
   });
+  const terrainObstacles = makeTerrainObstacles({ root: group, obstacles, world, groundY: surfaceY });
+  updaters.push((dt) => terrainObstacles.update(dt));
+  terrainObstacles.update(0);
 
   const onDayRoll = () => {
     arcTick();
@@ -1155,7 +1152,7 @@ export function buildVictorian(world) {
     ],
     sky: { day: ['#6fa8e8', '#fff0d8'], dusk: ['#3a58b8', '#ffa05c'], night: ['#0a1148', '#27305e'] },
     lightMul: { hemi: 0.5, sun: 0.8, env: 0.3, ground: '#8f9cc4' },
-    props: { happenings, fire, home, clock, setpieces, folk, shed, projects, trample, trampleSaver, arcs: ARCSTATE, bowlStack, stepLamp, wildlife, sky, parcels, sleds, meltRateFor, choirAt: townLife.choirAt, houseDoors: doorAt, occupied: () => Array.from(occ) }, events: [], groundY(x, z) { return surfaceY(x, z); }, cloudColor: '#f4f7fb', outfits,
+    props: { happenings, fire, home, clock, setpieces, folk, shed, projects, trample, trampleSaver, arcs: ARCSTATE, bowlStack, stepLamp, wildlife, sky, parcels, sleds, meltRateFor, terrain, terrainObstacles, choirAt: townLife.choirAt, houseDoors: doorAt, occupied: () => Array.from(occ) }, events: [], groundY(x, z) { return surfaceY(x, z); }, cloudColor: '#f4f7fb', outfits,
     onEnterHome: undefined, onExitHome: undefined,
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
     cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',

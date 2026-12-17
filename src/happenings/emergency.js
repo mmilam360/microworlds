@@ -75,6 +75,9 @@ export default function register(R) {
     id: 'slipAmbulance', cat: 'emergency', maxDur: 225, cooldown: 600, watch: 1.4, dormant: 0,
     weight: (c) => (c.snowy && c.free >= 4 ? 1 : 0),
     *run(H, c) {
+      // Occasionally a big natural onlooker crowd turns out for the rescue; otherwise the small variant keeps
+      // the original single witness. Roll first so QA can force either branch with one seeded RNG call.
+      const bigRoll = Math.random();
       const pt = H.streetPt({ z0: -18, z1: 8 });
       const victim = H.actors(1, { near: pt, fuzz: 8 });
       if (!victim) return;
@@ -85,6 +88,120 @@ export default function register(R) {
       const awayPt = H.nearestHouse(pt) || H.randomHouse();
       if (!awayPt) return;
       const V = victim[0], K = crowd[0], C0 = carriers[0], C1 = carriers[1];
+      const besidePt = geo.snap({ x: pt.x + 0.85, z: pt.z }, 3) || pt;
+      const c0Spot = { x: besidePt.x + 0.7, z: besidePt.z + 0.5 };
+      const c1Spot = { x: besidePt.x - 0.7, z: besidePt.z - 0.5 };
+      const treatmentPt = { x: pt.x + 0.65, z: pt.z + 0.55 };
+      const destPt = geo.snap({ x: awayPt.door.x + Math.sin(awayPt.yaw || 0) * 0.9, z: awayPt.door.z + Math.cos(awayPt.yaw || 0) * 0.9 }, 3) || awayPt.door;
+      const cartLane = [
+        { x: 1.0, z: 25 },
+        { x: 0.6, z: Math.min(12, pt.z + 6) },
+        besidePt,
+        destPt,
+        { x: 1.0, z: Math.max(destPt.z + 8, 14) },
+        { x: 1.0, z: 25 },
+      ];
+      const segDist = (q, a, b) => {
+        const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+        const t = l2 ? H.clamp(((q.x - a.x) * dx + (q.z - a.z) * dz) / l2, 0, 1) : 0;
+        return Math.hypot(q.x - (a.x + dx * t), q.z - (a.z + dz * t));
+      };
+      const laneDist = (q) => {
+        let md = Infinity;
+        for (let i = 0; i < cartLane.length - 1; i++) md = Math.min(md, segDist(q, cartLane[i], cartLane[i + 1]));
+        return md;
+      };
+      const spotOpen = (q) => {
+        if (!q || !H.world.free(q)) return false;
+        const s = geo.street;
+        if (q.x < s.x0 + 0.15 || q.x > s.x1 - 0.15 || q.z < s.z0 + 0.3 || q.z > s.z1 - 0.3) return false;
+        for (const o of H.world.obstacles || []) {
+          let d;
+          if (o.type === 'circle') d = Math.hypot(q.x - o.x, q.z - o.z) - o.r;
+          else { const dx = Math.max(o.x0 - q.x, 0, q.x - o.x1), dz = Math.max(o.z0 - q.z, 0, q.z - o.z1); d = Math.hypot(dx, dz); }
+          if (d < 0.55) return false;
+        }
+        return true;
+      };
+      // Safe onlooker spots: distinct, reachable open cobbles, spaced apart, facing the patient, and clear
+      // of the patient/carrier work area, cart lane (in, transfer and exit) and the away-house doorway.
+      let spots = [];
+      if (bigRoll < 0.35) {
+        const reserved = [pt, besidePt, treatmentPt, c0Spot, c1Spot, destPt];
+        const raw = [];
+        const radii = [1.8, 2.3, 2.8, 3.35, 3.9];
+        for (let ring = 0; ring < radii.length; ring++) {
+          const r = radii[ring], nAng = 32;
+          for (let k = 0; k < nAng; k++) {
+            const a = (k / nAng) * Math.PI * 2 + ring * 0.17;
+            const q = { x: pt.x + Math.sin(a) * r, z: pt.z + Math.cos(a) * r };
+            if (!spotOpen(q)) continue;
+            if (H.dist(q, pt) < 1.55 || H.dist(q, besidePt) < 1.5) continue;
+            if (reserved.some((rs) => H.dist(q, rs) < 1.45)) continue;
+            if (laneDist(q) < 1.5) continue;
+            raw.push({ x: q.x, z: q.z, r });
+          }
+        }
+        const SPOT_SEP = 1.15;
+        while (raw.length && spots.length < 9) {
+          let best = null, bestScore = -Infinity;
+          for (const q of raw) {
+            let md = Infinity;
+            for (const s of spots) md = Math.min(md, H.dist(q, s));
+            if (spots.length && md < SPOT_SEP) continue;
+            const score = spots.length ? md * 4 - Math.abs(q.r - 2.35) * 0.35 : -Math.abs(q.r - 2.1);
+            if (score > bestScore) { bestScore = score; best = q; }
+          }
+          if (!best) break;
+          spots.push(best);
+          raw.splice(raw.indexOf(best), 1);
+        }
+      }
+      // Most available bystanders, only when there are enough distinct places for a genuinely large crowd.
+      const MIN_EXTRAS = 3, MAX_EXTRAS = 8;
+      const extras = spots.length >= MIN_EXTRAS + 1
+        ? H.actors(Math.min(MAX_EXTRAS, spots.length - 1), {
+            exclude: [...victim, ...crowd, ...carriers], near: pt, fuzz: 2, min: MIN_EXTRAS,
+          })
+        : null;
+      const large = !!extras?.length;
+      // Staggered natural arrivals are driven by a per-frame hook so the rescue is never held up waiting
+      // for onlookers. All are claimed through H.actors, so cancel/end release them with the rest of the run.
+      const onlookers = large ? extras.map((ch, i) => ({
+        ch, spot: spots[i + 1], delay: 0.2 + i * 0.55 + H.rnd(0, 0.3), speed: 1.2 + (i % 3) * 0.05,
+        state: 'wait', t: 0, waiter: null, watchT: 0,
+      })) : [];
+      let crowdGo = false;
+      if (onlookers.length) {
+        H.each((dt) => {
+          if (!crowdGo) return false;
+          for (const o of onlookers) {
+            if (o.state === 'failed') continue;
+            o.t += dt;
+            if (o.state === 'wait') {
+              if (o.t < o.delay) continue;
+              const yaw = Math.atan2(V.root.position.x - o.spot.x, V.root.position.z - o.spot.z);
+              o.waiter = H.walk(o.ch, o.spot, { tol: 0.35, speed: o.speed, yaw, timeout: 120 });
+              o.state = 'walk';
+            }
+            if (o.state === 'walk') {
+              if (!o.waiter.tick(dt)) continue;
+              if (!o.waiter.value) { o.state = 'failed'; H.release(o.ch); continue; }
+              o.state = 'watch'; o.watchT = 0;
+              H.face(o.ch, V);
+              H.pose(o.ch, 'watch');
+            }
+            if (o.state === 'watch') {
+              o.watchT += dt;
+              if (o.watchT >= 0.5) {
+                o.watchT = 0;
+                if (H.dist(V.root.position, pt) < 3.0) H.face(o.ch, V);
+              }
+            }
+          }
+          return false;
+        });
+      }
 
       // the patient walks on, then goes down hard on the ice
       yield H.walk(V, pt);
@@ -95,23 +212,31 @@ export default function register(R) {
       H.pose(V, 'collapse');
       yield H.wait(0.3);
       H.pose(V, 'collapsed');
+      crowdGo = true;
       yield H.wait(0.2);
 
       // a crowd gathers round
-      yield H.walk(K, { x: pt.x + 0.9, z: pt.z + 0.7 }, { tol: 0.5 });
-      H.react(K, 'startle');
-      H.face(K, V);
-      yield H.wait(0.5);
-      if (Math.random() < 0.6) {
-        H.pose(K, 'wave');
-        yield H.wait(0.3);
-        H.pose(K, 'idle');
+      if (large) {
+        const yaw = Math.atan2(V.root.position.x - spots[0].x, V.root.position.z - spots[0].z);
+        yield H.walk(K, spots[0], { tol: 0.4, yaw });
+        H.face(K, V);
+        H.pose(K, 'watch');
+        yield H.wait(0.4);
+      } else {
+        yield H.walk(K, { x: pt.x + 0.9, z: pt.z + 0.7 }, { tol: 0.5 });
+        H.react(K, 'startle');
+        H.face(K, V);
+        yield H.wait(0.5);
+        if (Math.random() < 0.6) {
+          H.pose(K, 'wave');
+          yield H.wait(0.3);
+          H.pose(K, 'idle');
+        }
+        yield H.wait(0.4);
       }
-      yield H.wait(0.4);
 
       // the ambulance cart rolls in from beyond the frame, red crosses on both boards
       const cartStart = { x: 1.0, z: 25 };
-      const besidePt = geo.snap({ x: pt.x + 0.85, z: pt.z }, 3) || pt;
       const cart = H.prop(kit.cart(), { at: cartStart, yaw: Math.PI, origin: 'offscreen' });
       const bag = H.enrollCargo(cart, kit.tool.doctorBag());
       cart.add(bag);
@@ -163,7 +288,6 @@ export default function register(R) {
       H.pose(K, 'point');
 
       // wheeled smoothly to the nearest house door, the patient riding the stretcher
-      const destPt = geo.snap({ x: awayPt.door.x + Math.sin(awayPt.yaw || 0) * 0.9, z: awayPt.door.z + Math.cos(awayPt.yaw || 0) * 0.9 }, 3) || awayPt.door;
       yield H.drive(cart, [cart.position.clone(), destPt], { speed: 1.5, onStep: () => {
         ride();
         V.root.position.set(cart.position.x, cart.position.y + 0.58, cart.position.z);

@@ -140,6 +140,7 @@ export class World {
     if (opts.rainSeed != null) this.fx.setSeed(opts.rainSeed);
 
     this.characters = []; this._bodies = this.characters; this.obstacles = []; this.theme = null; this.sky = null; this.cloudDay = '#fffdf8'; this.projectiles = [];
+    this._navVersion = 0;
     this.time = { mode: 'auto', roomDark: false, sun: null };
     this.daylight = 1;
     this.weather = { precip: 'none', intensity: 0, thunder: false, fog: 0, clouds: 0.2, wind: 0.15 };
@@ -271,6 +272,7 @@ export class World {
 
   // ---------------------------------------------------------------- world queries used by Brain
   groundY(x, z) { return this.theme.groundY(x, z); }
+  invalidateNav() { this._navVersion = (this._navVersion || 0) + 1; this._nav = null; }
   resolve(p, rad = 0.16, to = null, solidSoft = false, opts = null) {
     if (!opts?.skipBounds) clampToWalkable(p, rad, this.theme.movementBounds ?? this.theme.bounds, this.theme.walkways);
     const ignoreRect = opts?.ignoreRect || ((p.z < -88 && p.x > -3.9 && p.x < 0.5) ? 'church' : null);
@@ -364,7 +366,7 @@ export class World {
   free(p) { const q = { x: p.x, z: p.z }; this.resolve(q, 0.2, null, true); return Math.hypot(q.x - p.x, q.z - p.z) < 0.02; }
   route(from, wps) {
     const th = this.theme; if (!th.pathfind) return wps;
-    const sig = th.obstacles.length;
+    const sig = th.obstacles.length + ':' + (this._navVersion || 0);
     if (!this._nav || this._nav.sig !== sig || this._nav.theme !== th) { this._nav = { sig, theme: th, grid: buildGrid(th.movementBounds ?? th.bounds, th.obstacles) }; }
     try { return planRoute(this._nav.grid, from, wps, th.trampleAt ? { trample: th.trampleAt } : undefined); } catch (e) { console.warn('[nav]', e.message); return wps; }
   }

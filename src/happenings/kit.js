@@ -68,7 +68,7 @@ export function buildKit({ streetY = 0.05 } = {}) {
       for (const x of [-0.3, 0.3]) g.add(at(rbox(0.05, 0.05, 1.1, WOOD_D, { r: 0.01 }), x, 0.46, 1.2));
       g.add(at(rbox(0.7, 0.05, 0.05, WOOD_D, { r: 0.01 }), 0, 0.46, 1.74)); return g;
     },
-    snowPile(r = 0.9, h = 0.5) { const g = new THREE.Group(); for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.28, m = ball(r * (0.5 + 0.18 * (i % 3)), '#f6f9fc', { ws: 12, hs: 8 }); m.scale.y = h / r * 0.85; m.position.set(Math.cos(a) * r * 0.42, 0, Math.sin(a) * r * 0.42); g.add(m); } const top = ball(r * 0.62, '#ffffff', { ws: 12, hs: 8 }); top.scale.y = h / r; g.add(top); return g; },
+    snowPile(r = 0.9, h = 0.5) { const g = new THREE.Group(); g.userData.snowPile = true; for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.28, m = ball(r * (0.5 + 0.18 * (i % 3)), '#f6f9fc', { ws: 12, hs: 8 }); m.scale.y = h / r * 0.85; m.position.set(Math.cos(a) * r * 0.42, 0, Math.sin(a) * r * 0.42); g.add(m); } const top = ball(r * 0.62, '#ffffff', { ws: 12, hs: 8 }); top.scale.y = h / r; g.add(top); return g; },
     flag(color = RED, h = 1.6) { const g = new THREE.Group(); g.add(at(cyl(0.025, 0.03, h, WOOD_D, 6), 0, h / 2, 0)); const f = rbox(0.5, 0.3, 0.02, color, { r: 0.01 }); f.position.set(0.27, h - 0.2, 0); g.add(f); g.userData.flag = f; return g; },
     snowball() { return G(ball(0.11, '#ffffff', { ws: 10, hs: 8 })); },
     lantern() { return makeProp('brass_lantern'); },

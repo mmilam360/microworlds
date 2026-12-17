@@ -80,7 +80,18 @@ export class MiniaturePost {
     this._sizeV = new THREE.Vector2();
     this._focusV = new THREE.Vector3();
     if (!this.ok) { this.level = 0; return; }
-    const mk = (w, h, ms = 0) => { const t = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: ms >= 0, samples: Math.max(0, ms) }); t.texture.generateMipmaps = false; return t; };
+    const mk = (w, h, ms = 0) => {
+      // The post scene target's depth is only used while drawing the scene; nothing samples
+      // it afterwards. Skipping the multisample depth resolve/store saves a full-size MSAA
+      // depth blit every frame without touching the resolved color image.
+      const t = new THREE.WebGLRenderTarget(w, h, {
+        type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        depthBuffer: ms >= 0, samples: Math.max(0, ms),
+        resolveDepthBuffer: false, storeMultisampledDepthBuffer: false,
+      });
+      t.texture.generateMipmaps = false; return t;
+    };
     this.mk = mk;
     this.scene = mk(4, 4, this.maxSamples);
     this.b0 = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, samples: 0 });

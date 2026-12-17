@@ -8,7 +8,7 @@
 // No LLM in the loop: moment-to-moment behaviour must be cheap and debuggable on a small device.
 import * as THREE from 'three';
 import { rnd, pick, clamp, wrapAngle, damp } from './shapes.js';
-import { planAvoid, pickGaze } from './pedestrians.js';
+import { planAvoid, pickGaze, HORIZON } from './pedestrians.js';
 
 export const faceYaw = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 const REACTIONS = new Set(['gust', 'notice', 'glare', 'dimmed', 'quake', 'wave', 'startle', 'flinch', 'cheer', 'bow', 'poke', 'splat', 'cmdIdle', 'waveBack']);
@@ -26,7 +26,7 @@ export class Brain {
     this.doorSpec = null; this.doorIdx = -1; this.doorPhase = null; this._doorSleep = false; this._doorOnDone = null; this._exitOpts = null; this._doorWaitT = 0;
     this._doorApproachMax = 22; this._doorStuckRef = 1e9; this._doorStuckT = 0; this._doorDetours = 0; this._sitDownT = 0;
     ch.nextLeaveAt = rnd(25, 70);
-    this.vel = { x: 0, z: 0 }; this._lp = null; this._avoidOff = 0; this._gzC = null; this._gzT = 0; this._gzLose = 0; this._gzVal = null;   // pedestrian sense: measured velocity, current sidestep, who I am watching
+    this.vel = { x: 0, z: 0 }; this._lp = null; this._avoidOff = 0; this._avoidSF = 1; this._obsBuf = null; this._gzC = null; this._gzT = 0; this._gzLose = 0; this._gzVal = null;   // pedestrian sense: measured velocity, current sidestep, who I am watching
     this._turnTo = null; this._sitFrom = null; this._sitDownT0 = 0.34;
   }
 
@@ -65,6 +65,28 @@ export class Brain {
       if (k.crew?.has(me)) continue;
       const d = Math.hypot(k.x - p.x, k.z - p.z); if (d > range) continue;
       out.push({ c: null, x: k.x, z: k.z, vx: 0, vz: 0, r: k.r, moving: false, pri: 1e6, d });
+    }
+    return out;
+  }
+
+  /** Nearby static obstacles planAvoid should look ahead against, using the same exemptions as the collision floor: a doorway/bypass
+   *  rectangle, a bench we are walking up to or stepping off, and anything too far away to be met within the lookahead path. */
+  _nearObstacles(p, tx, tz, ignoreRect, range, out) {
+    out.length = 0;
+    const obs = this.w.obstacles; if (!obs?.length) return out;
+    const r2 = range * range;
+    for (const o of obs) {
+      if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
+      if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 0.75 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;
+      if (o.type === 'circle') {
+        const dx = p.x - o.x, dz = p.z - o.z, rr = range + o.r;
+        if (dx * dx + dz * dz > rr * rr) continue;
+      } else {
+        const dx = p.x < o.x0 ? o.x0 - p.x : p.x > o.x1 ? p.x - o.x1 : 0;
+        const dz = p.z < o.z0 ? o.z0 - p.z : p.z > o.z1 ? p.z - o.z1 : 0;
+        if (dx * dx + dz * dz > r2) continue;
+      }
+      out.push(o);
     }
     return out;
   }
@@ -812,49 +834,36 @@ export class Brain {
       if (p.x > -3.0 && p.x < -1.8) speedMul *= 0.42;
       else speedMul *= 0.65;
     }
-    let px = 0, pz = 0;
-    if (!isDoorLeg) {
-      for (const o of w.obstacles) {
-        if (ignoreRect && o.type === 'rect' && o.name === ignoreRect) continue;
-        let ox, oz, d, m;
-        if (o.soft && (Math.hypot(tx - o.x, tz - o.z) < o.r + 0.75 || Math.hypot(p.x - o.x, p.z - o.z) < o.r)) continue;   // a bench: fine to walk up to and off when it is where they are going (the front of it, see _benchApproach)
-        if (o.type === 'circle') {
-          ox = p.x - o.x; oz = p.z - o.z; d = Math.hypot(ox, oz); m = o.r + 0.5;
-        } else {
-          const nx = clamp(p.x, o.x0, o.x1), nz = clamp(p.z, o.z0, o.z1);
-          ox = p.x - nx; oz = p.z - nz; d = Math.hypot(ox, oz);
-          m = 0.62; // keep a gentle clearance from building faces so nobody grinds along a wall
-          if (d < 1e-3) { ox = 1; oz = 0; d = 1; } // inside the rect: shove out along the short axis
-        }
-        if (d < m && d >= 0) { const s = (m - Math.min(d, m)) / m * (d > 1e-3 ? 1 : 1); px += (ox / d) * s; pz += (oz / d) * s; }
-      }
-    }
-    // other people: look ahead a few seconds, see who will be in the way (a walker coming at me, someone standing in my line) and drift to
-    // one side EARLY, keeping to the right, so two people meeting both give a little; ease off when there is no room. Nobody is walked through.
+    // other people and solid obstacles: look ahead a few seconds, see who or what will be in the way (a walker coming at me, someone
+    // standing in my line, a wall/crate/tree across my path) and drift to one side EARLY, keeping to the right, so two people meeting
+    // both give a little; ease off when there is no room. Nobody and nothing is walked through.
     let yieldF = 1; const myR = this.radius(), tx0 = dx / dist, tz0 = dz / dist;
     let gdx = tx0, gdz = tz0;
     if (!isDoorLeg) {
       const peers = this._peers(7, tx0, tz0, tx, tz), gy0 = Math.atan2(tx0, tz0);
       const kp = w.keepouts.length ? this._keepPeers(7) : null;
-      if (peers.length || kp?.length) {
-        const res = planAvoid({ x: p.x, z: p.z, speed: ch.speed * speedMul, r: myR, pri: this.pri(), prevOff: this._avoidOff }, gy0, kp?.length ? peers.concat(kp) : peers);
-        const who = res.conflict ? (kp?.length ? peers.concat(kp) : peers)[res.conflict.i] : null;
+      const obs = this._nearObstacles(p, tx, tz, ignoreRect, ch.speed * speedMul * HORIZON + myR + 1.5, this._obsBuf || (this._obsBuf = []));
+      const combined = kp?.length ? peers.concat(kp) : peers;
+      if (combined.length || obs.length) {
+        const res = planAvoid({ x: p.x, z: p.z, speed: ch.speed * speedMul, r: myR, pri: this.pri(), prevOff: this._avoidOff, prevSpeedF: this._avoidSF }, gy0, combined, { obstacles: obs, goal: { x: tx, z: tz }, goalDist: dist });
+        const conflict = res.conflict;
+        let whoName = null;
+        if (conflict?.kind === 'obstacle') whoName = conflict.obstacle?.name || 'prop';
+        else if (conflict) { const who = combined[conflict.i]; whoName = who?.c?.name ?? (who ? 'prop' : null); }
         this._avoidOff += clamp(res.off - this._avoidOff, -1.6 * dt, 1.6 * dt);
-        yieldF = res.speedF; this.lastAvoid = { n: peers.length, off: +res.off.toFixed(2), sf: res.speedF, tc: res.conflict ? +res.conflict.tc.toFixed(1) : null, dmin: res.conflict ? +res.conflict.dmin.toFixed(2) : null, sp: +(this.sp || 0).toFixed(2), who: who?.c?.name ?? (who ? 'prop' : null) };
+        this._avoidSF = res.speedF; yieldF = res.speedF;
+        this.lastAvoid = { n: peers.length, obs: obs.length, off: +res.off.toFixed(2), sf: res.speedF, tc: conflict ? +conflict.tc.toFixed(1) : null, dmin: conflict ? +conflict.dmin.toFixed(2) : null, sp: +(this.sp || 0).toFixed(2), who: whoName };
         this._waitT = yieldF < 0.5 ? (this._waitT || 0) + dt : 0;
         if (this._waitT > 3) yieldF = Math.max(yieldF, 0.55);                // nobody waits for ever in a crowded gap: creep on, the hard floor keeps bodies apart
-        const hy = ch.root.rotation.y, gi = peers.length ? pickGaze({ x: p.x, z: p.z, vx: this.vel.x, vz: this.vel.z }, Math.sin(hy), Math.cos(hy), peers, 5) : -1;
-        this._gazeAt(gi >= 0 ? peers[gi].c : null, dt);
-      } else { this._avoidOff *= Math.max(0, 1 - 2.5 * dt); this._waitT = 0; this._gazeAt(null, dt); }
+        if (peers.length) {
+          const hy = ch.root.rotation.y, gi = pickGaze({ x: p.x, z: p.z, vx: this.vel.x, vz: this.vel.z }, Math.sin(hy), Math.cos(hy), peers, 5);
+          this._gazeAt(gi >= 0 ? peers[gi].c : null, dt);
+        } else this._gazeAt(null, dt);
+      } else { this._avoidOff *= Math.max(0, 1 - 2.5 * dt); this._avoidSF = 1; this._waitT = 0; this._gazeAt(null, dt); }
       if (Math.abs(this._avoidOff) > 1e-3) { const ga = gy0 + this._avoidOff; gdx = Math.sin(ga); gdz = Math.cos(ga); }
     }
     this.yielding = yieldF < 0.6 && !(this._waitT > 3);
-    // Obstacle avoidance steers a walker around things; it must never turn them back toward where they came from. Crowds add up, so
-    // cancel most of any component pointing away from the goal, and cap the total sideways shove.
-    const back = px * tx0 + pz * tz0;
-    if (back < 0) { px -= back * tx0 * 0.9; pz -= back * tz0 * 0.9; }
-    const am = Math.hypot(px, pz) * 1.8; if (am > 1.1) { px *= 1.1 / am; pz *= 1.1 / am; }
-    let sx = gdx + px * 1.8, sz = gdz + pz * 1.8;
+    let sx = gdx, sz = gdz;
     const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
     const want = Math.atan2(sx, sz); let hd = ch.root.rotation.y;
     const diff = wrapAngle(want - hd);

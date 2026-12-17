@@ -20,9 +20,9 @@ if [ "$MSG" = --preview16 ]; then
   MW_URL="${base%/}" node qa/town-growth.mjs
   tmp=$(ssh "$HOST" "mktemp -d '$DEST/preview16.XXXXXXXX'")
   rsync -az --chmod=Da+rX,F644 assets companion models vendor src index.html styles.css tv.html sensor.html "$HOST:$tmp/"
-  ssh "$HOST" "chmod 755 '$tmp' && test ! -e '$DEST/current/preview16' && mv -T '$tmp' '$DEST/current/preview16'"
+  ssh "$HOST" "set -e; chmod 755 '$tmp'; if test -d '$DEST/current/preview16'; then mv -T '$DEST/current/preview16' '$tmp.previous'; fi; mv -T '$tmp' '$DEST/current/preview16' || { mv -T '$tmp.previous' '$DEST/current/preview16'; exit 1; }"
   if ! node qa/live-check.mjs "${LIVE}preview16/" || ! MW_URL="${LIVE}preview16" node qa/town-growth.mjs; then
-    ssh "$HOST" "mv -T '$DEST/current/preview16' '$tmp'"
+    ssh "$HOST" "set -e; mv -T '$DEST/current/preview16' '$tmp'; if test -d '$tmp.previous'; then mv -T '$tmp.previous' '$DEST/current/preview16'; fi"
     exit 1
   fi
   echo "PREVIEW_OK ${LIVE}preview16/"

@@ -63,7 +63,8 @@ export async function preloadVictorian(base = './assets/victorian/', { prefer108
     fetch(base + 'layout.json').then((r) => r.json()),
     loadPlate('start-day'), loadPlate('start-dusk'), loadPlate('start-night'), loadTex('start-depth.png', false),
   ]);
-  ASSETS = { day, dusk, night, depth, layout, startDay, startDusk, startNight, startDepth };
+  const roofOwner = await loadTex('roof-owner.png', false);
+  ASSETS = { day, dusk, night, depth, layout, startDay, startDusk, startNight, startDepth, roofOwner };
   return ASSETS;
 }
 
@@ -84,7 +85,8 @@ uniform vec4 uBolt;
 uniform vec3 uPlateLights[${PLATE_LIGHT_MAX}];
 uniform sampler2D tStartDay, tStartDusk, tStartNight, tStartDepth;
 uniform int uGrowthCount;
-uniform vec4 uGrowthRects[64];
+uniform sampler2D tRoofOwner;
+uniform float uBuilt[64];
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -108,8 +110,12 @@ float inBox(vec2 p, float x0, float x1, float z0, float z1, float feather) {
 }
 
 void main() {
-  vec3 c = texture2D(tDay, vUv).rgb * uW.x + texture2D(tDusk, vUv).rgb * uW.y + texture2D(tNight, vUv).rgb * uW.z;
-  vec4 d = texture2D(tDepth, vUv);
+  // Start with the empty lots. Reveal color and depth together only for finished plots.
+  int owner = int(texture2D(tRoofOwner, vUv).r * 255.0 + 0.5);
+  bool built = uGrowthCount == 0 || uBuilt[owner] > 0.5;
+  vec3 c = built ? texture2D(tDay, vUv).rgb * uW.x + texture2D(tDusk, vUv).rgb * uW.y + texture2D(tNight, vUv).rgb * uW.z
+                 : texture2D(tStartDay, vUv).rgb * uW.x + texture2D(tStartDusk, vUv).rgb * uW.y + texture2D(tStartNight, vUv).rgb * uW.z;
+  vec4 d = built ? texture2D(tDepth, vUv) : texture2D(tStartDepth, vUv);
   float v = d.r + d.g / 255.0;
   float z = uNear + v * (uFar - uNear) + uBias;
   float skyMask = smoothstep(192.0, 214.0, z);
@@ -119,19 +125,6 @@ void main() {
   float wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
   float wz = 56.0 - z;
   vec2 wxz = vec2(wx, wz);
-  // Use the matching half-built Blender render for both color and occlusion.
-  for (int i = 0; i < 64; i++) {
-    if (i >= uGrowthCount) break;
-    vec4 r = uGrowthRects[i];
-    if (wx >= r.x && wx <= r.y && wz >= r.z && wz <= r.w) {
-      d = texture2D(tStartDepth, vUv);
-      z = uNear + (d.r + d.g / 255.0) * (uFar - uNear) + uBias;
-      wx = pNdc.x / 2.1109867 * z; wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
-      wz = 56.0 - z; wxz = vec2(wx, wz); skyMask = smoothstep(192.0, 214.0, z);
-      c = texture2D(tStartDay, vUv).rgb * uW.x + texture2D(tStartDusk, vUv).rgb * uW.y + texture2D(tStartNight, vUv).rgb * uW.z;
-      break;
-    }
-  }
   float groundMask = smoothstep(0.58, 0.24, wy) * (1.0 - step(175.0, z));
   float cobbleSlab = 0.0;
   if (uWet > 0.002 && groundMask > 0.01) {
@@ -406,7 +399,7 @@ export function buildVictorian(world) {
     uniforms: { tDay: { value: day }, tDusk: { value: dusk }, tNight: { value: night }, tDepth: { value: depth }, uW: { value: new THREE.Vector3(0, 1, 0) }, uScale: { value: new THREE.Vector2(1, 1) },
       tStartDay: { value: ASSETS.startDay }, tStartDusk: { value: ASSETS.startDusk },
       tStartNight: { value: ASSETS.startNight }, tStartDepth: { value: ASSETS.startDepth },
-      uGrowthCount: { value: 0 }, uGrowthRects: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) },
+      uGrowthCount: { value: 0 }, tRoofOwner: { value: ASSETS.roofOwner }, uBuilt: { value: new Float32Array(64) },
       uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
       uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },
       uHazeCol: { value: new THREE.Vector3(0.55, 0.60, 0.68) }, uSkyReflCol: { value: new THREE.Vector3(0.45, 0.52, 0.62) },
@@ -690,6 +683,7 @@ export function buildVictorian(world) {
     }
     for (let ci = 0; ci < chims.length; ci++) {
       const h = chims[ci];
+      if (plateMat.uniforms.uGrowthCount.value && !plateMat.uniforms.uBuilt.value[ci + 1]) continue;
       h.left -= dt;
       if (h.left <= 0) { if (h.on) { h.on = false; smoking--; h.left = rnd(60, 300); } else if (smoking < 5) { h.on = true; smoking++; h.left = rnd(30, 120); h.gap = 0; } else h.left = rnd(15, 60); }
       if (!h.on || chimLived[ci]) continue;
@@ -1025,11 +1019,11 @@ export function buildVictorian(world) {
   for (const [name, eaveY, ridgeY] of HOUSE_EAVES) {
     const r = rectByName.get(name); if (!r) continue;
     const x0 = r.x0, x1 = r.x1, z0 = -r.y1, z1 = -r.y0;
-    rainEaveLines.push({ x0: x0 + 0.15, x1: x1 - 0.15, z0: z1 + 0.32, z1: z1 + 0.32, y: eaveY });
+    rainEaveLines.push({ x0: x0 + 0.15, x1: x1 - 0.15, z0: z1 + 0.32, z1: z1 + 0.32, y: eaveY, house: name });
     const sideX = (x0 + x1) < 0 ? x1 + 0.28 : x0 - 0.28;
-    rainEaveLines.push({ x0: sideX, x1: sideX, z0: z0 + 0.2, z1: z1 - 0.2, y: eaveY });
-    if (z1 > -24) rainRidgeLines.push({ x0: x0 + 0.3, x1: x1 - 0.3, z0: (z0 + z1) * 0.5, z1: (z0 + z1) * 0.5, y: ridgeY });
-    rainRoofZones.push({ x0: x0 - 0.1, x1: x1 + 0.1, z0: z0 - 0.1, z1: z1 + 0.1, y: eaveY });
+    rainEaveLines.push({ x0: sideX, x1: sideX, z0: z0 + 0.2, z1: z1 - 0.2, y: eaveY, house: name });
+    if (z1 > -24) rainRidgeLines.push({ x0: x0 + 0.3, x1: x1 - 0.3, z0: (z0 + z1) * 0.5, z1: (z0 + z1) * 0.5, y: ridgeY, house: name });
+    rainRoofZones.push({ x0: x0 - 0.1, x1: x1 + 0.1, z0: z0 - 0.1, z1: z1 + 0.1, y: eaveY, house: name });
   }
   for (const r of layout.rects) {
     if (!r.name.startsWith('stall')) continue;
@@ -1038,7 +1032,11 @@ export function buildVictorian(world) {
     rainEaveLines.push({ x0: x0 + 0.1, x1: x1 - 0.1, z0: z1 + 0.18, z1: z1 + 0.18, y: 2.42 });
   }
   rainEaveLines.push({ x0: shedAt.x - 1.3, x1: shedAt.x + 1.3, z0: shedAt.z + 1.45, z1: shedAt.z + 1.45, y: 2.25 });
-  world.fx.setRainContext({ warmLights: rainWarmLights, eaveLines: rainEaveLines, ridgeLines: rainRidgeLines, roofZones: rainRoofZones });
+  const roofSets = [rainEaveLines, rainRidgeLines, rainRoofZones].map(lines => [lines, lines.slice()]);
+  function refreshRoofs(isBuilt) {
+    for (const [lines, all] of roofSets) lines.splice(0, lines.length, ...all.filter(e => !e.house || isBuilt(e.house)));
+    world.fx.setRainContext({ warmLights: rainWarmLights, eaveLines: rainEaveLines, ridgeLines: rainRidgeLines, roofZones: rainRoofZones });
+  }
 
   if (VIC.wet && world.rainStorm) world.rainStorm.decode(VIC.wet, Date.now());
   let wetSaveT = 0, lastSavedWet = world.rainStorm?.wetness ?? 0;
@@ -1139,7 +1137,7 @@ export function buildVictorian(world) {
 
   return {
     id: 'victorian', name: 'Victorian town', group, obstacles, spots, doors, doorFor, gates, walkways, arriveTask, pois, tasks,
-    growthSource: { layout, plateMat },
+    growthSource: { layout, plateMat, refreshRoofs },
     onDayRoll, flushSave, coldByDefault: true,
     micros: [...commonMicros(),
       { id: 'shiver', dur: [1.8, 2.6], pose: 'shiver', moving: true, weight: (c) => 0.9 + c.nightness * 1.6 },

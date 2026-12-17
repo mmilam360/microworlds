@@ -47,9 +47,10 @@ export function makeTownGrowth(world, theme) {
     replace(theme.props.happenings.geo.houses, allHouses.filter(d => isBuilt(d.house)));
     replace(theme.pois, allPois.filter(p => !sites.some(s => !isBuilt(s.id) && Math.hypot(p.x - s.door.porch.x, p.z - s.door.porch.z) < 2)));
     world._nav = null;
-    const missing = sites.filter(s => !isBuilt(s.id));
-    plateMat.uniforms.uGrowthCount.value = missing.length;
-    missing.forEach((s, i) => plateMat.uniforms.uGrowthRects.value[i].set(s.obstacle.x0 - 0.65, s.obstacle.x1 + 0.65, s.obstacle.z0 - 0.65, s.obstacle.z1 + 0.65));
+    theme.growthSource.refreshRoofs(isBuilt);
+    const u = plateMat.uniforms;
+    u.uGrowthCount.value = sites.filter(s => !isBuilt(s.id)).length;
+    sites.forEach((s, i) => { u.uBuilt.value[i + 1] = Number(isBuilt(s.id)); });
     for (const s of sites) {
       const stage = state.work[s.id];
       s.group.visible = stage > 0 && stage < 4;

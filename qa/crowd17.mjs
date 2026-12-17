@@ -164,6 +164,7 @@ const result = await (async () => {
       assert.equal(large.arrivedAt ? Object.keys(large.arrivedAt).length : 0, large.extraCount, 'every claimed onlooker should reach a safe spot: ' + JSON.stringify(large.arrivedAt));
       assert.ok(large.snapshots, 'never reached full gathering snapshot');
       const snap = large.snapshots;
+      if (process.env.DEBUG_CROWD) console.log(snap);
       assert.ok(large.sawCollapse && large.sawLie, 'rescue must continue through collapse and lift');
       assert.ok(large.cartMovedAt != null && large.cartMovedAt <= large.hist.dur, 'cart must roll in during the rescue');
       assert.equal(large.hist?.reason, 'done', 'large variant rescue should end done: ' + JSON.stringify(large.hist));

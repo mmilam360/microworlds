@@ -128,9 +128,9 @@ export default function register(R) {
       const MIN_EXTRAS = 3, MAX_EXTRAS = 12;
       const spots = [];
       if (bigRoll < 0.35) {
-        const reserved = [pt, besidePt, treatmentPt, c0Spot, c1Spot, destPt];
+        const reserved = [pt, besidePt, treatmentPt, c0Spot, c1Spot, destPt, C0.root.position, C1.root.position];
         const raw = [];
-        const radii = [1.8, 2.3, 2.8, 3.35, 3.9];
+        const radii = [2.3, 2.8, 3.35, 3.9, 4.55, 5.15];
         for (let ring = 0; ring < radii.length; ring++) {
           const r = radii[ring], nAng = 32;
           for (let k = 0; k < nAng; k++) {
@@ -139,11 +139,11 @@ export default function register(R) {
             if (!spotOpen(q)) continue;
             if (H.dist(q, pt) < 1.55 || H.dist(q, besidePt) < 1.5) continue;
             if (reserved.some((rs) => H.dist(q, rs) < 2.2)) continue;
-            if (laneDist(q) < 1.5) continue;
+            if (laneDist(q) < 1.6 || segDist(q, C0.root.position, c0Spot) < 1.6 || segDist(q, C1.root.position, c1Spot) < 1.6) continue;
             raw.push({ x: q.x, z: q.z, r });
           }
         }
-        const SPOT_SEP = 1.15;
+        const SPOT_SEP = 1.8; // 1 m clear even when both walkers stop short by their arrival tolerance
         while (raw.length && spots.length < MAX_EXTRAS + 1) {
           let best = null, bestScore = -Infinity;
           for (const q of raw) {

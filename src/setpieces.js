@@ -14,13 +14,24 @@ export function makeSetPieces(o) {
 
   // ---------------------------------------------------------------- skating
   const skatePairs = { free: 3 };
+  const skateCratePos = { x: benchAt.x + 1.05, y: 0.28, z: benchAt.z + 0.15 };
+  {
+    const rack = new THREE.Group();
+    rack.position.set(skateCratePos.x, 0, skateCratePos.z);
+    const box = rbox(0.62, 0.28, 0.38, '#7a5638', { r: 0.02 }); box.position.y = 0.14; box.castShadow = true; rack.add(box);
+    for (const dx of [-0.15, 0.15]) {
+      const boot = rbox(0.18, 0.16, 0.11, '#3a3f4d', { r: 0.02 }); boot.position.set(dx, 0.36, 0); rack.add(boot);
+      const blade = rbox(0.18, 0.03, 0.03, '#cfd6e2', { r: 0.008 }); blade.position.set(dx, 0.27, 0); rack.add(blade);
+    }
+    group.add(rack);
+  }
   const skateItem = () => { const g = new THREE.Group(); for (const s of [-1, 1]) { const boot = rbox(0.3, 0.24, 0.16, '#3a3f4d', { r: 0.03 }); boot.position.set(s * 0.14, 0, 0); g.add(boot); const blade = rbox(0.3, 0.045, 0.05, '#cfd6e2', { r: 0.01 }); blade.position.set(s * 0.14, -0.15, 0.01); g.add(blade); } return g; };
   const skating = () => world.characters.filter((c) => c.skatesOn && !c.hidden).length;
 
   const skateGear = {
     id: 'skateGear', spot: 'skateBench', pose: 'sit', dur: [3.2, 4.2], indoor: false, micro: false,
     weight: (c) => (c.pI < 0.65 && !c.ch.skatesOn && skatePairs.free > 0 && skating() < 3 ? (c.daylight > 0.3 ? 2.4 : 1.4) + (c.kid ? 1.2 : 0) : 0),
-    enter(ch, w, br) { br.st.t = 0; const p = ch.root.position; ch.holdItem(skateItem(), 'both', { fromWorld: { x: p.x, y: 0.5, z: p.z }, dur: 0.3 }); },
+    enter(ch, w, br) { br.st.t = 0; ch.holdItem(skateItem(), 'both', { fromWorld: skateCratePos, dur: 0.3 }); },
     update(dt, ch, w, br) {
       br.st.t += dt;
       ch.lookAtYaw(faceYaw(ch.root.position, { x: pond.x, z: pond.z }));
@@ -53,7 +64,7 @@ export function makeSetPieces(o) {
     update(dt, ch, w, br) {
       br.st.t = (br.st.t || 0) + dt; ch.lookAtYaw(faceYaw(ch.root.position, { x: pond.x, z: pond.z }));
       if (!br.st.off && br.st.t > 1.6) { br.st.off = true; ch.setSkates(false); skatePairs.free++; }
-      if (!br.st.held && br.st.t > 2.8) { br.st.held = true; const p = ch.root.position; ch.holdItem(null, 'both', { toWorld: { x: p.x, y: 0.1, z: p.z }, dur: 0.24 }); }
+      if (!br.st.held && br.st.t > 2.8) { br.st.held = true; ch.holdItem(null, 'both', { toWorld: skateCratePos, dur: 0.28 }); }
     },
     // A blocked walking leg must not abandon skates on the villager's feet. Retry the bench
     // return until the seated take-off actually happened, rather than drift into unrelated work.

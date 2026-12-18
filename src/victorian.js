@@ -783,9 +783,21 @@ export function buildVictorian(world) {
   const bowlItem = () => { const g = new THREE.Group(), bowl = cyl(0.14, 0.1, 0.12, '#b86a4a', 10), cloth = ball(0.14, '#f7f1e4', { ws: 10, hs: 8 }); cloth.scale.set(1, 0.55, 1); cloth.position.y = 0.09; g.add(bowl, cloth); g.position.set(0, 0.0, 0.22); return g; };
   const arcTasks = [
     { id: 'convalesce', spot: 'home', hide: true, dur: [150, 260], micro: false, weight: (c) => (c.ch.name === 'Bram' && sickBram() ? 95 : 0) },
-    { id: 'bringSoup', errand: true, pose: 'bow', travelPose: 'carry', dur: [2.6, 3.6], item: bowlItem, hand: 'both', outdoor: true, micro: false,
+    { id: 'bringSoup', errand: true, pose: 'bow', travelPose: 'carry', dur: [2.6, 3.6], hand: 'both', outdoor: true, micro: false,
       weight: (c) => { const a = sickBram(); return a && c.daylight > 0.3 && c.pI < 0.85 && !c.ch.skatesOn && canBringSoup(a, c.ch.name, today()) ? 45 : 0; },
-      waypoints: () => [{ x: doorStep.x, z: doorStep.z + 0.3, yaw: stepYaw + Math.PI, tol: 0.35 }],
+      waypoints: (c, w, ch) => {
+        const src = doors.filter((d) => d.house !== bramHome).sort((a, b) => Math.hypot(a.porch.x - ch.x, a.porch.z - ch.z) - Math.hypot(b.porch.x - ch.x, b.porch.z - ch.z))[0];
+        const pts = [];
+        if (src) pts.push({ x: src.porch.x, z: src.porch.z, tol: 0.6, _pickupDoor: true });
+        pts.push({ x: doorStep.x, z: doorStep.z + 0.3, yaw: stepYaw + Math.PI, tol: 0.35 });
+        return pts;
+      },
+      travelUpdate(dt, ch, w, br) {
+        if (!br.st.gotBowl && br.wps?.[0]?._pickupDoor && Math.hypot(ch.x - br.wps[0].x, ch.z - br.wps[0].z) < 0.9) {
+          br.st.gotBowl = true;
+          ch.holdItem(bowlItem(), 'both', { fromWorld: { x: br.wps[0].x, y: STREET_Y + 0.7, z: br.wps[0].z }, dur: 0.28 });
+        }
+      },
       enter(ch) { const a = sickBram(); if (a) { noteBowl(a, ch.name, today()); a.count = (a.count || 0) + 1; for (let i = 0; i < 4; i++) world.fx.puff(doorStep.x + rnd(-0.2, 0.2), 0.5 + rnd(0, 0.3), doorStep.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 1.0, life: 1.4, vy: 0.5, opacity: 0.6 }); dir.dirty = true; } ch.holdItem(null, 'both', { toWorld: { x: doorStep.x, y: STREET_Y + 0.12, z: doorStep.z }, dur: 0.30 }); },
       exit(ch) { ch.pose = 'idle'; } },
     { id: 'benchTalk', errand: true, pose: 'sit', dur: [26, 40], outdoor: true, micro: false,
@@ -947,12 +959,18 @@ export function buildVictorian(world) {
     projects.task,
     ...arcTasks,
     { id: 'warm', spot: 'fireStand', pose: 'warm', dur: [9, 18], weight: (c) => (2.4 + c.nightness * 3.2 + (c.ch.nightOwl ? 10 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
-    { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], item: mug, hand: 'A', weight: (c) => (1.8 + c.nightness * 1.6 + (c.ch.nightOwl ? 8 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1) },
+    { id: 'cocoa', spot: 'fireSeat', pose: 'cocoa', dur: [12, 24], hand: 'A', weight: (c) => (1.8 + c.nightness * 1.6 + (c.ch.nightOwl ? 8 : 0)) * fireCrowd(c.ch) * (c.ch.skatesOn ? 0.3 : 1),
+      waypoints: (c, w, ch) => { const s = w.claim('fireSeat', ch); if (!s) return null; const src = doors.slice().sort((a, b) => Math.hypot(a.porch.x - ch.x, a.porch.z - ch.z) - Math.hypot(b.porch.x - ch.x, b.porch.z - ch.z))[0]; return src ? [{ x: src.porch.x, z: src.porch.z, tol: 0.65, _pickupDoor: true }, s] : [s]; },
+      travelUpdate(dt, ch, w, br) { if (!br.st.picked && br.wps?.[0]?._pickupDoor && Math.hypot(ch.x - br.wps[0].x, ch.z - br.wps[0].z) < 0.95) { br.st.picked = true; ch.holdItem(mug(), 'A', { fromWorld: { x: br.wps[0].x, y: STREET_Y + 0.7, z: br.wps[0].z }, dur: 0.25 }); } },
+      exit(ch) { ch.holdItem(null); } },
     { id: 'readClock', spot: 'clockLook', pose: 'look', dur: [5, 9], outdoor: true, weight: (c) => (c.daylight > 0.2 ? 1.1 : 0.5) * (c.ch.skatesOn ? 0.2 : 1),
       enter(ch, w, br) { br.st.t = 0; }, update(dt, ch, w, br) { br.st.t += dt; ch.lookAtYaw(faceTo(ch.root.position, ckPos)); ch.lookPitch = 0.3 + Math.sin(br.st.t * 0.6) * 0.06; if (br.st.t > 2.4 && !br.st.chk) { br.st.chk = true; ch.pose = 'checkWatch'; } },
       exit(ch) { ch.lookPitch = 0; ch.lookAtYaw(null); ch.pose = 'idle'; } },
     { id: 'parkSit', spot: 'parkBench', pose: 'sit', dur: [14, 28], outdoor: true, weight: (c) => (c.pI < 0.6 && !c.ch.skatesOn ? (c.daylight > 0.2 ? 1.7 : 0.6) : 0) },
-    { id: 'parkRead', spot: 'parkBench', pose: 'read', item: bookItem, hand: 'A', dur: [16, 30], outdoor: true, weight: (c) => (c.pI < 0.5 && c.daylight > 0.35 && !c.ch.skatesOn ? 1.2 : 0) },
+    { id: 'parkRead', spot: 'parkBench', pose: 'read', hand: 'A', dur: [16, 30], outdoor: true, weight: (c) => (c.pI < 0.5 && c.daylight > 0.35 && !c.ch.skatesOn ? 1.2 : 0),
+      waypoints: (c, w, ch) => { const s = w.claim('parkBench', ch); if (!s) return null; const src = doors.slice().sort((a, b) => Math.hypot(a.porch.x - ch.x, a.porch.z - ch.z) - Math.hypot(b.porch.x - ch.x, b.porch.z - ch.z))[0]; return src ? [{ x: src.porch.x, z: src.porch.z, tol: 0.65, _pickupDoor: true }, s] : [s]; },
+      travelUpdate(dt, ch, w, br) { if (!br.st.picked && br.wps?.[0]?._pickupDoor && Math.hypot(ch.x - br.wps[0].x, ch.z - br.wps[0].z) < 0.95) { br.st.picked = true; ch.holdItem(bookItem(), 'A', { fromWorld: { x: br.wps[0].x, y: STREET_Y + 0.7, z: br.wps[0].z }, dur: 0.25 }); } },
+      exit(ch) { ch.holdItem(null); } },
     { id: 'watchPond', spot: 'pondEdge', pose: 'look', dur: [8, 15], outdoor: true, weight: (c) => (c.pI < 0.7 && !c.ch.skatesOn ? 1.3 : 0),
       update(dt, ch) { ch.lookAtYaw(faceTo(ch.root.position, pondAt)); } },
     { id: 'browse', spot: 'stall', pose: 'look', dur: [7, 14], outdoor: true, weight: (c) => (c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn ? 2.2 : 0),

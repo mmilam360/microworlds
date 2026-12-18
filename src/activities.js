@@ -52,8 +52,29 @@ export function compileActivity(def, ctx) {
       return m;
     },
   };
-  if (def.item) { task.item = () => PROPS[def.item](THREE, shapes); task.hand = 'A'; }
-  if (def.kind === 'pois') task.waypoints = (c, w2) => { const q = (w2.theme.pois || []).filter((x) => w2.free(x)); return q.length ? [q[Math.floor(Math.random() * q.length)]] : null; };
+  if (def.item) {
+    const makeIt = () => PROPS[def.item](THREE, shapes);
+    task.hand = 'A';
+    const origWps = task.waypoints;
+    task.waypoints = (c, w2, ch) => {
+      const dest = origWps ? origWps(c, w2, ch) : (def.spot ? (() => { const s = w2.claim(def.spot, ch); return s ? [s] : null; })() : null);
+      if (!dest || !dest.length) return null;
+      const doors = (w2.theme?.doors || []).filter((d) => d?.porch);
+      if (doors.length) {
+        const src = doors.slice().sort((a, b) => Math.hypot(a.porch.x - ch.x, a.porch.z - ch.z) - Math.hypot(b.porch.x - ch.x, b.porch.z - ch.z))[0];
+        return [{ x: src.porch.x, z: src.porch.z, tol: 0.65, _pickupDoor: true }, ...dest];
+      }
+      return dest;
+    };
+    task.travelUpdate = (dt, ch, w2, br) => {
+      if (!br.st.picked && br.wps?.[0]?._pickupDoor && Math.hypot(ch.x - br.wps[0].x, ch.z - br.wps[0].z) < 0.95) {
+        br.st.picked = true;
+        ch.holdItem(makeIt(), 'A', { fromWorld: { x: br.wps[0].x, y: 0.7, z: br.wps[0].z }, dur: 0.25 });
+      }
+    };
+    task.exit = (ch) => { ch.holdItem(null); };
+  }
+  if (def.kind === 'pois' && !def.item) task.waypoints = (c, w2) => { const q = (w2.theme.pois || []).filter((x) => w2.free(x)); return q.length ? [q[Math.floor(Math.random() * q.length)]] : null; };
   task.enter = (ch, w, br) => { br.st.fx = [...(def.fx || [])]; br.st.t = 0; };
   task.update = (dt, ch, w, br) => {
     br.st.t += dt;

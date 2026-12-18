@@ -6,6 +6,7 @@
 //   * the ONLY natural props here are snowballs scooped straight out of the ground snow (`origin: 'natural'`);
 //   * pure body play (leapfrog / racesToTheFire / tagChase / iceSlideLine) never spawns a prop at all.
 import * as THREE from 'three';
+import { recruitSpectators, watchPlay } from '../curiosity.js';
 
 export default function register(R) {
   const { kit, geo } = R;
@@ -25,19 +26,32 @@ export default function register(R) {
     id: 'kickabout', cat: 'sport', maxDur: 215, cooldown: 420, watch: 1.3, dormant: 0.35,
     weight: (c) => (c.night > 0.65 || c.precipI > 0.45 || c.stormy ? 0 : 1) * (c.mood === 'playful' ? 1.7 : 1) * (c.free >= 2 ? 1 : 0),
     *run(H, c) {
+      // Roll spectator interest first so QA can force 0, 1 or 2 watchers with one seeded RNG draw.
+      const interestRoll = Math.random();
+      const wantSpectators = interestRoll < 0.25 ? 0 : interestRoll < 0.75 ? 1 : 2;
       const mid = H.streetPt({ z0: -22, z1: 6 });
       const n = Math.random() < 0.45 ? 3 : 2;
       const kids = H.actors(n, { kid: true, near: mid, fuzz: 12, min: 2 }) || H.actors(2, { near: mid, fuzz: 12 });
       if (!kids) return;
       const ring = kids.map((_, i) => { const a = (i / kids.length) * Math.PI * 2 + 0.6; return { x: mid.x + Math.cos(a) * 2.1, z: mid.z + Math.sin(a) * 2.1 }; });
+      const home = H.nearestHouse(mid);
+
+      // A small, variable handful of free bystanders notices the game, walks to open spots well clear
+      // of the pitch and follows the ball with their gaze. Busy/sleeping actors are never eligible.
+      const watchers = recruitSpectators(H, { mid, ring, kids, home, want: wantSpectators });
+      let ball = null;
+      const play = watchers.actors.length
+        ? watchPlay(H, { actors: watchers.actors, spots: watchers.spots, center: mid, target: () => (ball ? ball.position : mid) })
+        : null;
 
       // The leather football is a real object: fetched from inside the nearest house door and put down at mid.
-      const ballCarry = yield H.fetchFromDoor(kids[0], () => kit.ball(), { house: H.nearestHouse(mid), hand: 'both' });
-      const ball = yield H.stageProp(kids[0], ballCarry, mid, { yaw: 0.4 });
+      const ballCarry = yield H.fetchFromDoor(kids[0], () => kit.ball(), { house: home, hand: 'both' });
+      ball = yield H.stageProp(kids[0], ballCarry, mid, { yaw: 0.4 });
 
       yield H.walkAll(kids.map((k, i) => [k, ring[i]]));
       for (const k of kids) H.face(k, mid);
       yield H.wait(0.6);
+      play?.start();
       let holder = 0;
       const passes = 7 + Math.floor(Math.random() * 7);
       for (let i = 0; i < passes; i++) {
@@ -55,6 +69,7 @@ export default function register(R) {
       }
       for (const k of kids) { H.pose(k, 'cheer'); } yield H.wait(1.8);
       for (const k of kids) H.pose(k, 'idle');
+      play?.stop();
       // The last kid to touch the ball scoops it up and carries it back inside the door it came from.
       const last = kids[holder];
       const picked = yield H.pickupProp(last, ball, { hand: 'both' });

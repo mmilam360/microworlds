@@ -54,8 +54,8 @@ let blobTex = null;
 export function blobTexture() {
   if (!blobTex) {
     const c = document.createElement('canvas'); c.width = c.height = 64;
-    const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-    grd.addColorStop(0, 'rgba(16,14,32,0.72)'); grd.addColorStop(0.45, 'rgba(16,14,32,0.3)'); grd.addColorStop(1, 'rgba(16,14,32,0)');
+    const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 1, 32, 32, 20);
+    grd.addColorStop(0, 'rgba(38,52,78,0.45)'); grd.addColorStop(0.5, 'rgba(38,52,78,0.14)'); grd.addColorStop(1, 'rgba(38,52,78,0)');
     g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
     blobTex = new THREE.CanvasTexture(c); blobTex.colorSpace = THREE.SRGBColorSpace;
   }

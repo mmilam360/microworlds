@@ -127,8 +127,8 @@ export class World {
     this.extraBodies = [];
     this.keepouts = [];                   // standing scenario props people walk round ({x,z,r,crew}): registered and kept in step by src/happenings.js
     // Single InstancedMesh for all KayKit villagers' ground contact shadows (18 draws -> 1 draw; lives in diorama, not charGroup, to preserve charGroup child count checks)
-    this._charShadowMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: 0.6, depthWrite: false });
-    this._charShadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.95, 0.95), this._charShadowMat, 32);
+    this._charShadowMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: 0.35, depthWrite: false });
+    this._charShadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.52, 0.52), this._charShadowMat, 32);
     this._charShadows.frustumCulled = false; this._charShadows.renderOrder = 1; this._charShadows.visible = false; this._charShadows.count = 0;
     this.diorama.add(this._charShadows);
 
@@ -632,7 +632,7 @@ export class World {
   _syncCharShadows() {
     const arr = this._charShadows.instanceMatrix.array;
     let count = 0;
-    const op = Math.min(1, 0.6 * (this.theme?.blobMul ?? 1));
+    const op = Math.min(0.45, 0.35 * (this.theme?.blobMul ?? 1));
     this._charShadowMat.opacity = op;
     const list = this._bodies;
     for (let i = 0; i < list.length && count < 32; i++) {

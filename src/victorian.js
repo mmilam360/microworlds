@@ -1157,7 +1157,7 @@ export function buildVictorian(world) {
     view: { pos: PLATE_CAM.pos, target: PLATE_CAM.target, frameW: PLATE_CAM.frameW, frameH: PLATE_CAM.frameH, cover: true },
     cast, stageZone: { x0: -22, x1: 22, z0: -26, z1: 12 }, sleepCap: 6, charScale: 0.92, toneMapping: 'none',
     fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 1.42, flakeFar: 0.62, flakeNear: 0.55, nearSoft: 1.0, flakeOpacity: 0.84, rainW: 1.8, rainL: 1.35 }, noClouds: true, wallBg: '#0a1148', plateOvercast: true,
-    outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 1.9,
+    outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 0.55,
     sunPos: () => [-26, 38, 14], sunTarget: [0, 0, -22], shadowExtent: 42, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
     postCfg: { sat: 1.0, contrast: 1.04, bloom: 0.42, threshold: 1.05, maxBlur: 2.0, falloff: 0.28, focusPad: 0.03 },
     update,

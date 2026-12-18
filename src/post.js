@@ -76,7 +76,7 @@ export class MiniaturePost {
     this.cfg = { focusPad: 0.02, falloff: 0.24, maxBlur: 5.4, bloom: 0.5, threshold: 1.4, sat: 1.03, contrast: 1.07, ...opts };
     this.baseCfg = { ...this.cfg };
     this.ok = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
-    this.focus = [0.2, 0.7]; this.dirty = true; this.slow = 0; this.t = 0;
+    this.focus = [0.0, 0.7]; this.dirty = true; this.slow = 0; this.t = 0;
     this._sizeV = new THREE.Vector2();
     this._focusV = new THREE.Vector3();
     if (!this.ok) { this.level = 0; return; }
@@ -127,7 +127,7 @@ export class MiniaturePost {
   _focus(camera, bounds) {
     const v = this._focusV, y = (z, h) => { v.set(0, h, z).project(camera); return v.y * 0.5 + 0.5; };
     const front = y(bounds.maxZ + 0.5, 0.0), back = y(bounds.minZ + 1.5, 1.2);
-    this.focus[0] = Math.min(front, back) - this.cfg.focusPad;
+    this.focus[0] = 0.0;
     this.focus[1] = Math.max(front, back) + this.cfg.focusPad;
     this.dirty = false;
   }

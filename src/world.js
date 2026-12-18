@@ -633,6 +633,11 @@ export class World {
     const arr = this._charShadows.instanceMatrix.array;
     let count = 0;
     const op = Math.min(0.45, 0.35 * (this.theme?.blobMul ?? 1));
+    if (op <= 0.01) {
+      this._charShadows.count = 0;
+      this._charShadows.visible = false;
+      return;
+    }
     this._charShadowMat.opacity = op;
     const list = this._bodies;
     for (let i = 0; i < list.length && count < 32; i++) {

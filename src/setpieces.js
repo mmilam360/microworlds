@@ -61,13 +61,29 @@ export function makeSetPieces(o) {
   };
 
   // ---------------------------------------------------------------- marshmallows
+  // Visible fire-side bucket of roasting sticks so villagers pick up & return real props in frame instead of spawning them.
+  const stickBucketPos = { x: fireAt.x + 1.15, y: 0.48, z: fireAt.z + 0.55 };
+  {
+    const b = new THREE.Group();
+    b.position.set(stickBucketPos.x, 0, stickBucketPos.z);
+    const tub = cyl(0.22, 0.17, 0.34, '#6e4b30', 10); tub.position.y = 0.17; tub.castShadow = true; b.add(tub);
+    const rim = cyl(0.23, 0.23, 0.04, '#3d3f44', 10); rim.position.y = 0.31; b.add(rim);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.45 + 0.3;
+      const st = cyl(0.014, 0.018, 0.95, '#8b6a43', 6);
+      st.position.set(Math.cos(a) * 0.06, 0.52, Math.sin(a) * 0.06);
+      st.rotation.set(Math.sin(a) * 0.16, 0, -Math.cos(a) * 0.16);
+      b.add(st);
+    }
+    group.add(b);
+  }
   const roastItem = () => { const g = new THREE.Group(); const stick = cyl(0.016, 0.02, 1.5, '#8b6a43', 8); stick.rotation.x = Math.PI / 2; stick.position.z = 0.45; g.add(stick); const mall = ball(0.07, '#fff8ea', { ws: 10, hs: 8 }); mall.position.set(0, 0.02, 1.18); g.add(mall); g.userData.mall = mall; return g; };
 
   const roastMarshmallows = {
     id: 'roast', spot: 'fireStand', pose: 'roast', dur: [11, 17], outdoor: true, micro: false,
     weight: (c) => (c.daylight > 0.05 ? (1.9 + c.nightness * 1.6) * o.fireCrowd(c.ch) : 0),
-    waypoints: (c, w, ch) => { const s = w.claim('fireStand', ch); return s ? [s] : null; },
-    enter(ch, w, br) { br.st.t = 0; br.st.eaten = false; ch.holdItem(roastItem(), 'both', { fromWorld: { x: fireAt.x, y: 0.6, z: fireAt.z }, dur: 0.3 }); },
+    waypoints: (c, w, ch) => { const s = w.claim('fireStand', ch); return s ? [{ x: stickBucketPos.x - 0.35, z: stickBucketPos.z + 0.25 }, s] : null; },
+    enter(ch, w, br) { br.st.t = 0; br.st.eaten = false; ch.holdItem(roastItem(), 'both', { fromWorld: stickBucketPos, dur: 0.32 }); },
     update(dt, ch, w, br) {
       br.st.t += dt;
       const stick = ch.item; if (!stick) { br.endTask('invalid'); return; }
@@ -81,7 +97,7 @@ export function makeSetPieces(o) {
       }
       if (br.st.doneness > 1.05 && !br.st.eaten) { br.st.eaten = true; ch.pose = 'bow'; br.timer = Math.min(br.timer ?? 99, 1.4); }
     },
-    exit(ch) { ch.holdItem(null, 'both', { toWorld: { x: fireAt.x, y: 0.55, z: fireAt.z }, dur: 0.26 }); ch.pose = 'idle'; },
+    exit(ch) { ch.holdItem(null, 'both', { toWorld: stickBucketPos, dur: 0.28 }); ch.pose = 'idle'; },
   };
 
   // ---------------------------------------------------------------- the old shed

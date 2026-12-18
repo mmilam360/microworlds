@@ -16,7 +16,7 @@ const dragSled = () => {
   const board = rbox(0.78, 0.06, 0.36, '#c8553d', { r: 0.03 }); board.position.y = 0.12; g.add(board);
   for (const s of [-1, 1]) { const r = rbox(0.86, 0.035, 0.035, '#6f6a73', { r: 0.012 }); r.position.set(0, 0.04, s * 0.15); g.add(r); }
   const rope = rbox(0.34, 0.02, 0.02, '#e8dcc2', { r: 0.008 }); rope.position.set(0, 0.13, 0); g.add(rope);
-  g.scale.setScalar(0.8); g.position.set(0, -0.2, 0.32); g.rotation.x = 0.12; return g;
+  g.scale.setScalar(0.8); g.position.set(0, -0.04, 0.32); g.rotation.x = 0.08; return g;
 };
 
 export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, parcels, sleds = [] }) {
@@ -232,7 +232,7 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
           clear = sledFree(w, ch.x + dx * t + px * lat, ch.z + dz * t + pz * lat);
         }
         if (!clear) continue;
-        return { x0: ch.x, z0: ch.z, dx, dz, yaw, px, pz, curve, runDur: 0.85, gdur: Math.max(1.9, len / 3.8), gt: 0, phase: 'runup', spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
+        return { x0: ch.x, z0: ch.z, dx, dz, yaw, px, pz, curve, wobble: rnd(0, 6.28), runDur: 1.05, gdur: Math.max(3.6, len / 1.55), gt: 0, phase: 'runup', spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
       }
     }
     return null;
@@ -274,27 +274,36 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
           ch.root.position.set(x, w.groundY(x, z), z);
           ch.root.rotation.y = st.yaw;
           ch.moving = true; ch.pose = 'carry';
-          if (u >= 1) { st.phase = 'glide'; st.gt = 0; ch.pose = 'sitSled'; }
+          if (u >= 1) {
+            st.phase = 'glide'; st.gt = 0; ch.pose = 'sitSled'; ch.holdItem(null);
+            const s = br.sled?.sled;
+            if (s) { s.group.visible = true; s.group.position.set(x, w.groundY(x, z) + 0.09, z); s.group.rotation.y = st.yaw; }
+          }
           return;
         }
         const u = clamp(st.gt / st.gdur, 0, 1);
-        const decel = 1 - Math.pow(1 - u, 2.2);
+        const decel = 1 - Math.pow(1 - u, 2.25);
         const prog = runFrac + (1 - runFrac) * decel;
-        const lat = Math.sin(prog * Math.PI) * st.curve;
+        const drift = Math.sin(u * 5.2 + st.wobble) * 0.14 * Math.sin(u * Math.PI);
+        const lat = Math.sin(prog * Math.PI) * st.curve + drift;
         const x = st.x0 + st.dx * prog + st.px * lat;
         const z = st.z0 + st.dz * prog + st.pz * lat;
         const dLat = Math.cos(prog * Math.PI) * Math.PI * st.curve;
         const tx = st.dx + st.px * dLat, tz = st.dz + st.pz * dLat;
-        ch.root.position.set(x, w.groundY(x, z), z);
-        ch.root.rotation.y = Math.atan2(tx, tz) + Math.sin(u * 7) * 0.05;
+        const heading = Math.atan2(tx, tz) + Math.sin(u * 6.5 + st.wobble) * 0.11;
+        const gy = w.groundY(x, z);
+        const s = br.sled?.sled;
+        if (s) { s.group.visible = true; s.group.position.set(x, gy + 0.09, z); s.group.rotation.y = heading; }
+        ch.root.position.set(x, gy + 0.16, z);
+        ch.root.rotation.y = heading;
         ch.moving = false; ch.pose = 'sitSled';
         st.spray -= dt;
-        if (st.spray <= 0 && u < 0.85) { st.spray = 0.08; world.fx.puff(x - st.nx * 0.45, 0.12, z - st.nz * 0.45, { color: '#ffffff', size: 0.09, grow: 1.0, life: 0.7, vy: 0.5, vx: -st.nx * 0.9 + rnd(-0.3, 0.3), vz: -st.nz * 0.9 + rnd(-0.3, 0.3), opacity: 0.85, gravity: 1.4, tag: 'sledSpray' }); }
+        if (st.spray <= 0 && u < 0.8) { st.spray = 0.12; world.fx.puff(x - st.nx * 0.45, gy + 0.12, z - st.nz * 0.45, { color: '#ffffff', size: 0.08, grow: 0.9, life: 0.65, vy: 0.4, vx: -st.nx * 0.6 + rnd(-0.25, 0.25), vz: -st.nz * 0.6 + rnd(-0.25, 0.25), opacity: 0.8, gravity: 1.4, tag: 'sledSpray' }); }
         if (u >= 1) {
           st.gdur = 0; st.glides++;
-          const s = br.sled?.sled;
-          if (s && s.by === ch) { putDown(s, w, ch.x, ch.z, ch.root.rotation.y); br.sled.carried = false; }
-          ch.holdItem(null, 'both', s ? { toWorld: { x: s.x, y: w.groundY(s.x, s.z) + 0.1, z: s.z }, dur: 0.28 } : {}); ch.pose = 'idle'; ch.say?.('star', 1.4); br.timer = Math.min(br.timer ?? 9, 0.4);
+          if (s && s.by === ch) { putDown(s, w, x, z, heading); br.sled.carried = false; }
+          ch.root.position.set(x, gy, z);
+          ch.holdItem(null); ch.pose = 'idle'; ch.say?.('star', 1.4); br.timer = Math.min(br.timer ?? 9, 0.4);
         }
       } else if (br.timer > 1e8) br.timer = 0.6;
     },

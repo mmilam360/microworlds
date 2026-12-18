@@ -224,16 +224,21 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         const yaw = a, dx = Math.sin(yaw) * len, dz = Math.cos(yaw) * len;
         const ex = ch.x + dx, ez = ch.z + dz;
         if (ex < bounds.minX + 1.2 || ex > bounds.maxX - 1.2 || ez < bounds.minZ + 1.2 || ez > bounds.maxZ - 1.2) continue;
+        const curve = (Math.random() < 0.5 ? -1 : 1) * rnd(0.32, 0.72);
+        const px = -Math.cos(yaw), pz = Math.sin(yaw);
         let clear = true;
-        for (let k = 1, n = Math.ceil(len / 0.1); k <= n && clear; k++) clear = sledFree(w, ch.x + dx * k / n, ch.z + dz * k / n);
+        for (let k = 1, n = Math.ceil(len / 0.1); k <= n && clear; k++) {
+          const t = k / n, lat = Math.sin(t * Math.PI) * curve;
+          clear = sledFree(w, ch.x + dx * t + px * lat, ch.z + dz * t + pz * lat);
+        }
         if (!clear) continue;
-        return { x0: ch.x, z0: ch.z, dx, dz, yaw, gdur: Math.max(1.85, len / 4.2), gt: 0, spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
+        return { x0: ch.x, z0: ch.z, dx, dz, yaw, px, pz, curve, runDur: 0.85, gdur: Math.max(1.9, len / 3.8), gt: 0, phase: 'runup', spray: 0, nx: Math.sin(yaw), nz: Math.cos(yaw) };
       }
     }
     return null;
   };
   const sledRun = {
-    id: 'sledRun', errand: true, noAbort: true, pose: 'sitSled', travelPose: 'carry', dur: [2.6, 3.0], outdoor: true, micro: false,
+    id: 'sledRun', errand: true, noAbort: true, pose: 'carry', travelPose: 'carry', dur: [2.6, 3.0], outdoor: true, micro: false,
     weight: (c) => (c.kid && c.daylight > 0.3 && c.pI < 0.7 && !c.ch.skatesOn && sleds.some((s) => !s.by) ? 2.4 : 0),
     waypoints(c, w, ch, br) {
       const free = sleds.filter((s) => !s.by);
@@ -252,23 +257,41 @@ export function makeTownLife({ world, doors, ownDoor, stalls, gates, bounds, par
         s.by = ch; s.group.visible = false; br.sled.carried = true;
         ch.holdItem(dragSled(), 'both', { fromWorld, dur: 0.34 });
       }
-      if (i === 1) { ch.pose = 'sitSled'; br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } }
+      if (i === 1) { br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } }
     },
     enter(ch, w, br) { br.st.glides = 0; if (!br.st.gdur) { const g = linear(ch, w); if (g) Object.assign(br.st, g); } },
     update(dt, ch, w, br) {
       const st = br.st;
       if (st.gdur) {
         br.timer = 1e9; st.gt += dt;
-        const u = clamp(st.gt / st.gdur, 0, 1), e = u * u * (3 - 2 * u);
-        const x = st.x0 + st.dx * e, z = st.z0 + st.dz * e;
+        const runFrac = 0.28;
+        if (st.phase === 'runup') {
+          const u = clamp(st.gt / st.runDur, 0, 1);
+          const prog = runFrac * (u * u * 0.65 + u * 0.35);
+          const lat = Math.sin(prog * Math.PI) * st.curve;
+          const x = st.x0 + st.dx * prog + st.px * lat;
+          const z = st.z0 + st.dz * prog + st.pz * lat;
+          ch.root.position.set(x, w.groundY(x, z), z);
+          ch.root.rotation.y = st.yaw;
+          ch.moving = true; ch.pose = 'carry';
+          if (u >= 1) { st.phase = 'glide'; st.gt = 0; ch.pose = 'sitSled'; }
+          return;
+        }
+        const u = clamp(st.gt / st.gdur, 0, 1);
+        const decel = 1 - Math.pow(1 - u, 2.2);
+        const prog = runFrac + (1 - runFrac) * decel;
+        const lat = Math.sin(prog * Math.PI) * st.curve;
+        const x = st.x0 + st.dx * prog + st.px * lat;
+        const z = st.z0 + st.dz * prog + st.pz * lat;
+        const dLat = Math.cos(prog * Math.PI) * Math.PI * st.curve;
+        const tx = st.dx + st.px * dLat, tz = st.dz + st.pz * dLat;
         ch.root.position.set(x, w.groundY(x, z), z);
-        ch.root.rotation.y = st.yaw + Math.sin(u * 9) * 0.07;
+        ch.root.rotation.y = Math.atan2(tx, tz) + Math.sin(u * 7) * 0.05;
         ch.moving = false; ch.pose = 'sitSled';
         st.spray -= dt;
-        if (st.spray <= 0) { st.spray = 0.08; world.fx.puff(x - st.nx * 0.45, 0.12, z - st.nz * 0.45, { color: '#ffffff', size: 0.09, grow: 1.0, life: 0.7, vy: 0.5, vx: -st.nx * 0.9 + rnd(-0.3, 0.3), vz: -st.nz * 0.9 + rnd(-0.3, 0.3), opacity: 0.85, gravity: 1.4, tag: 'sledSpray' }); }
+        if (st.spray <= 0 && u < 0.85) { st.spray = 0.08; world.fx.puff(x - st.nx * 0.45, 0.12, z - st.nz * 0.45, { color: '#ffffff', size: 0.09, grow: 1.0, life: 0.7, vy: 0.5, vx: -st.nx * 0.9 + rnd(-0.3, 0.3), vz: -st.nz * 0.9 + rnd(-0.3, 0.3), opacity: 0.85, gravity: 1.4, tag: 'sledSpray' }); }
         if (u >= 1) {
           st.gdur = 0; st.glides++;
-          if (st.glides < 2) { const g = linear(ch, w); if (g) { Object.assign(st, g); return; } }
           const s = br.sled?.sled;
           if (s && s.by === ch) { putDown(s, w, ch.x, ch.z, ch.root.rotation.y); br.sled.carried = false; }
           ch.holdItem(null, 'both', s ? { toWorld: { x: s.x, y: w.groundY(s.x, s.z) + 0.1, z: s.z }, dur: 0.28 } : {}); ch.pose = 'idle'; ch.say?.('star', 1.4); br.timer = Math.min(br.timer ?? 9, 0.4);

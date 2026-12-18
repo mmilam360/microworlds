@@ -14,7 +14,8 @@ export function makeSetPieces(o) {
 
   // ---------------------------------------------------------------- skating
   const skatePairs = { free: 3 };
-  const skateCratePos = { x: benchAt.x + 1.05, y: 0.28, z: benchAt.z + 0.15 };
+  const sb = benchAt || { x: pond.x + (pond.rx || 2.5) + 0.6, z: pond.z };
+  const skateCratePos = { x: sb.x + 1.05, y: 0.28, z: sb.z + 0.15 };
   {
     const rack = new THREE.Group();
     rack.position.set(skateCratePos.x, 0, skateCratePos.z);

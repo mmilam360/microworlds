@@ -2,6 +2,8 @@
 // lanternWalk, danceInPlaza, storytimeAtFire, argueAtMarket, giftExchange, toast.
 // Physical conservation: every manufactured prop is ordered up out of a real house door (or lifted off the real
 // market stand) and carried back inside when the gathering breaks up. Snow angels stay pure body play.
+import { openStreetSpot, recruitSpectators, watchPlay } from '../curiosity.js';
+
 export default function register(R) {
   const { kit, geo } = R;
 
@@ -215,36 +217,65 @@ export default function register(R) {
     },
   });
 
-  // ---- fireSongs (69): singer brings a lute out of a door while the circle gathers, plays verses, carries it back
+  // ---- fireSongs (69): rare evening circle at the fire, with a small variable curiosity crowd drawn in
   R.scenario({
-    id: 'fireSongs', cat: 'community', maxDur: 200, cooldown: 700, watch: 1.2, dormant: 0.2,
-    weight: (c) => (c.night > 0.5 || c.precipI > 0.4 ? 0 : 1) * (c.free >= 3 ? 1 : 0),
+    id: 'fireSongs', cat: 'community', maxDur: 205, cooldown: 1200, watch: 1.2, dormant: 0.12,
+    weight: (c) => (c.night > 0.5 || c.precipI > 0.4 ? 0 : 1) * (c.free >= 3 ? 1 : 0)
+      * (c.mood === 'cozy' || c.mood === 'festive' ? 1 : 0.55),
     *run(H, c) {
-      const people = H.actors(3 + Math.floor(Math.random() * 3), { near: geo.fire, fuzz: 5 });
+      const people = H.actors(3 + Math.floor(Math.random() * 3), { near: geo.fire, fuzz: 8 });
       if (!people) return;
       const [singer, ...clapping] = people;
       const fireC = geo.fire;
       const house = H.nearestHouse(singer.root.position) || H.randomHouse();
 
+      // Circle marks are open street points clear of real obstacles; ring spots stay around the fire.
+      const ringSpot = (angle, r0 = 1.8) => {
+        const dAs = [0, 0.3, -0.3, 0.65, -0.65, 1.0, -1.0, 1.4, -1.4];
+        for (const r of [r0, r0 + 0.35, r0 + 0.75]) for (const da of dAs) {
+          const q = { x: fireC.x + Math.cos(angle + da) * r, z: fireC.z + Math.sin(angle + da) * r };
+          if (openStreetSpot(H, q)) return q;
+        }
+        return geo.snap({ x: fireC.x + Math.cos(angle) * r0, z: fireC.z + Math.sin(angle) * r0 }, 1.0)
+          || { x: fireC.x + Math.cos(angle) * r0, z: fireC.z + Math.sin(angle) * r0 };
+      };
+      const singerSpot = ringSpot(Math.atan2(0.6, -2.0), Math.hypot(2.0, 0.6));
+      const clapSpots = clapping.slice(1).map((p, i) =>
+        ringSpot(((i + 1.5) / Math.max(1, clapping.length)) * Math.PI * 2));
+      const drinkSpot = ringSpot(Math.PI / clapping.length);
+
       // A listener brings a warm drink; the singer keeps both attention and lute.
       const drinker = clapping[0];
+      // Most evenings a few passers-by notice and drift over; never more than two, never a mass order.
+      const interestRoll = Math.random();
+      const wantOnlookers = interestRoll < 0.35 ? 0 : interestRoll < 0.8 ? 1 : 2;
+      const onlookers = recruitSpectators(H, {
+        mid: fireC, ring: [...clapSpots, drinkSpot, singerSpot], kids: [], home: house,
+        want: wantOnlookers, minRadius: 3.0, pitchClear: 2.6,
+      });
+      const play = onlookers.actors.length
+        ? watchPlay(H, {
+          actors: onlookers.actors, spots: onlookers.spots, center: fireC,
+          target: () => singer.root.position,
+        })
+        : null;
+
       const [lute] = yield [
         H.fetchFromDoor(singer, () => kit.tool.lute(), { house, hand: 'A' }),
-        H.walkAll(clapping.slice(1).map((p, i) => {
-          const angle = ((i + 1.5) / Math.max(1, clapping.length)) * Math.PI * 2;
-          return [p, { x: fireC.x + Math.cos(angle) * 1.8, z: fireC.z + Math.sin(angle) * 1.8 }];
-        })),
+        H.walkAll(clapping.slice(1).map((p, i) => [p, clapSpots[i]])),
       ];
       // Let the singer clear the doorway before the listener fetches the cup.
-      yield H.walk(singer, { x: fireC.x - 2.0, z: fireC.z + 0.6 }, { tol: 0.45, travelPose: 'carry' });
+      yield H.walk(singer, singerSpot, { tol: 0.45, travelPose: 'carry' });
       const mug = yield H.fetchFromDoor(drinker, () => kit.tool.mug(), {
         house: H.nearestHouse(drinker.root.position) || house, hand: 'A',
       });
-      yield H.walk(drinker, { x: fireC.x + Math.cos(Math.PI / clapping.length) * 1.8, z: fireC.z + Math.sin(Math.PI / clapping.length) * 1.8 }, { tol: 0.4, travelPose: 'carry' });
+      yield H.walk(drinker, drinkSpot, { tol: 0.4, travelPose: 'carry' });
 
-      for (const p of people) H.face(p, fireC);
+      for (const p of people) H.face(p, singer.root.position);
+      H.face(singer, { x: fireC.x + 1.2, z: fireC.z + 2.4 });
       H.pose(singer, 'reach');
       yield H.wait(0.9);
+      play?.start();
 
       for (let verse = 0; verse < 2 + Math.floor(Math.random() * 2); verse++) {
         H.pose(singer, verse % 2 ? 'wave' : 'reach');  // strums, then lifts the neck of the lute
@@ -261,6 +292,7 @@ export default function register(R) {
       H.pose(singer, 'reach');
       yield H.wait(0.6);
       for (const p of people) H.pose(p, 'idle');
+      play?.stop();
       yield [H.returnToOrigin(singer, lute), H.returnToOrigin(drinker, mug)];
       yield H.wait(0.6);
     },

@@ -61,10 +61,30 @@ export function spectatorSpots(H, {
   return spots;
 }
 
+export const CURIOSITY_COOLDOWN = 60;
+
+/**
+ * A short per-villager curiosity cooldown. It only suppresses being recruited as a spectator
+ * for a repeat event; it never claims, freezes, redirects or blocks a villager's own tasks or errands.
+ * Stored on the brain and checked against world time so it recovers naturally (no timers/locks to leak).
+ */
+export function curiosityCooldownLeft(H, ch) {
+  const until = ch?.brain?.curiosityUntil;
+  const t = H?.world?.t;
+  return Number.isFinite(until) && Number.isFinite(t) && t < until ? until - t : 0;
+}
+export function noteCuriosity(H, ch, seconds = CURIOSITY_COOLDOWN) {
+  const b = ch?.brain, t = H?.world?.t;
+  if (!b || !Number.isFinite(t)) return;
+  const until = t + Math.max(0, seconds);
+  if (!Number.isFinite(b.curiosityUntil) || b.curiosityUntil < until) b.curiosityUntil = until;
+}
+
 /**
  * Recruit up to `want` free bystanders (0..2) for a small spectator cluster around the pitch.
  * Only H.actors is used to claim people, so busy/sleeping/claimed actors can never be taken; candidates
- * are further restricted to people already outside the pitch whose approach stays off it.
+ * are further restricted to people already outside the pitch whose approach stays off it, and anyone
+ * who recently watched an event is skipped until their short curiosity cooldown has recovered.
  */
 export function recruitSpectators(H, { mid, ring = [], kids = [], home = null, want = 1, minRadius = 5.5, pitchClear = 4.0 } = {}) {
   const out = { actors: [], spots: [], want: 0 };
@@ -89,6 +109,7 @@ export function recruitSpectators(H, { mid, ring = [], kids = [], home = null, w
       if (!b || c.hidden || c.item || b.frozen || b.scripted) return false;
       if (b.state === 'react' || b.state === 'hidden' || b.state === 'doorEnter' || b.state === 'doorExit') return false;
       if (b.cargo || b.task?.sleep || (b.task?.errand && !b.task.hap)) return false;
+      if (curiosityCooldownLeft(H, c) > 0) return false;
       const p = c.root.position;
       if (dist(p, mid) < pitchClear) return false;
       if (segDist(mid, p, spot) < pitchClear) return false;
@@ -97,6 +118,7 @@ export function recruitSpectators(H, { mid, ring = [], kids = [], home = null, w
     if (!names.length) continue;
     const got = H.actors(1, { only: names, near: spot, fuzz: 6, min: 1 });
     if (!got?.length) continue;
+    noteCuriosity(H, got[0]);
     chosen.add(got[0]);
     out.actors.push(got[0]);
     out.spots.push(spot);
@@ -115,6 +137,10 @@ export function watchPlay(H, { actors, spots, center, target }) {
     state: 'wait', t: 0, started: 0, waiter: null, stopOnArrive: false,
   }));
   let active = false, stopped = false;
+  // Keep the full short cooldown after the event itself (not just from recruitment) and on
+  // cancellation, so an immediate repeat event cannot draw the same spectators back.
+  const settle = () => { for (const o of watchers) noteCuriosity(H, o.ch); };
+  H.onEnd?.(settle);
   const tickWalk = (o, dt) => {
     if (!o.waiter.tick(dt)) return true;
     if (!o.waiter.value) { o.state = 'failed'; H.release(o.ch); return false; }
@@ -166,6 +192,7 @@ export function watchPlay(H, { actors, spots, center, target }) {
     stop() {
       if (stopped) return;
       stopped = true;
+      settle();
       for (const o of watchers) {
         if (o.state === 'watch') { H.pose(o.ch, 'idle'); H.look(o.ch, null); o.state = 'done'; }
         else if (o.state === 'wait') o.state = 'done';

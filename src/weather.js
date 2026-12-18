@@ -52,15 +52,26 @@ void main() {
   gl_FragColor = vec4(t.rgb * vColor, a);
 }`;
 
-// ------------------------------------------------------------------ Stage 3 Snow shaders (preserved intact)
+// ------------------------------------------------------------------ Stage 3 Snow shaders (depth-layered + warm lamp glow)
 const SNOW_VERT = `
 uniform float uZ0, uZ1, uNearSoft;
+uniform vec3 uWarmLights[${WARM_LIGHT_MAX}];
 varying vec2 vUv;
 varying float vNear;
+varying float vDepth;
+varying float vWarm;
 void main() {
   vUv = uv;
   float s = length(vec3(instanceMatrix[0].xyz));
-  vNear = clamp((instanceMatrix[3].z - uZ0) / max(1.0, uZ1 - uZ0), 0.0, 1.0) * uNearSoft;
+  vec3 worldCenter = vec3(instanceMatrix[3].xyz);
+  vDepth = clamp((worldCenter.z - uZ0) / max(1.0, uZ1 - uZ0), 0.0, 1.0);
+  vNear = vDepth * uNearSoft;
+  float warm = 0.0;
+  for (int i = 0; i < ${WARM_LIGHT_MAX}; i++) {
+    vec3 dl = worldCenter - uWarmLights[i];
+    warm += exp(-dot(dl, dl) * 0.045);
+  }
+  vWarm = clamp(warm, 0.0, 1.0);
   vec4 mvCenter = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   mvCenter.xy += position.xy * s;
   gl_Position = projectionMatrix * mvCenter;
@@ -72,14 +83,19 @@ uniform vec3 uColor;
 uniform float uOpacity;
 varying vec2 vUv;
 varying float vNear;
+varying float vDepth;
+varying float vWarm;
 void main() {
   float r = length(vUv - 0.5) * 2.0;
   if (r >= 1.0) discard;
-  float inner = mix(0.28, 0.0, vNear);
+  float inner = mix(0.24, 0.0, vNear);
   float shape = smoothstep(1.0, inner, r);
-  float soft = pow(shape, mix(1.25, 1.65, vNear));
-  float alpha = soft * uOpacity * mix(0.92, 0.58, vNear);
-  gl_FragColor = vec4(uColor, alpha);
+  float soft = pow(shape, mix(1.3, 1.85, vNear));
+  vec3 coolFar = mix(vec3(0.76, 0.84, 0.96), uColor, smoothstep(0.0, 0.55, vDepth));
+  vec3 col = mix(coolFar, vec3(1.0, 0.87, 0.64), vWarm * 0.62);
+  float depthFade = mix(0.58, 1.0, smoothstep(0.0, 0.35, vDepth));
+  float alpha = soft * uOpacity * depthFade * mix(0.78, 0.26, vNear) * (1.0 + vWarm * 0.25);
+  gl_FragColor = vec4(col, alpha);
 }`;
 
 // ------------------------------------------------------------------ Depth-layered volumetric rain shaders
@@ -358,6 +374,7 @@ export class WeatherFX {
         uColor: { value: new THREE.Color('#eef5ff') },
         uOpacity: { value: 0.8 },
         uZ0: { value: -7.5 }, uZ1: { value: 7.5 }, uNearSoft: { value: 0.0 },
+        uWarmLights: { value: this._warmLights },
       },
     });
     this.snowMat.opacity = 0.8;

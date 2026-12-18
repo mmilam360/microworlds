@@ -401,7 +401,7 @@ export function buildVictorian(world) {
       tStartDay: { value: ASSETS.startDay }, tStartDusk: { value: ASSETS.startDusk },
       tStartNight: { value: ASSETS.startNight }, tStartDepth: { value: ASSETS.startDepth },
       uGrowthCount: { value: 0 }, tRoofOwner: { value: ASSETS.roofOwner }, uBuilt: { value: new Float32Array(64) },
-      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
+      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.45 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
       uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },
       uHazeCol: { value: new THREE.Vector3(0.55, 0.60, 0.68) }, uSkyReflCol: { value: new THREE.Vector3(0.45, 0.52, 0.62) },
       uBolt: { value: new THREE.Vector4(0.5, 0.88, 0, 0) }, uPlateLights: { value: plateLights } },

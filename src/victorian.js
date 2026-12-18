@@ -703,7 +703,8 @@ export function buildVictorian(world) {
   // Foot contact on the real painted terrain: cobbled slabs stand 5 cm above the flat snow, and the frozen pond
   // ice slab is proud of the street plane (+7.5 cm). Curb/rim edges ease over a short ramp so feet never pop.
   const terrain = makeTerrainSurface({ slabs: layout.slabs || [], pond: layout.pond });
-  const surfaceY = (x, z) => terrain.height(x, z);
+  let terrainObstacles = null;
+  const surfaceY = (x, z) => terrain.height(x, z) + (terrainObstacles ? terrainObstacles.pileHeightAt(x, z) : 0);
   const W = layout.walk, BOUNDS = { minX: W[0], maxX: W[1], minZ: -W[3], maxZ: -W[2] };
   const inWalk = (q) => q && q.x > BOUNDS.minX + 0.4 && q.x < BOUNDS.maxX - 0.4 && q.z > BOUNDS.minZ + 0.4 && q.z < BOUNDS.maxZ - 0.4;
   const clearSolid = (q) => obstacles.every((o) => o.soft || (o.type === 'circle' ? Math.hypot(q.x - o.x, q.z - o.z) >= o.r + 0.22 : q.x <= o.x0 - 0.22 || q.x >= o.x1 + 0.22 || q.z <= o.z0 - 0.22 || q.z >= o.z1 + 0.22));
@@ -1132,7 +1133,7 @@ export function buildVictorian(world) {
       slabs: layout.slabs.map(([x0, y0, x1, y1]) => ({ x0, x1, z0: -y1, z1: -y0 })), spots, obstacles,
     },
   });
-  const terrainObstacles = makeTerrainObstacles({ root: group, obstacles, world, groundY: surfaceY });
+  terrainObstacles = makeTerrainObstacles({ root: group, obstacles, world, groundY: (x, z) => terrain.height(x, z), walkableMaxHeight: 0.42 });
   updaters.push((dt) => terrainObstacles.update(dt));
   terrainObstacles.update(0);
 
@@ -1160,7 +1161,7 @@ export function buildVictorian(world) {
       { id: 'sneeze', dur: [1.1, 1.5], pose: 'sneeze', moving: true, weight: () => 0.5 },
       { id: 'brushSnow', dur: [1.6, 2.2], pose: 'scratch', moving: true, weight: (c) => (c.pI > 0.3 ? 1.6 : 0.5),
         enter(ch, w) { for (let i = 0; i < 3; i++) w.fx.puff(ch.x + rnd(-0.2, 0.2), 1.3 + rnd(0, 0.3), ch.z + rnd(-0.2, 0.2), { color: '#ffffff', size: 0.1, grow: 0.6, life: 1.3, vy: -0.5, vx: rnd(-0.2, 0.2), opacity: 0.9, gravity: 1.6 }); } }],
-    chatLen: [26, 58], pairReach: 26, pathfind: true, trampleAt: (x, z) => trample.at(x, z), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },
+    chatLen: [26, 58], pairReach: 26, pathfind: true, trampleAt: (x, z) => Math.max(0, trample.at(x, z) - (terrainObstacles ? terrainObstacles.pileHeightAt(x, z) * 2.0 : 0)), bounds: BOUNDS, focus: { minZ: -52, maxZ: 12 }, precipMap: { rain: 'rain', snow: 'snow' },
     splashZones: [
       { x0: -3.5, x1: 3.5, z0: -12, z1: 17.0, y: STREET_Y + 0.015, w: 0.65 },
       { x0: -3.5, x1: 3.5, z0: -56, z1: -12, y: STREET_Y + 0.015, w: 0.35 },

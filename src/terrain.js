@@ -124,7 +124,7 @@ function snowPileCluster(o, root) {
  * Uses true world-space bounds (parent yaw/offset/scale included), adds/removes hard circle obstacles in step
  * with the prop lifecycle, and invalidates World's navigation grid whenever the set or its footprint changes.
  */
-export function makeTerrainObstacles({ root, obstacles, world = null, groundY = SNOW_Y, minHeight = 0.18, minRadius = 0.38, minMeshes = 5, radiusScale = 0.46, maxRadius = 0.9 } = {}) {
+export function makeTerrainObstacles({ root, obstacles, world = null, groundY = SNOW_Y, minHeight = 0.18, minRadius = 0.38, minMeshes = 5, radiusScale = 0.46, maxRadius = 0.9, walkableMaxHeight = 0 } = {}) {
   const entries = new Map();
   let timer = 0, rootEl = null;
   const findRoot = () => rootEl || (rootEl = root?.children?.find((c) => c.name === 'happenings') || null);
@@ -154,26 +154,40 @@ export function makeTerrainObstacles({ root, obstacles, world = null, groundY = 
       const width = box.max.x - box.min.x, depth = box.max.z - box.min.z;
       const visualR = Math.max(width, depth) / 2;
       if (sig.meshes < minMeshes || hgt < minHeight || visualR < minRadius) continue;
-      // Hard core keeps walkers out of the pile while leaving enough clearance for workers using its edge.
+      // Tall piles stay hard obstacles; low/medium piles can be walked over as raised snow floor.
       const rad = Math.min(maxRadius, Math.max(0.32, visualR * radiusScale));
+      const soft = walkableMaxHeight > 0 && hgt <= walkableMaxHeight;
       live.add(child);
       const rec = entries.get(child);
       if (!rec) {
-        const ob = { type: 'circle', name: 'snowPile', x: cx, z: cz, r: rad, terrain: true };
+        const ob = { type: 'circle', name: 'snowPile', x: cx, z: cz, r: rad, terrain: true, ...(soft ? { soft: true } : {}) };
         obstacles.push(ob);
-        entries.set(child, { ob, x: cx, z: cz, r: rad });
+        entries.set(child, { ob, x: cx, z: cz, r: rad, hgt, visualR });
         invalidate();
       } else {
         const moved = Math.hypot(rec.x - cx, rec.z - cz) > 0.04 || Math.abs(rec.r - rad) > 0.04;
         rec.ob.x = cx; rec.ob.z = cz; rec.ob.r = rad;
-        rec.x = cx; rec.z = cz; rec.r = rad;
+        if (soft) rec.ob.soft = true; else delete rec.ob.soft;
+        rec.x = cx; rec.z = cz; rec.r = rad; rec.hgt = hgt; rec.visualR = visualR;
         if (moved) { rec.ob.step = (rec.ob.step || 0) + 1; invalidate(); }
       }
     }
     for (const [node, rec] of [...entries]) if (!live.has(node) || !node.parent) removeEntry(node, rec);
   }
+  function pileHeightAt(x, z) {
+    if (!entries.size) return 0;
+    let best = 0;
+    for (const rec of entries.values()) {
+      const vr = Math.max(0.4, rec.visualR || rec.r);
+      const d = Math.hypot(x - rec.x, z - rec.z);
+      if (d >= vr) continue;
+      const h = Math.min(0.42, (rec.hgt || 0.25) * 0.72) * smooth(1 - d / vr);
+      if (h > best) best = h;
+    }
+    return best;
+  }
   function dispose() {
     for (const [node, rec] of [...entries]) removeEntry(node, rec);
   }
-  return { update, dispose, entries, count: () => entries.size };
+  return { update, dispose, entries, pileHeightAt, count: () => entries.size };
 }

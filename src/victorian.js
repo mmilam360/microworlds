@@ -206,7 +206,8 @@ void main() {
   c *= mix(vec3(1.0), vec3(0.84, 0.94, 1.16), uCool * (1.0 - smoothstep(0.03, 0.35, l)));
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.6 / 255.0);
   gl_FragColor = vec4(c, 1.0);
-  gl_FragDepth = clamp((1.0 - uNear / z) / (1.0 - uNear / uFar), 0.0, 1.0);
+  float zDepth = z + 0.40 * groundMask;
+  gl_FragDepth = clamp((1.0 - uNear / zDepth) / (1.0 - uNear / uFar), 0.0, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -401,15 +402,15 @@ export function buildVictorian(world) {
       tStartDay: { value: ASSETS.startDay }, tStartDusk: { value: ASSETS.startDusk },
       tStartNight: { value: ASSETS.startNight }, tStartDepth: { value: ASSETS.startDepth },
       uGrowthCount: { value: 0 }, tRoofOwner: { value: ASSETS.roofOwner }, uBuilt: { value: new Float32Array(64) },
-      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.45 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
+      uNear: { value: world.persp.near }, uFar: { value: world.persp.far }, uBias: { value: 0.07 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uFog: { value: 0 }, uCool: { value: 0 }, uDesat: { value: 0 }, uHiRoll: { value: 0 }, uFogCol: { value: new THREE.Vector3(0.7, 0.75, 0.85) },
       uWet: { value: 0 }, uPuddle: { value: 0 }, uRainI: { value: 0 }, uRainHaze: { value: 0 }, uTime: { value: 0 }, uNight: { value: 0 }, uDusk: { value: 0 },
       uHazeCol: { value: new THREE.Vector3(0.55, 0.60, 0.68) }, uSkyReflCol: { value: new THREE.Vector3(0.45, 0.52, 0.62) },
       uBolt: { value: new THREE.Vector4(0.5, 0.88, 0, 0) }, uPlateLights: { value: plateLights } },
   });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plateMat); plate.frustumCulled = false; plate.renderOrder = -1000; plate.matrixAutoUpdate = false;
   group.add(plate);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 190), new THREE.ShadowMaterial({ opacity: 0.5, color: '#1b2140', depthWrite: false }));
-  floor.rotation.x = -Math.PI / 2; floor.position.set(0, STREET_Y, -38); floor.receiveShadow = true; floor.renderOrder = -900; floor.material.polygonOffset = true; floor.material.polygonOffsetFactor = -2; floor.material.polygonOffsetUnits = -2;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 190), new THREE.ShadowMaterial({ opacity: 0.26, color: '#1b2140', depthWrite: false }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.015, -38); floor.receiveShadow = true; floor.renderOrder = -900; floor.material.polygonOffset = true; floor.material.polygonOffsetFactor = -2; floor.material.polygonOffsetUnits = -2;
   group.add(floor);
 
   // ------------------------------------------------------------------ what is solid (from the Blender scene)
@@ -1178,7 +1179,7 @@ export function buildVictorian(world) {
     fxVolume: { x0: -38, x1: 38, z0: -84, z1: 12, top: 26, density: 3.6, flake: 1.42, flakeFar: 0.62, flakeNear: 0.55, nearSoft: 1.0, flakeOpacity: 0.84, rainW: 1.8, rainL: 1.35 }, noClouds: true, wallBg: '#0a1148', plateOvercast: true,
     outlineMul: 0.9, outlineColor: '#1a2040', blobMul: 0,
     sunPos: () => [-26, 38, 14], sunTarget: [0, 0, -22], shadowExtent: 42, fogRange: { n0: 400, f0: 900, n1: 400, f1: 900 },
-    postCfg: { sat: 1.0, contrast: 1.04, bloom: 0.42, threshold: 1.05, maxBlur: 2.0, falloff: 0.28, focusPad: 0.03 },
+    postCfg: { sat: 1.0, contrast: 1.04, bloom: 0.22, threshold: 1.45, maxBlur: 2.0, falloff: 0.28, focusPad: 0.03 },
     update,
     onBlow(s) {
       fire.blow(s);

@@ -126,7 +126,7 @@ void main() {
   float wy = 17.0 + (pNdc.y / 3.7531987 - 0.2027273) * z;
   float wz = 56.0 - z;
   vec2 wxz = vec2(wx, wz);
-  float groundMask = smoothstep(0.58, 0.24, wy) * (1.0 - step(175.0, z));
+  float groundMask = smoothstep(0.32, 0.14, wy) * (1.0 - step(175.0, z));
   float cobbleSlab = 0.0;
   if (uWet > 0.002 && groundMask > 0.01) {
     cobbleSlab = max(cobbleSlab, inBox(wxz, -3.7, 3.7, -90.0, 24.0, 0.40));
@@ -495,9 +495,9 @@ export function buildVictorian(world) {
   const _ld = new THREE.Object3D();
   for (let i = 0; i < lampList.length; i++) {
     const p = toEngine(lampList[i]);
-    _ld.position.set(p.x, 2.48 + STREET_Y, p.z + 0.3);
+    _ld.position.set(p.x, 2.48 + STREET_Y, p.z);
     _ld.rotation.set(0, 0, 0);
-    _ld.scale.setScalar(2.6);
+    _ld.scale.setScalar(1.25);
     _ld.updateMatrix();
     lampHalos.setMatrixAt(i, _ld.matrix);
   }
@@ -506,7 +506,7 @@ export function buildVictorian(world) {
   updaters.push((dt, env) => {
     lampQuiver = Math.max(0, lampQuiver - dt * 0.9);
     const o = clamp(0.06 + env.night * 0.95 + (env.night > 0.15 && env.night < 0.85 ? 0.12 : 0), 0, 1);
-    lampHaloMat.uniforms.uOpacity.value = o * 0.8;
+    lampHaloMat.uniforms.uOpacity.value = o * 0.38;
     lampHaloMat.uniforms.uTime.value = env.t;
     lampHaloMat.uniforms.uQuiver.value = Math.min(1, lampQuiver + Math.max(0, (env.wind || 0) - 0.8) * 0.6 + (env.quake || 0));
   });
@@ -618,7 +618,7 @@ export function buildVictorian(world) {
       for (let k = i + 1; k < seats.length; k++) { const d = Math.hypot(seats[i].x - seats[k].x, seats[i].z - seats[k].z); if (!used.has(k) && d < best) { best = d; j = k; } }
       const a = seats[i], b = j >= 0 ? seats[j] : a; used.add(i); used.add(j);
       const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, dx = j >= 0 ? (b.x - a.x) / best : 1, dz = j >= 0 ? (b.z - a.z) / best : 0;
-      for (const k of [-0.6, 0, 0.6]) obstacles.push({ type: 'circle', x: cx + dx * k, z: cz + dz * k, r: 0.36, soft: true });
+      for (const k of [-0.6, 0, 0.6]) obstacles.push({ type: 'circle', x: cx + dx * k, z: cz + dz * k, r: 0.44 });
       a.bench = b.bench = { cx, cz, dx, dz };
     }
   }
